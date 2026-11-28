@@ -173,9 +173,9 @@ Each red check names its fix: `bunx devsite init`, a setting, or a manual step.
 ```jsonc
 {
   "caddy": {
-    "config": "/etc/caddy/Caddyfile",           // the main Caddy config, for a Caddy not installed with Homebrew that runs with no --config
-    "user": "root",                             // "user" or "root": the user Caddy runs as, over what devsite found
-    "reload": "manual"                          // init writes devsite's files; you reload Caddy (a Caddy with no config file: init prints the JSON)
+    "config": "/etc/caddy/Caddyfile", // the main Caddy config, for a Caddy not installed with Homebrew that runs with no --config
+    "user": "root", // "user" or "root": the user Caddy runs as, over what devsite found
+    "reload": "manual" // init writes devsite's files; you reload Caddy (a Caddy with no config file: init prints the JSON)
   },
   "dnsmasq": {
     "run": "manual" // init runs no dnsmasq; you make a DNS server answer .internal on the Tailscale IP
