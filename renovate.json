@@ -1,0 +1,66 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":pinDevDependencies",
+    "helpers:pinGitHubActionDigests",
+    "group:allNonMajor"
+  ],
+  "description": "config:recommended ignores every `tests/` folder, which holds the Caddy version file, so only node_modules stays ignored.",
+  "ignorePaths": ["**/node_modules/**"],
+  "dependencyDashboard": false,
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 0,
+  "packageRules": [
+    {
+      "description": "A closed PR skips the version its title names. The default major title names only the major (`to v5`), so closing it would skip every later v5 release.",
+      "matchUpdateTypes": ["major"],
+      "commitMessageExtra": "to {{{newVersion}}}"
+    },
+    {
+      "description": "Projects that install devsite choose their own koffi and vite inside these ranges, so a release inside a range changes only the lock file.",
+      "matchDepTypes": ["dependencies", "peerDependencies"],
+      "rangeStrategy": "auto"
+    },
+    {
+      "description": "Major updates only, since group:allNonMajor holds every other update. The preset's major must match the changelog writer that semantic-release ships; bumped apart, the `semantic-release-dry-run` job fails.",
+      "groupName": "semantic-release",
+      "matchPackageNames": ["semantic-release", "conventional-changelog-conventionalcommits"],
+      "matchUpdateTypes": ["major"]
+    },
+    {
+      "description": "The `check` job runs the CLI on Node 22, the floor `engines.node` promises.",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["node"],
+      "allowedVersions": "<23"
+    },
+    {
+      "description": "A fresh lock file moves every intermediate package inside its range and leaves package.json as it is. Renovate's own lockFileMaintenance never shares a PR with other updates, and `bun update` raises the floor of every range in package.json.",
+      "matchUpdateTypes": ["minor", "patch"],
+      "postUpgradeTasks": {
+        "commands": ["rm bun.lock", "bun install --ignore-scripts"],
+        "installTools": { "bun": {} },
+        "executionMode": "branch"
+      }
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Caddy release that the `check` job downloads.",
+      "managerFilePatterns": ["/^tests/CADDY_VERSION$/"],
+      "matchStrings": ["^(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s*$"],
+      "depNameTemplate": "caddy",
+      "packageNameTemplate": "caddyserver/caddy",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "semantic-release runs through bunx or npx, outside package.json, so every line that names its version is bumped here.",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/", "/^RELEASING\\.md$/"],
+      "matchStrings": ["\\bsemantic-release@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "semantic-release",
+      "datasourceTemplate": "npm"
+    }
+  ]
+}
