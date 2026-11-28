@@ -33,7 +33,7 @@ jobs:
       - run: bun install --frozen-lockfile
       # npm (not bun) publishes: trusted publishing needs npm >= 11.5.1. bun cannot publish via OIDC or emit provenance.
       # setup-node reads the Node version from `devEngines.runtime` in package.json, the one place both release jobs take it from.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: package.json
           registry-url: https://registry.npmjs.org
