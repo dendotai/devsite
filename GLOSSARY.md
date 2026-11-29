@@ -35,7 +35,7 @@ The Mac the `internal` split DNS route names; the phone's requests reach it firs
 _Avoid_: route's Mac, primary
 
 **Heartbeat**:
-What the main Mac's node sends every 2 seconds on the open connection from each other node; 3 missed heartbeats start a takeover.
+What the main Mac's node sends every 2 seconds on the open connection from each other node; 3 missed heartbeats start a takeover, unless the main Mac answers `tailscale ping` while no call reaches its node.
 
 **Follower**:
 A node that listens for the main Mac's heartbeats.

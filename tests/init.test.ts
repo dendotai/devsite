@@ -1,8 +1,10 @@
 // `devsite init` scenarios: run(["init"]) over a scratch Caddy dir, a scripted runner, a local mock of Caddy's admin API, and a real node. Each test reads what init printed, which commands it ran, and its exit code.
+
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SOCKETFILTERFW } from "../src/checks";
 import { type CliContext, processRunner } from "../src/context";
 import { installNode } from "../src/node/install";
 import {
@@ -15,6 +17,7 @@ import {
   scriptedRunner,
 } from "./helpers";
 import {
+  blockSelfCall,
   HOST,
   mockAdmin,
   nodeRoute,
@@ -38,12 +41,21 @@ type Answers = {
   onBootstrap?: () => void;
   adapted?: object | null;
   brewFails?: boolean;
+  // The macOS firewall is on and blocks the node's runtime, until a sudo call unblocks it.
+  firewallBlocks?: boolean;
 };
 
 // diff runs for real, so the printed plan carries the real diff; every other command is scripted.
 function runner(a: Answers = {}) {
+  let unblocked = false;
   return scriptedRunner((c: CommandCall) => {
     if (c.cmd === "diff") return processRunner(c.cmd, c.args, { capture: c.capture });
+    if (c.cmd === "sudo" && c.args.join(" ").includes("--unblockapp")) unblocked = true;
+    if (c.cmd === SOCKETFILTERFW && a.firewallBlocks) {
+      if (c.args[0] === "--getglobalstate") return { stdout: "Firewall is enabled. (State = 1)" };
+      const state = unblocked ? "permitted" : "blocked";
+      return { stdout: `Incoming connection to ${c.args[1]} is ${state} ` };
+    }
     if (c.cmd === "openssl" && c.args[0] === "s_client") return { stdout: pki.served };
     if (c.cmd === "security") return { status: a.trusted === false ? 1 : 0 };
     if (/(?:^|\/)tailscale$/i.test(c.cmd)) return MISSING;
@@ -120,6 +132,28 @@ test("a changed route file with Caddy running: write it and load the config, no 
   expect(readFileSync(join(m.dir, "devsite.d", "node.caddy"), "utf8")).toContain(
     "reverse_proxy 127.0.0.1:47380",
   );
+  expect(r.status).toBe(0);
+});
+
+test("a macOS firewall that blocks the node's runtime: one step unblocks it in the one sudo call", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  const unblock = await blockSelfCall();
+  let r: Awaited<ReturnType<typeof init>>;
+  try {
+    r = await init(m.caddyfile, { answers: { firewallBlocks: true } });
+  } finally {
+    await unblock();
+  }
+  expect(r.stdout).toMatch(
+    /✗ the macOS firewall lets other machines reach the node — it blocks \//,
+  );
+  expect(r.stdout).toContain(
+    "Step 1 of 1: let other machines reach the node through the macOS firewall, and restart the node  [sudo]",
+  );
+  expect(r.ran.filter((c) => c.startsWith("sudo"))).toEqual([
+    `sudo -p \n  Password for sudo (%u):  sh -c ${SOCKETFILTERFW} --unblockapp ${process.execPath} && launchctl kickstart -k gui/${process.getuid?.()}/ai.den.devsite.node`,
+  ]);
   expect(r.status).toBe(0);
 });
 

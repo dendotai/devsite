@@ -7,7 +7,16 @@ import { join } from "node:path";
 import { startTestNode, useNodes } from "./node-helpers";
 import { serving } from "./serving";
 import { fakeSplitDnsApi, type Route, SECRET } from "./split-dns-api";
-import { freePort, holdPort, ME, OTHER_MAC, statusJson, THIS_MAC, twoMacs } from "./two-macs";
+import {
+  blockPorts,
+  freePort,
+  holdPort,
+  ME,
+  OTHER_MAC,
+  statusJson,
+  THIS_MAC,
+  twoMacs,
+} from "./two-macs";
 
 useNodes();
 // Each test waits through several heartbeat intervals.
@@ -24,15 +33,19 @@ function keychain(secret: string | null) {
 async function startMacs(
   route: Route,
   secrets: { here?: string | null; there?: string | null } = {},
-  // thereServes: what the other Mac can serve, everything when left out. peerPort: a port the test set up first.
+  // thereServes: what the other Mac can serve, everything when left out. peerPort: a port the test set up first. up: each Mac's `tailscale ping` of the other gets a pong.
   {
     hereEnv = {},
+    thereEnv = {},
     thereServes = {},
     peerPort,
+    up,
   }: {
     hereEnv?: Record<string, string>;
+    thereEnv?: Record<string, string>;
     thereServes?: Parameters<typeof serving>[1];
     peerPort?: number;
+    up?: boolean;
   } = {},
 ) {
   const api = fakeSplitDnsApi(route);
@@ -51,7 +64,9 @@ async function startMacs(
     thereEnv: {
       ...env(secrets.there === undefined ? SECRET : secrets.there),
       ...(await serving(OTHER_MAC.ip, thereServes)),
+      ...thereEnv,
     },
+    up,
   });
   return { ...macs, api };
 }
@@ -123,6 +138,40 @@ test("a main Mac that stops answering moves the route after 3 missed heartbeats,
   expect(api.state.writes).toEqual([[OTHER_MAC.ip]]);
   const status = (await (await fetch(`${here.url}/status`)).json()) as { route: unknown };
   expect(status.route).toEqual({ role: "follower", mac: OTHER_MAC.name, ip: OTHER_MAC.ip });
+});
+
+test("a main Mac that hangs while Tailscale still reaches it moves the route after 3 missed heartbeats", async () => {
+  const { api, here } = await startMacs([THIS_MAC.ip], {}, { up: true });
+  await Bun.sleep(3 * HEARTBEAT_MS);
+  here.pause();
+  await until(routeIs(api, OTHER_MAC.ip), 5000);
+  expect(api.state.writes).toEqual([[OTHER_MAC.ip]]);
+});
+
+test("a main Mac whose node ends with no word while Tailscale still reaches it moves the route after 3 missed heartbeats", async () => {
+  const { api, here } = await startMacs([THIS_MAC.ip], {}, { up: true });
+  await Bun.sleep(3 * HEARTBEAT_MS);
+  here.kill();
+  await until(routeIs(api, OTHER_MAC.ip), 5000);
+  expect(api.state.writes).toEqual([[OTHER_MAC.ip]]);
+});
+
+// The other Mac reaches this Mac's node on a port where a firewall closes every connection, as the macOS firewall does for a blocked program; this Mac calls the other Mac's node on a port where nothing listens. Each Mac's `tailscale ping` of the other gets a pong.
+test("two Macs that are up and cannot reach each other's nodes leave the route with the main Mac", async () => {
+  const blockedPort = await freePort();
+  const unblock = await blockPorts(blockedPort, THIS_MAC.ip);
+  try {
+    const { api, there } = await startMacs(
+      [THIS_MAC.ip],
+      {},
+      { up: true, thereEnv: { DEVSITE_PEER_PORT: String(blockedPort) } },
+    );
+    await Bun.sleep(12 * HEARTBEAT_MS);
+    expect(api.state.writes).toEqual([]);
+    expect(await routeOf(there)).toMatchObject({ role: "follower", ip: THIS_MAC.ip });
+  } finally {
+    await unblock();
+  }
 });
 
 test("the Mac that takes over reads the route again and writes nothing when another Mac already moved it", async () => {

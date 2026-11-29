@@ -52,6 +52,7 @@ import {
   type Result,
   readServers,
   type Servers,
+  SOCKETFILTERFW,
 } from "../checks";
 import { callNode, NODE_PORT } from "../client.mjs";
 import { type CliContext, processContext } from "../context";
@@ -60,7 +61,7 @@ import { ALLOWED_SOURCES, guardCaddyfileLines } from "../guard.mjs";
 import { findCaddy, type KnownInstall, unknownFix } from "../install";
 import { BOLD, CYAN, exec, GREEN, type Paint, painter, plural, RED, type RootCommand } from "../io";
 import { SECRET_RE, storeSecret } from "../keychain";
-import { installNode, readNode, readPeers, userId } from "../node/install";
+import { installNode, nodeJob, readNode, readPeers, userId } from "../node/install";
 import type { RouteState } from "../node/main-mac";
 import { RELAYED_HEADER } from "../node/relay";
 import { nodeLog, supportDir } from "../paths";
@@ -401,6 +402,8 @@ type StepPlan = {
   dnsmasq: DnsmasqPlan | null;
   // From `init --tailscale-secret -`; null when the step asks for it.
   pipedSecret: string | null;
+  // The program the running node runs on, which the macOS firewall may block; null when no node answers.
+  nodeRuntime: string | null;
 };
 
 // first: the Caddyfile before devsite ever touched it — created once, never written again. last: the Caddyfile before the latest write.
@@ -710,6 +713,17 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
   // Caddy's own auto-trust needs an interactive prompt it cannot get as a background service, so init runs `caddy trust`; it reads the CA from the admin API, which the steps above leave answering.
   if (repairs.has("trust")) {
     steps.push({ text: "trust Caddy's local CA", repair: "trust", root: [["caddy", "trust"]] });
+  }
+  if (repairs.has("unblock-node") && p.nodeRuntime !== null) {
+    steps.push({
+      text: "let other machines reach the node through the macOS firewall, and restart the node",
+      repair: "unblock-node",
+      // A firewall change may not reach a node that already listens, so the node restarts after it.
+      root: [
+        [SOCKETFILTERFW, "--unblockapp", p.nodeRuntime],
+        ["launchctl", "kickstart", "-k", nodeJob(ctx)],
+      ],
+    });
   }
   if (p.dnsmasq !== null) steps.push(...dnsmasqSteps(p.dnsmasq, ctx));
   if (repairs.has("tailscale-secret")) steps.push(secretStep(p.pipedSecret, ctx));
@@ -1396,6 +1410,7 @@ async function runInit(
       dropped,
       dnsmasq: dnsPlan,
       pipedSecret,
+      nodeRuntime: node.ok ? (node.status.runtime ?? null) : null,
     },
     ctx,
   );

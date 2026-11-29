@@ -16,6 +16,8 @@ export type TestNode = {
   home: string;
   stop: () => Promise<void>;
   pause: () => void;
+  // Ends the node with no word to the other nodes, as a crash does.
+  kill: () => void;
   resume: () => void;
 };
 
@@ -40,7 +42,7 @@ export function useNodes() {
 }
 
 function stopChild(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null) return Promise.resolve();
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     child.once("exit", () => resolve());
     // A paused node handles SIGTERM only once it runs again.
@@ -49,8 +51,8 @@ function stopChild(child: ChildProcess): Promise<void> {
   });
 }
 
-// The answers the fake tailscale (tests/bin/tailscale) gives this node: `status --json`, and `whois --json <ip>` per IP.
-export type FakeTailnet = { status: object; whois?: Record<string, object> };
+// The answers the fake tailscale (tests/bin/tailscale) gives this node: `status --json`, `whois --json <ip>` per IP, and a pong to `ping` for each IP in pongs.
+export type FakeTailnet = { status: object; whois?: Record<string, object>; pongs?: string[] };
 
 export type TestNodeOptions = {
   tailnet?: FakeTailnet;
@@ -68,6 +70,7 @@ export async function startTestNode(
     for (const [ip, who] of Object.entries(tailnet.whois ?? {})) {
       writeFileSync(join(answers, `whois-${ip}.json`), JSON.stringify(who));
     }
+    for (const ip of tailnet.pongs ?? []) writeFileSync(join(answers, `pong-${ip}`), "");
   }
   const child = spawn(process.execPath, [CLI, "node", "--port", "0"], {
     env: {
@@ -95,6 +98,7 @@ export async function startTestNode(
     home,
     stop: () => stopChild(child),
     pause: () => child.kill("SIGSTOP"),
+    kill: () => child.kill("SIGKILL"),
     resume: () => child.kill("SIGCONT"),
   };
   return node;
