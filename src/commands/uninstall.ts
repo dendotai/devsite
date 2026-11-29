@@ -382,9 +382,17 @@ async function runUninstall(ctx: CliContext): Promise<number> {
   ctx.stdout.write(`${paint(BOLD, "devsite uninstall")}\n`);
   const steps = planSteps(ctx);
   const caddy = await planCaddy(ctx);
+  // A Mac with nothing of devsite's left still gets the questions about what devsite may have installed, so a second run can remove them. With no terminal, it asks nothing.
   if (steps.length === 0 && caddy === null) {
-    ctx.stdout.write(`\n${paint(GREEN, "Nothing to remove: devsite has no files on this Mac.")}\n`);
-    return 0;
+    const shared = ctx.stdin.isTTY ? await planShared(ctx) : null;
+    if (shared === null || (shared.items.length === 0 && shared.notes.length === 0)) {
+      ctx.stdout.write(
+        `\n${paint(GREEN, "Nothing to remove: devsite has no files on this Mac.")}\n`,
+      );
+      return 0;
+    }
+    ctx.stdout.write(`\n${paint(GREEN, "devsite has no files on this Mac.")}\n`);
+    return (await askShared(shared, paint, ctx)) ? 0 : 1;
   }
   if (!ctx.stdin.isTTY) {
     if (steps.length > 0) printSteps("Plan", steps, paint, ctx);
@@ -407,7 +415,6 @@ async function runUninstall(ctx: CliContext): Promise<number> {
   }
   if (typeof caddy === "string") {
     ctx.stderr.write(`\n${caddy}\nuninstall leaves your Caddy config as it is.\n`);
-    if (steps.length === 0) return 1;
   } else if (caddy !== null) {
     printCaddyPlan(caddy, paint, ctx);
     if (
@@ -424,5 +431,6 @@ async function runUninstall(ctx: CliContext): Promise<number> {
       );
     }
   }
-  return (await askShared(shared, paint, ctx)) ? 0 : 1;
+  const asked = await askShared(shared, paint, ctx);
+  return asked && typeof caddy !== "string" ? 0 : 1;
 }

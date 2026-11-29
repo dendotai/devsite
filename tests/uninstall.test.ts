@@ -246,12 +246,12 @@ test("uninstall on a Mac with only the node's files runs no sudo", async () => {
   expect(r.calls.some((c) => c.args[0] === "delete-generic-password")).toBe(false);
 });
 
-test("uninstall on a Mac with nothing of devsite's says so and exits 0", async () => {
+test("uninstall on a Mac with nothing of devsite's and nothing to ask about says so and exits 0", async () => {
   const mac = devsiteMac({
     node: false,
     dnsmasq: false,
     secret: false,
-    caddy: { caddyfile: "", devsiteFiles: false },
+    caddy: { caddyfile: "", devsiteFiles: false, installed: false },
   });
   const r = await uninstall(mac, { node: false });
   expect(r.status).toBe(0);
@@ -554,7 +554,7 @@ test("uninstall says it cannot read a live config whose admin API does not answe
   });
   process.env.DEVSITE_CADDY_ADMIN = "http://127.0.0.1:9";
   caddyRuns(mac, "den", null);
-  const r = await uninstall(mac, { node: false });
+  const r = await uninstall(mac, { node: false, stdin: fakeStdin(ENTERS, true) });
   expect(r.status).toBe(1);
   expect(r.stdout).not.toContain("Nothing to remove");
   expect(r.stderr).toContain("Caddy's admin API at http://127.0.0.1:9 does not answer");
@@ -697,7 +697,7 @@ const BREW_QUESTIONS = [
   "Stop Caddy's Homebrew service (brew services stop caddy)? [y/N]",
   "Uninstall Caddy (brew uninstall caddy)? [y/N]",
   "Uninstall dnsmasq (brew uninstall dnsmasq)? [y/N]",
-];
+] as const;
 const brewCalls = (calls: CommandCall[]) =>
   calls
     .filter((c) => c.cmd === "brew" && c.args[0] !== "--prefix" && c.args[1] !== "info")
@@ -736,4 +736,33 @@ test("uninstall asks nothing about a Homebrew item that is not installed", async
   const mac = devsiteMac({ caddy: { installed: false } });
   const r = await uninstall(mac);
   for (const q of BREW_QUESTIONS) expect(r.stdout).not.toContain(q);
+});
+
+test("uninstall run again after devsite's files are gone still asks the CA and Homebrew questions that apply", async () => {
+  const mac = devsiteMac({
+    node: false,
+    dnsmasq: false,
+    secret: false,
+    caddy: { caddyfile: "", devsiteFiles: false },
+  });
+  mac.trusted = true;
+  const r = await uninstall(mac, { node: false, stdin: fakeStdin(ENTERS, true) });
+  expect(r.status).toBe(0);
+  expect(r.stdout).not.toContain("Nothing to remove");
+  expect(r.stdout).toContain("devsite has no files on this Mac.");
+  expect(r.stdout).toContain(TRUST_QUESTION);
+  expect(r.stdout).toContain(BREW_QUESTIONS[1]);
+  expect(brewCalls(r.calls)).toEqual([]);
+});
+
+test("uninstall with no terminal on a Mac with nothing of devsite's asks nothing and exits 0", async () => {
+  const mac = devsiteMac({
+    node: false,
+    dnsmasq: false,
+    secret: false,
+    caddy: { caddyfile: "", devsiteFiles: false },
+  });
+  const r = await uninstall(mac, { node: false, stdin: fakeStdin("", false) });
+  expect(r.status).toBe(0);
+  expect(r.stdout).toContain("Nothing to remove: devsite has no files on this Mac.");
 });

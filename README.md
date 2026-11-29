@@ -235,6 +235,8 @@ Last, it asks once about each thing you or your other Macs may also use:
 - The trust of Caddy's local CA (`sudo caddy untrust`), only when this Mac trusts it. The CA files in Caddy's storage always stay, so a later `init` reuses the root your other devices trust.
 - `brew services stop caddy`, `brew uninstall caddy` and `brew uninstall dnsmasq`, each only when installed. Enter keeps each one, because devsite does not record whether it installed them.
 
+A second run, after devsite's own files are gone, still asks the CA trust and Homebrew questions that apply.
+
 ```sh
 bunx devsite uninstall
 ```
