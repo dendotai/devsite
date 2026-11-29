@@ -1,9 +1,10 @@
 // The node (ADR 0005), driven over HTTP as Caddy and the clients drive it: each test starts a real node in its own process.
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json";
 import {
@@ -179,6 +180,65 @@ test("the state lives in Application Support and outlives the node", async () =>
   await node.stop();
   const again = await startTestNode(node.home);
   expect((await viaNode(again, "web.internal")).body).toStartWith("web ");
+});
+
+const daysAgo = (days: number) =>
+  new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+
+// A state.json as an earlier node left it, in a new scratch home.
+function homeWithState(
+  projects: Record<string, { live: boolean; lastUsed: string; port?: number }>,
+) {
+  const home = mkdtempSync(join(tmpdir(), "devsite-home-"));
+  const dir = join(home, "Library", "Application Support", "devsite");
+  mkdirSync(dir, { recursive: true });
+  const full = Object.fromEntries(
+    Object.entries(projects).map(([name, p], i) => [
+      name,
+      {
+        project: name,
+        port: p.port ?? 1 + i,
+        folder: `/Users/me/Projects/${name}`,
+        mac: "mac-1",
+        devsiteVersion: "",
+        ...p,
+      },
+    ]),
+  );
+  writeFileSync(join(dir, "state.json"), JSON.stringify({ projects: full }));
+  return { home, file: join(dir, "state.json") };
+}
+
+const savedNames = (file: string) =>
+  Object.keys(JSON.parse(readFileSync(file, "utf8")).projects).sort();
+
+test("at start, the node removes each project unused for 90 days, and keeps a live one and a newer one", async () => {
+  const { home, file } = homeWithState({
+    old: { live: false, lastUsed: daysAgo(90) },
+    recent: { live: false, lastUsed: daysAgo(89) },
+    "long-running": { live: true, lastUsed: daysAgo(200) },
+  });
+  const node = await startTestNode(home);
+  expect(savedNames(file)).toEqual(["long-running", "recent"]);
+  const page = await viaNode(node, "old.localhost");
+  expect(page.status).toBe(404);
+  expect(page.body).toContain('No project named <em class="host">old</em> has run on this Mac.');
+  expect((await fetch(`${node.url}/tls-allowed?domain=old.internal`)).status).toBe(403);
+});
+
+test("a project start removes a project that became unused while the node ran", async () => {
+  const gone = await startDevServer("gone");
+  const { home, file } = homeWithState({
+    "long-running": { live: true, lastUsed: daysAgo(200), port: gone.port },
+  });
+  await gone.close();
+  const node = await startTestNode(home);
+  // The first request finds the dead dev server, so the project is no longer live.
+  expect((await viaNode(node, "long-running.localhost")).status).toBe(503);
+  expect(savedNames(file)).toEqual(["long-running"]);
+  const dev = await startDevServer();
+  await register(node, "web", { port: dev.port });
+  expect(savedNames(file)).toEqual(["web"]);
 });
 
 test("status names the node's devsite version", async () => {
