@@ -1,6 +1,6 @@
-# Known gaps and risks
+# Limitations
 
-Each entry is accepted, with its reason; a gap that waits for a fix is its issue instead. A change that closes an entry deletes it.
+What this project does not do, each entry with the reason why it is accepted. A gap found during work is fixed, opened as an issue, or accepted by the user; only an accepted one goes here. A change that removes a limitation deletes its entry.
 
 - **The stored secret and the CA root key.** A program that runs as the user can read the Tailscale OAuth client secret from the login Keychain with no prompt, and change every DNS setting of the tailnet with it. The same program can read the key of Caddy's CA root, which the phone trusts. With both, it can send the phone to a false copy of a site that the phone accepts as real. Accepted because the node reads the secret with no one present. Looked at again when the node is a signed app (#112), because macOS can then limit the secret to that app.
 - **An HTTP/3 connection from before `Alt-Svc: clear`.** A browser that holds one stays on its machine until that connection ends. Accepted because it happens once per browser.
@@ -12,3 +12,5 @@ Each entry is accepted, with its reason; a gap that waits for a fix is its issue
 - **A Caddy that runs as root and listens only on the Tailscale IP.** While its node is down, it answers an empty 502. Accepted because `doctor` is red for that setup.
 - **A devsite node that starts before Tailscale.** A name live on another machine gets the offline page "devsite cannot look for … on your other machines yet", because the node has no list of the other machines yet. Accepted because it lasts at most about 10 s after Tailscale connects, and the page then opens the project.
 - **A machine that loses its network or crashes while a request is relayed to it.** The request waits with no limit, because the relay has no limit on an answer. Accepted because a reload after 5 s gets the offline page; a machine that goes to sleep closes its heartbeat connection first, which ends the request with a page that names the machine.
+- **A route that another tool adds inside a site's route at runtime.** The load step of `init` lists the top-level live routes a Caddy reload drops, so it does not list this one. Accepted because no tool is known to add routes there, and a comparison of each site's whole route would also show a saved but not yet loaded Caddyfile edit as added by another tool (#91).
+- **A root Caddy whose Caddyfile only root can read.** `caddy adapt` runs as the user and fails, so the load step says only that it cannot list the routes the load drops. Accepted because the setup is rare and the reload still works (#91).
