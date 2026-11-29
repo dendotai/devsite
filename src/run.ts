@@ -7,6 +7,7 @@ import { caExport } from "./commands/ca";
 import { doctor } from "./commands/doctor";
 import { init } from "./commands/init";
 import { runNode } from "./commands/node";
+import { uninstall } from "./commands/uninstall";
 import { type CliContext, processContext } from "./context";
 
 type FlagDef = {
@@ -85,6 +86,14 @@ const COMMANDS: Record<string, Command> = {
     ],
     flags: {},
     run: (_values, ctx) => doctor(ctx),
+  },
+  uninstall: {
+    summary: [
+      "Remove devsite's own files from this Mac: the node, its dnsmasq, the Tailscale secret.",
+      "Prints the plan and asks once; every root step runs in one sudo call.",
+    ],
+    flags: {},
+    run: (_values, ctx) => uninstall(ctx),
   },
   "ca export": {
     summary: [

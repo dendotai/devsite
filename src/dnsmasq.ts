@@ -380,3 +380,16 @@ export function planDnsmasq(d: Dnsmasq): DnsmasqPlan {
     rootCommands,
   };
 }
+
+// The root commands that stop devsite's dnsmasq and delete its files; null when none of them is left. A user's own dnsmasq is never touched (ADR 0003).
+export function removeDnsmasqCommands(ctx: CliContext): RootCommand[] | null {
+  const { conf, plist } = dnsmasqPaths(ctx);
+  const dir = dirname(conf);
+  const loaded = isLoaded(ctx);
+  if (!loaded && !existsSync(plist) && !existsSync(dir)) return null;
+  return [
+    ...(loaded ? [["launchctl", "bootout", `system/${LABEL}`], waitUntilUnloaded()] : []),
+    ["rm", "-f", plist],
+    ["rm", "-rf", dir],
+  ];
+}

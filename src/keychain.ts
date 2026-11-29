@@ -47,3 +47,9 @@ export function readSecret(env: { DEVSITE_SECURITY?: string }): Promise<string |
     });
   });
 }
+
+// true when the Keychain held the secret and `security` deleted it.
+export function deleteSecret(ctx: CliContext): boolean {
+  const args = ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT];
+  return exec(SECURITY, args, ctx, true).status === 0;
+}

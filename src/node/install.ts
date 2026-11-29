@@ -1,5 +1,5 @@
 // How init installs the node (ADR 0005): the devsite program it runs from goes into Application Support, and a per-user LaunchAgent starts it at login and again after a crash.
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { callNode, NODE_PORT } from "../client.mjs";
@@ -103,6 +103,35 @@ export const nodeAddress = () => `127.0.0.1:${NODE_PORT}`;
 const BOOTSTRAP_TRIES = 5;
 const BOOTSTRAP_GAP_MS = 500;
 
+// An empty DEVSITE_UID must not count: Number("") is 0, which would read as root.
+export const userId = (ctx: CliContext) =>
+  ctx.env.DEVSITE_UID ? Number(ctx.env.DEVSITE_UID) : (process.getuid?.() ?? -1);
+const nodeJob = (ctx: CliContext) => `gui/${userId(ctx)}/${NODE_LABEL}`;
+
+// A node that still answers after the bootout is not the LaunchAgent's.
+async function bootOutNode(command: string, ctx: CliContext) {
+  exec("launchctl", ["bootout", nodeJob(ctx)], ctx, true);
+  const old = await waitForAnswer(false, nodeWaitMs(ctx));
+  if (old.ok) {
+    throw new Error(
+      `process ${old.status.pid} (devsite ${old.status.version}) holds ${nodeAddress()}, and it is not the node's LaunchAgent. Stop it, then run ${command} again.`,
+    );
+  }
+}
+
+export function nodeInstalled(ctx: CliContext): boolean {
+  return (
+    existsSync(nodePlistPath(ctx)) ||
+    exec("launchctl", ["print", nodeJob(ctx)], ctx, true).status === 0
+  );
+}
+
+// The bootout's SIGTERM closes the node, which tells each follower it is going, so a follower starts a takeover (ADR 0005).
+export async function uninstallNode(ctx: CliContext) {
+  await bootOutNode("uninstall", ctx);
+  rmSync(nodePlistPath(ctx), { force: true });
+}
+
 // A bootout of a node that is not loaded fails, and the install goes on: only the bootstrap must work.
 export async function installNode(ctx: CliContext) {
   const source = programSource(ctx);
@@ -111,7 +140,7 @@ export async function installNode(ctx: CliContext) {
       "init installs the node from the built devsite: run `bun run build`, then `node dist/cli.js init`",
     );
   }
-  const uid = ctx.env.DEVSITE_UID ? Number(ctx.env.DEVSITE_UID) : (process.getuid?.() ?? -1);
+  const uid = userId(ctx);
   const program = installedProgram(ctx);
   const log = nodeLog(ctx.env);
   mkdirSync(dirname(program), { recursive: true });
@@ -120,14 +149,8 @@ export async function installNode(ctx: CliContext) {
   copyFileSync(source, program);
   writeFileSync(nodePlistPath(ctx), renderNodePlist(stableRuntime(process.execPath), program, log));
   const waitMs = nodeWaitMs(ctx);
-  exec("launchctl", ["bootout", `gui/${uid}/${NODE_LABEL}`], ctx, true);
-  // A node that still answers after the bootout is not the LaunchAgent's: the new node could not bind its port, and init would read the old one as installed.
-  const old = await waitForAnswer(false, waitMs);
-  if (old.ok) {
-    throw new Error(
-      `process ${old.status.pid} (devsite ${old.status.version}) holds ${nodeAddress()}, and it is not the node's LaunchAgent. Stop it, then run init again.`,
-    );
-  }
+  // An old node left answering means the new node could not bind its port, and init would read the old one as installed.
+  await bootOutNode("init", ctx);
   for (let tries = 1; ; tries++) {
     const boot = exec("launchctl", ["bootstrap", `gui/${uid}`, nodePlistPath(ctx)], ctx, true);
     if (boot.status === 0) break;
