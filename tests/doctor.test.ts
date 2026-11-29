@@ -2,7 +2,6 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import pkg from "../package.json";
 import {
@@ -432,15 +431,13 @@ async function doctorWithOtherMac(
   m: Machine,
   theirs: number | ((res: import("node:http").ServerResponse) => void),
 ) {
-  const otherMac = createServer();
-  await new Promise<void>((r) => otherMac.listen(0, "::1", r));
-  const peerPort = (otherMac.address() as AddressInfo).port;
-  otherMac.removeAllListeners("request");
-  otherMac.on("request", (_req, res) => {
+  const peerPort = await freePort();
+  const otherMac = createServer((_req, res) => {
     if (typeof theirs === "function") return theirs(res);
     res.writeHead(theirs === 1 ? 200 : 400, { "devsite-protocol": String(theirs) });
     res.end("{}");
   });
+  await new Promise<void>((r) => otherMac.listen(peerPort, "::1", r));
   const cwd = makeRepo();
   const node = await startTestNode(undefined, {
     peerPort,
