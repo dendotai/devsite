@@ -61,7 +61,7 @@ import { ALLOWED_SOURCES, guardCaddyfileLines } from "../guard.mjs";
 import { findCaddy, type KnownInstall, unknownFix } from "../install";
 import { BOLD, CYAN, exec, GREEN, type Paint, painter, plural, RED, type RootCommand } from "../io";
 import { SECRET_RE, storeSecret } from "../keychain";
-import { installNode, nodeJob, readNode, readPeers, userId } from "../node/install";
+import { installNode, readNode, readPeers, userId } from "../node/install";
 import type { RouteState } from "../node/main-mac";
 import { RELAYED_HEADER } from "../node/relay";
 import { nodeLog, supportDir } from "../paths";
@@ -716,13 +716,9 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
   }
   if (repairs.has("unblock-node") && p.nodeRuntime !== null) {
     steps.push({
-      text: "let other machines reach the node through the macOS firewall, and restart the node",
+      text: "let other machines reach the node through the macOS firewall",
       repair: "unblock-node",
-      // A firewall change may not reach a node that already listens, so the node restarts after it.
-      root: [
-        [SOCKETFILTERFW, "--unblockapp", p.nodeRuntime],
-        ["launchctl", "kickstart", "-k", nodeJob(ctx)],
-      ],
+      root: [[SOCKETFILTERFW, "--unblockapp", p.nodeRuntime]],
     });
   }
   if (p.dnsmasq !== null) steps.push(...dnsmasqSteps(p.dnsmasq, ctx));

@@ -106,7 +106,7 @@ const BOOTSTRAP_GAP_MS = 500;
 // An empty DEVSITE_UID must not count: Number("") is 0, which would read as root.
 export const userId = (ctx: CliContext) =>
   ctx.env.DEVSITE_UID ? Number(ctx.env.DEVSITE_UID) : (process.getuid?.() ?? -1);
-export const nodeJob = (ctx: CliContext) => `gui/${userId(ctx)}/${NODE_LABEL}`;
+const nodeJob = (ctx: CliContext) => `gui/${userId(ctx)}/${NODE_LABEL}`;
 
 // A node that still answers after the bootout is not the LaunchAgent's.
 async function bootOutNode(command: string, ctx: CliContext) {
