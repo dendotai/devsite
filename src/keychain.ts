@@ -37,21 +37,21 @@ export function storeSecret(secret: string, ctx: CliContext): boolean {
   return r.status === 0 && !r.error && hasSecret(ctx);
 }
 
-// DEVSITE_SECURITY names a stand-in for `security` in tests. null when the Keychain holds no secret or is locked.
+const READ_ARGS = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"];
+
+// The node's read. DEVSITE_SECURITY names a stand-in for `security` in tests. null when the Keychain holds no secret or is locked.
 export function readSecret(env: { DEVSITE_SECURITY?: string }): Promise<string | null> {
-  const args = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"];
   return new Promise((resolve) => {
-    execFile(env.DEVSITE_SECURITY || SECURITY, args, { timeout: 3000 }, (err, stdout) => {
+    execFile(env.DEVSITE_SECURITY || SECURITY, READ_ARGS, { timeout: 3000 }, (err, stdout) => {
       const secret = stdout.trim();
       resolve(err || secret === "" ? null : secret);
     });
   });
 }
 
-// The secret through the CLI's runner, for `uninstall`, which still needs it once the Keychain item is gone. null when the Keychain holds none.
-export function secretValue(ctx: CliContext): string | null {
-  const args = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"];
-  const r = exec(SECURITY, args, ctx, true);
+// The CLI's read, through its runner. null when the Keychain holds no secret or is locked.
+export function readSecretForCli(ctx: CliContext): string | null {
+  const r = exec(SECURITY, READ_ARGS, ctx, true);
   return r.status === 0 && r.out !== "" ? r.out : null;
 }
 

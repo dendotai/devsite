@@ -652,7 +652,7 @@ test("uninstall says it leaves the route when Tailscale's API gives no answer, a
   expect(r.status).toBe(0);
   expect(r.stdout).not.toContain(ROUTE_QUESTION);
   expect(r.stdout).toContain(
-    "uninstall could not read the split DNS route through Tailscale's API, so it leaves the route.",
+    "devsite could not read the split DNS route from Tailscale's API, so it leaves the route.",
   );
   expect(r.stdout).toContain("https://login.tailscale.com/admin/dns");
 });

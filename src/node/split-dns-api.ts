@@ -15,7 +15,6 @@ export type SplitDnsApi = {
   // The nameservers of the route, [] for none; null when the API gave no answer.
   read: () => Promise<string[] | null>;
   write: (ip: string) => Promise<boolean>;
-  // Deletes the route, for `uninstall` on the last Mac.
   clear: () => Promise<boolean>;
 };
 
