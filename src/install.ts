@@ -65,9 +65,10 @@ function findCaddyProcess(ctx: CliContext): CaddyProcess | null {
   return null;
 }
 
-type BrewService = { pid?: number | null; log_path?: string | null };
+// loaded: launchd has the service, so it starts Caddy at login.
+type BrewService = { pid?: number | null; log_path?: string | null; loaded?: boolean };
 
-function brewService(ctx: CliContext): BrewService | null {
+export function brewService(ctx: CliContext): BrewService | null {
   const r = exec("brew", ["services", "info", "caddy", "--json"], ctx, true);
   if (r.status !== 0) return null;
   try {

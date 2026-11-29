@@ -43,11 +43,14 @@ async function readAnswer(
   }
 }
 
-// Ctrl-C reads as "stop".
-export async function confirm(question: string, ctx: CliContext): Promise<boolean> {
-  // Y is the default, as in apt: Enter applies too.
+// Ctrl-C reads as "stop". Enter takes the default, as in apt: yes unless defaultYes is false, for a question shown as [y/N].
+export async function confirm(
+  question: string,
+  ctx: CliContext,
+  defaultYes = true,
+): Promise<boolean> {
   const answer = await readAnswer(question, ctx);
-  const yes = answer === "y" || answer === "enter";
+  const yes = answer === "y" || (answer === "enter" && defaultYes);
   ctx.stdout.write(`${yes ? "y" : "n"}\n`);
   return yes;
 }
