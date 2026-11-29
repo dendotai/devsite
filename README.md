@@ -151,7 +151,6 @@ Setup
   Runs as: you (devsite's default)
   Caddy storage: /opt/homebrew/var/lib/caddy (the Caddyfile's storage line)
   dnsmasq: devsite's config /Library/Application Support/devsite/dnsmasq.conf, listens on 100.90.1.2
-  Hosts unused for 30+ days: none
 ```
 
 Then the checks. They check outcomes, not how they came about, so a setup you built another way passes:
@@ -243,7 +242,7 @@ bunx devsite uninstall
 
 devsite cannot delete the Tailscale OAuth client, so `uninstall` prints the link to the [Trust credentials page](https://console.tailscale.com/admin/settings/trust-credentials): delete the client there once no Mac runs devsite.
 
-Note: a renamed or deleted project stays in the node's state, and its old name keeps answering the offline page. `devsite doctor` lists projects unused for 30+ days.
+A project that is not live on a Mac and has not started there for 90 days leaves that Mac's node, so the old name of a renamed or deleted project stops answering the offline page. Its next start brings it back.
 
 ## Requirements
 

@@ -191,7 +191,24 @@ function parseRegistration(body: unknown): Registration | null {
   };
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+// UTC date, YYYY-MM-DD, as lastUsed holds it.
+const daysAgo = (days: number) =>
+  new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+const today = () => daysAgo(0);
+
+const UNUSED_DAYS = 90;
+
+// An unused project leaves the state, so its name leaves the offline page and the on-demand ask; its next start writes the entry again. lastUsed changes only at a start, so a live project stays whatever its date.
+function removeUnused(state: State): boolean {
+  const cutoff = daysAgo(UNUSED_DAYS);
+  let removed = false;
+  for (const [name, p] of Object.entries(state.projects)) {
+    if (p.live || p.lastUsed > cutoff) continue;
+    delete state.projects[name];
+    removed = true;
+  }
+  return removed;
+}
 
 // Every Mac's node listens for the other nodes on its Tailscale IPs, at one port: the loopback port, NODE_PORT. peerPort differs from it only in tests.
 export type NodeOptions = {
@@ -241,6 +258,7 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
   const state = readState(file);
   const mac = hostname().replace(/\.local$/, "");
   const save = () => writeState(file, state);
+  if (removeUnused(state)) save();
   // The port is known once the loopback server listens.
   let peersAt = peerPort ?? port;
   // The last tailnet read.
@@ -421,6 +439,7 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
       lastUsed: today(),
       devsiteVersion: body.devsiteVersion ?? "",
     };
+    removeUnused(state);
     save();
     sendJson(res, 200, state.projects[name]);
   };

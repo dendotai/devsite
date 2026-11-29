@@ -87,7 +87,6 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
   expect(r.stdout).toContain(
     `Caddy storage: ${join(m.dir, "storage")} (the Caddyfile's storage line)`,
   );
-  expect(r.stdout).toContain("Projects unused for 30+ days: none");
   expect(r.stdout).toContain(`Node log: ${join(m.home, "Library", "Logs", "devsite", "node.log")}`);
   expect(r.stdout).toContain(
     "Tailscale secret: login Keychain, service devsite, account tailscale-oauth-client-secret\n",
@@ -468,33 +467,6 @@ test("a project whose devsite is newer than the node: red, with init in that pro
   expect(r.stdout).toContain("✗ no project runs a devsite newer than the node — shop runs 99.0.0");
   expect(r.stdout).toContain("fix: run `bunx devsite init` in /Users/me/Projects/shop");
   expect(r.status).toBe(1);
-});
-
-test("the node's projects unused for 30+ days are listed in the Setup section", async () => {
-  await mockAdmin([nodeRoute()]);
-  const m = setUpMachine();
-  const state = join(m.home, "Library", "Application Support", "devsite");
-  mkdirSync(state, { recursive: true });
-  const project = (lastUsed: string) => ({
-    project: "x",
-    port: 1,
-    folder: "/x",
-    mac: "mac",
-    live: false,
-    lastUsed,
-    devsiteVersion: "",
-  });
-  writeFileSync(
-    join(state, "state.json"),
-    JSON.stringify({
-      projects: {
-        old: project("2020-01-01"),
-        fresh: project(new Date().toISOString().slice(0, 10)),
-      },
-    }),
-  );
-  const r = await doctor(m, { cwd: makeEmptyRepo(), node: {} });
-  expect(r.stdout).toContain("Projects unused for 30+ days: old (last used 2020-01-01)");
 });
 
 // --- the other Macs' nodes ---

@@ -36,18 +36,6 @@ import { findStorage, type Storage } from "../storage";
 import { tailscaleChecks } from "../tailscale";
 import { caddyfileBackups, refuseRoot } from "./init";
 
-const UNUSED_DAYS = 30;
-
-// The node keeps each project's last-used date; a name unseen for 30+ days may be one to clean up.
-function unusedNames(node: NodeAnswer): string[] {
-  if (!node.ok) return [];
-  const cutoff = new Date(Date.now() - UNUSED_DAYS * 86_400_000).toISOString().slice(0, 10);
-  return Object.entries(node.status.projects)
-    .filter(([, p]) => p.lastUsed <= cutoff)
-    .map(([name, p]) => `${name} (last used ${p.lastUsed})`)
-    .sort();
-}
-
 // The Setup section names each place devsite writes, written or not, so a user sees every place to look.
 const pathOrNotWritten = (path: string) => (existsSync(path) ? path : `${path} (not written)`);
 
@@ -55,7 +43,6 @@ function printSetup(
   install: CaddyInstall,
   storage: Storage | null,
   dns: DnsmasqProbe,
-  node: NodeAnswer,
   ctx: CliContext,
   paint: Paint,
 ) {
@@ -100,10 +87,6 @@ function printSetup(
   if (storage !== null)
     line(`Caddy storage: ${storage.root ?? "not read by devsite"} (${storage.source})`);
   dnsmasqLines();
-  const unused = unusedNames(node);
-  line(
-    `Projects unused for ${UNUSED_DAYS}+ days: ${unused.length === 0 ? "none" : unused.join(", ")}`,
-  );
 }
 
 // A name the node holds for a folder outside this repo belongs to another project: the two would take turns at one URL.
@@ -151,7 +134,7 @@ export async function doctor(ctx: CliContext = processContext()): Promise<number
   const install = findCaddy(read.settings, ctx);
   const storage = install.kind === "unknown" ? null : await findStorage(install, ctx);
   const dns = probeDnsmasq(read.settings, ctx);
-  printSetup(install, storage, dns, node, ctx, paint);
+  printSetup(install, storage, dns, ctx, paint);
 
   const caddyResults: Result[] =
     install.kind === "unknown"
