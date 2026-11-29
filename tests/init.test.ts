@@ -149,10 +149,10 @@ test("a macOS firewall that blocks the node's runtime: one step unblocks it in t
     /✗ the macOS firewall lets other machines reach the node — it blocks \//,
   );
   expect(r.stdout).toContain(
-    "Step 1 of 1: let other machines reach the node through the macOS firewall, and restart the node  [sudo]",
+    "Step 1 of 1: let other machines reach the node through the macOS firewall  [sudo]",
   );
   expect(r.ran.filter((c) => c.startsWith("sudo"))).toEqual([
-    `sudo -p \n  Password for sudo (%u):  sh -c ${SOCKETFILTERFW} --unblockapp ${process.execPath} && launchctl kickstart -k gui/${process.getuid?.()}/ai.den.devsite.node`,
+    `sudo -p \n  Password for sudo (%u):  sh -c ${SOCKETFILTERFW} --unblockapp ${process.execPath}`,
   ]);
   expect(r.status).toBe(0);
 });
