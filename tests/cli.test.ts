@@ -57,7 +57,7 @@ test("--version prints the version and exits 0", async () => {
 });
 
 test("unknown subcommand prints usage and exits 1", async () => {
-  const r = devsite(["uninstall"]);
+  const r = devsite(["frobnicate"]);
   expect(r.status).toBe(1);
   expect(r.stderr).toContain("Usage: devsite");
 });

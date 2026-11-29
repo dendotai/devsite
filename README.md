@@ -227,22 +227,22 @@ What `devsite init` changes (each changed file shows its diff first, except the 
 
 What the Vite plugin changes: nothing on disk. It tells the node the project's name, port and folder.
 
-**Undoing it** — there is no `devsite uninstall` command yet, so removal is manual:
+**Undoing it** — `devsite uninstall` removes devsite's own files: it prints its plan, and one `y` runs it, with one `sudo` for the root files. It stops the node, so another Mac takes the split DNS route, and removes its LaunchAgent, `~/Library/Application Support/devsite/` and `~/Library/Logs/devsite/`; it stops devsite's dnsmasq and removes its LaunchDaemon and `/Library/Application Support/devsite/`; last, it deletes the Tailscale secret from the login Keychain.
 
 ```sh
-sudo launchctl bootout system/ai.den.devsite.dnsmasq   # stop devsite's dnsmasq
-sudo rm /Library/LaunchDaemons/ai.den.devsite.dnsmasq.plist
-sudo rm -rf "/Library/Application Support/devsite"
-sudo caddy untrust                      # remove the CA root from the keychain
-launchctl bootout gui/$(id -u)/ai.den.devsite.node      # stop the node
-rm ~/Library/LaunchAgents/ai.den.devsite.node.plist
-rm -rf /opt/homebrew/etc/devsite.d      # devsite's own Caddy directory
-# then remove the import line and the on_demand_tls block from /opt/homebrew/etc/Caddyfile, or restore Caddyfile.pre-devsite
-rm -rf ~/Library/Application\ Support/devsite ~/Library/Logs/devsite   # the node, its state, settings, logs
-security delete-generic-password -s devsite -a tailscale-oauth-client-secret   # the OAuth client secret
+bunx devsite uninstall
 ```
 
-Also delete the `internal` split DNS nameserver in the [Tailscale admin console](https://login.tailscale.com/admin/dns), and the OAuth client on the [Trust credentials page](https://console.tailscale.com/admin/settings/trust-credentials).
+`uninstall` leaves the rest in place. Remove it by hand:
+
+```sh
+sudo caddy untrust                      # remove the CA root from the keychain
+rm -rf /opt/homebrew/etc/devsite.d      # devsite's own Caddy directory
+# then remove the import line and the on_demand_tls block from /opt/homebrew/etc/Caddyfile, or restore Caddyfile.pre-devsite
+brew services stop caddy && brew uninstall caddy dnsmasq   # only when nothing else of yours uses them
+```
+
+On your last Mac, also delete the `internal` split DNS nameserver in the [Tailscale admin console](https://login.tailscale.com/admin/dns), and the OAuth client on the [Trust credentials page](https://console.tailscale.com/admin/settings/trust-credentials).
 
 Note: a renamed or deleted project stays in the node's state, and its old name keeps answering the offline page. `devsite doctor` lists projects unused for 30+ days.
 

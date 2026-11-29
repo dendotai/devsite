@@ -244,6 +244,20 @@ test("a bootstrap that launchd refuses while the old node exits is tried again",
   expect(tries).toBe(3);
 });
 
+test("no node and a CA root the keychain trusts: init plans the node only, with no trust step and no phone steps", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  const r = await init(m.caddyfile, {
+    node: false,
+    answers: { onBootstrap: () => void useNodeWith() },
+  });
+  expect(r.stdout).toContain("✓ that CA is trusted in the keychain");
+  expect(r.stdout).toContain("Step 1 of 1: install the node and start it at login, as you");
+  expect(r.ran.some((c) => c.startsWith("sudo"))).toBe(false);
+  expect(r.stdout).not.toContain("Manual, per-device");
+  expect(r.status).toBe(0);
+});
+
 test("a node that does not come up after the install: init stops and names the node's log", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
