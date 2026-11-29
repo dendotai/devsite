@@ -227,7 +227,7 @@ What `devsite init` changes (each changed file shows its diff first, except the 
 
 What the Vite plugin changes: nothing on disk. It tells the node the project's name, port and folder.
 
-**Undoing it** — `devsite uninstall` removes devsite's own files: it prints its plan, and one `y` runs it, with one `sudo` for the root files. It stops the node, so another Mac takes the split DNS route, and removes its LaunchAgent, `~/Library/Application Support/devsite/` and `~/Library/Logs/devsite/`; it stops devsite's dnsmasq and removes its LaunchDaemon and `/Library/Application Support/devsite/`; last, it deletes the Tailscale secret from the login Keychain.
+**Undoing it** — `devsite uninstall` removes devsite's own files: it prints its plan, and one `y` runs it, with one `sudo` for the root files. It stops the node, so another Mac takes the split DNS route, and removes its LaunchAgent, `~/Library/Application Support/devsite/` and `~/Library/Logs/devsite/`; it stops devsite's dnsmasq and removes its LaunchDaemon and `/Library/Application Support/devsite/`; last, it deletes the Tailscale secret from the login Keychain. Then it shows the diff of devsite's part of your Caddy config and asks before it removes it: `devsite.d/` and devsite's own Caddyfile lines (the import line, the `on_demand_tls` ask, the `storage` pin, each `import devsite-guard`), or the objects tagged `devsite.*` in a JSON config or the live config. It reloads Caddy after; for a root Caddy, the Caddy steps run in a second `sudo` call. It never restores `Caddyfile.pre-devsite`, because that would undo your later edits; copy a `default_bind` line that `init` deleted back from that file.
 
 ```sh
 bunx devsite uninstall
@@ -237,8 +237,6 @@ bunx devsite uninstall
 
 ```sh
 sudo caddy untrust                      # remove the CA root from the keychain
-rm -rf /opt/homebrew/etc/devsite.d      # devsite's own Caddy directory
-# then remove the import line and the on_demand_tls block from /opt/homebrew/etc/Caddyfile, or restore Caddyfile.pre-devsite
 brew services stop caddy && brew uninstall caddy dnsmasq   # only when nothing else of yours uses them
 ```
 

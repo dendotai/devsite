@@ -129,10 +129,12 @@ export function loadAdminConfig(config: unknown) {
   liveConfig = config;
 }
 
-// Each PUT and PATCH the mock took, in order.
+// Each PUT, PATCH and DELETE the mock took, in order.
 export const adminWrites: { method: string; path: string; body: unknown }[] = [];
 
-// Serves `routes` as server srv0's route list, as Caddy's GET /config/apps/http/servers does, or `config` as the whole live config (GET /config/); `storage` as the live config's storage (Caddy answers null when there is none), and `caRoot` as the local CA's root, as GET /pki/ca/local does. A PUT or PATCH changes the live config as Caddy's admin API does.
+export const adminConfig = () => liveConfig;
+
+// Serves `routes` as server srv0's route list, as Caddy's GET /config/apps/http/servers does, or `config` as the whole live config (GET /config/); `storage` as the live config's storage (Caddy answers null when there is none), and `caRoot` as the local CA's root, as GET /pki/ca/local does. A PUT, PATCH or DELETE changes the live config as Caddy's admin API does.
 export async function mockAdmin(
   routes: unknown[],
   opts: { caRoot?: string; storage?: object; config?: object | null } = {},
@@ -147,10 +149,14 @@ export async function mockAdmin(
     res.end(JSON.stringify(body));
   };
   const server = createServer(async (req, res) => {
-    if (req.method === "PUT" || req.method === "PATCH") {
+    if (req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE") {
       let body = "";
       for await (const chunk of req) body += chunk;
-      const op = { method: req.method, path: req.url ?? "", body: JSON.parse(body) };
+      const op = {
+        method: req.method,
+        path: req.url ?? "",
+        body: body === "" ? null : JSON.parse(body),
+      };
       adminWrites.push(op);
       try {
         liveConfig = applyOp(liveConfig, { ...op, planLine: "" } as AdminOp);
