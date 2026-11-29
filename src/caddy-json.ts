@@ -34,9 +34,14 @@ export function initPrintsJson(
 // What `caddy adapt` makes of devsite's route and the ask, untagged.
 export type DevsiteObjects = { route: object; errors: object; policy: object; ask: object };
 
-// One admin API request. A PUT to a path whose last segment is an array index inserts there; any other PUT sets a key the config lacks.
+// One admin API request. A PUT to a path whose last segment is an array index inserts there; any other PUT sets a key the config lacks. A DELETE takes no body.
 // planLine: what the request does, as the plan prints it.
-export type AdminOp = { method: "PUT" | "PATCH"; path: string; body: unknown; planLine: string };
+export type AdminOp = {
+  method: "PUT" | "PATCH" | "DELETE";
+  path: string;
+  body: unknown;
+  planLine: string;
+};
 
 // The parts of an adapted config that make devsite's objects: the one server's first route and first error route, the first TLS policy, and the ask.
 export function devsiteObjects(adapted: unknown): DevsiteObjects {
@@ -82,21 +87,25 @@ function listensOn443(server: unknown): boolean {
   });
 }
 
-function findTagged(node: unknown, tag: string): unknown {
+// The outermost object whose tag passes the test, searched in document order.
+function findTaggedWhere(node: unknown, test: (tag: string) => boolean): CaddyConfig | undefined {
   if (Array.isArray(node)) {
     for (const v of node) {
-      const found = findTagged(v, tag);
+      const found = findTaggedWhere(v, test);
       if (found !== undefined) return found;
     }
   } else if (node !== null && typeof node === "object") {
-    if ((node as CaddyConfig)["@id"] === tag) return node;
+    const tag = (node as CaddyConfig)["@id"];
+    if (typeof tag === "string" && test(tag)) return node as CaddyConfig;
     for (const v of Object.values(node)) {
-      const found = findTagged(v, tag);
+      const found = findTaggedWhere(v, test);
       if (found !== undefined) return found;
     }
   }
   return undefined;
 }
+
+const findTagged = (node: unknown, tag: string) => findTaggedWhere(node, (t) => t === tag);
 
 function valueAt(config: unknown, path: string[]): unknown {
   let node = config;
@@ -208,9 +217,93 @@ export function planOps(config: CaddyConfig | null, objects: DevsiteObjects): Ad
   return ops;
 }
 
+const isDevsiteTag = (tag: string) => tag.startsWith("devsite.");
+
+function describeTag(tag: string): string {
+  const inServer = tag.match(/^devsite\.(node|errors)\.(.+)$/);
+  if (inServer?.[1] === "node") return `devsite's route in server ${inServer[2]}`;
+  if (inServer?.[1] === "errors")
+    return `devsite's "node not running" page in server ${inServer[2]}`;
+  if (tag === TAG.policy) return "devsite's TLS policy";
+  if (tag === TAG.ask) return "devsite's on-demand ask";
+  return "devsite's object";
+}
+
+// The server init added holds nothing of the user's once devsite's routes are gone: no route, no error route, and no field init did not write.
+function holdsOnlyDevsite(server: unknown): boolean {
+  if (server === null || typeof server !== "object") return false;
+  const s = server as { routes?: unknown; errors?: unknown };
+  const errors = s.errors as { routes?: unknown } | undefined;
+  const untagged = (list: unknown) =>
+    Array.isArray(list) &&
+    list.some((r) => {
+      const tag = (r as CaddyConfig | null)?.["@id"];
+      return typeof tag !== "string" || !isDevsiteTag(tag);
+    });
+  return (
+    Object.keys(server).every((k) => ["listen", "routes", "errors"].includes(k)) &&
+    (errors === undefined || Object.keys(errors).every((k) => k === "routes")) &&
+    !untagged(s.routes) &&
+    !untagged(errors?.routes)
+  );
+}
+
+// The ops that delete devsite's part of config, in the order they run: the server init added, when nothing of the user's is in it, then each object tagged devsite.* that is left.
+export function removalOps(config: CaddyConfig | null): AdminOp[] {
+  let current: unknown = config ?? {};
+  const ops: AdminOp[] = [];
+  const push = (op: AdminOp) => {
+    ops.push(op);
+    current = applyOp(current, op);
+  };
+  const server = ["apps", "http", "servers", SERVER];
+  if (holdsOnlyDevsite(valueAt(current, server))) {
+    push({
+      method: "DELETE",
+      path: urlOf(server),
+      body: null,
+      planLine: `deletes the server ${SERVER}, which init added`,
+    });
+  }
+  for (;;) {
+    const t = findTaggedWhere(current, isDevsiteTag)?.["@id"] as string | undefined;
+    if (t === undefined) break;
+    push({
+      method: "DELETE",
+      path: `/id/${t}`,
+      body: null,
+      planLine: `deletes ${describeTag(t)} (${t})`,
+    });
+  }
+  return ops;
+}
+
+// Removes the child of node that matches, from an array or an object; true once one is gone.
+function removeChild(node: unknown, matches: (child: unknown, key: string) => boolean): boolean {
+  if (node === null || typeof node !== "object") return false;
+  for (const [key, v] of Object.entries(node)) {
+    if (matches(v, key)) {
+      if (Array.isArray(node)) node.splice(Number(key), 1);
+      else delete (node as CaddyConfig)[key];
+      return true;
+    }
+  }
+  return false;
+}
+
 // What an op does to a config, as Caddy's admin API does it: for a JSON file init edits, and for the plan of the ops after it.
 export function applyOp(config: unknown, op: AdminOp): unknown {
   const next = structuredClone(config ?? {}) as CaddyConfig;
+  if (op.method === "DELETE" && op.path.startsWith("/id/")) {
+    const tag = op.path.replace(/^\/id\//, "");
+    const remove = (node: unknown): boolean =>
+      node !== null &&
+      typeof node === "object" &&
+      (removeChild(node, (v) => (v as CaddyConfig | null)?.["@id"] === tag) ||
+        Object.values(node).some(remove));
+    if (!remove(next)) throw new Error(`unknown object ID '${tag}'`);
+    return next;
+  }
   if (op.method === "PATCH") {
     const tag = op.path.replace(/^\/id\//, "");
     const swap = (node: unknown): boolean => {
@@ -232,9 +325,14 @@ export function applyOp(config: unknown, op: AdminOp): unknown {
     .split("/")
     .filter((p) => p !== "")
     .map(decodeURIComponent);
-  if (path.length === 0) return structuredClone(op.body);
+  if (path.length === 0) return op.method === "DELETE" ? null : structuredClone(op.body);
   const parent = valueAt(next, path.slice(0, -1)) as CaddyConfig | unknown[];
   const last = path[path.length - 1] as string;
+  if (op.method === "DELETE") {
+    if (!removeChild(parent, (_, key) => key === last))
+      throw new Error(`${op.path} does not exist`);
+    return next;
+  }
   if (Array.isArray(parent)) parent.splice(Number(last), 0, structuredClone(op.body));
   else parent[last] = structuredClone(op.body);
   return next;

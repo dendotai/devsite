@@ -291,7 +291,7 @@ export function renderNodeRoute(page: string | null = nodeDownPage as unknown as
 
 // One planned file operation; next === null deletes the file. rel is the diff's label: the path relative to the Caddyfile's directory, or the absolute path of a file outside it.
 // generated: what a file devsite writes whole is; init names such a file in one line, and --dry-run prints its diff.
-type Change = { rel: string; abs: string; next: string | null; generated?: string };
+export type Change = { rel: string; abs: string; next: string | null; generated?: string };
 
 function dirsToMake(changes: Change[], userFile: string | null): string[] {
   return [
@@ -303,7 +303,7 @@ function dirsToMake(changes: Change[], userFile: string | null): string[] {
 
 let tmpSeq = 0;
 const tmpFiles = new Set<string>();
-function writeTmp(content: string): string {
+export function writeTmp(content: string): string {
   const p = join(tmpdir(), `devsite.next.${process.pid}.${tmpSeq++}`);
   tmpFiles.add(p);
   writeFileSync(p, content);
@@ -335,7 +335,7 @@ function removeDeadRunsTmpFiles() {
 
 // A signal ends the process with no finally run, so each one removes the temp files first, then ends the process as the signal would have.
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-async function removingTmpFiles<T>(run: () => Promise<T>): Promise<T> {
+export async function removingTmpFiles<T>(run: () => Promise<T>): Promise<T> {
   const onSignal = (signal: NodeJS.Signals) => {
     removeTmpFiles();
     for (const s of EXIT_SIGNALS) process.removeListener(s, onSignal);
@@ -351,7 +351,7 @@ async function removingTmpFiles<T>(run: () => Promise<T>): Promise<T> {
 }
 
 // diff's contract: exit 0 identical, exit 1 different — a failed spawn or any other exit is trouble, and must never read as "there is a change" and walk toward a write over a diff nobody saw.
-function unifiedDiff(c: Change, ctx: CliContext): string {
+export function unifiedDiff(c: Change, ctx: CliContext): string {
   const current = existsSync(c.abs) ? c.abs : "/dev/null";
   const currentLabel = current === "/dev/null" ? "/dev/null" : c.rel;
   const next = c.next === null ? "/dev/null" : writeTmp(c.next);
@@ -363,7 +363,7 @@ function unifiedDiff(c: Change, ctx: CliContext): string {
   return r.outRaw;
 }
 
-function paintDiff(diff: string, paint: Paint): string {
+export function paintDiff(diff: string, paint: Paint): string {
   return diff
     .split("\n")
     .map((l) => {
@@ -455,13 +455,13 @@ function loadsConfig(
   return userFile !== null && !repairs.has("start") && (changes.length > 0 || repairs.has("load"));
 }
 
-function reloadCommand(install: KnownInstall, userFile: string): string[] {
+export function reloadCommand(install: KnownInstall, userFile: string): string[] {
   const adapter = install.configKind === "caddyfile" ? ["--adapter", "caddyfile"] : [];
   return ["caddy", "reload", "--config", userFile, ...adapter];
 }
 
 // The live config, for the admin API requests planned against it: null for a Caddy with no config yet, undefined when the admin API does not answer.
-async function readLiveConfig(): Promise<CaddyConfig | null | undefined> {
+export async function readLiveConfig(): Promise<CaddyConfig | null | undefined> {
   try {
     const res = await caddy("/config/", { signal: AbortSignal.timeout(2000) });
     return res.ok ? ((await res.json()) as CaddyConfig | null) : undefined;
@@ -470,12 +470,15 @@ async function readLiveConfig(): Promise<CaddyConfig | null | undefined> {
   }
 }
 
-async function sendOps(ops: AdminOp[]) {
+export async function sendOps(ops: AdminOp[]) {
   for (const op of ops) {
+    const payload =
+      op.method === "DELETE"
+        ? {}
+        : { headers: { "content-type": "application/json" }, body: JSON.stringify(op.body) };
     const res = await caddy(op.path, {
       method: op.method,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(op.body),
+      ...payload,
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
@@ -971,6 +974,60 @@ function planCaddyfile(
 
   const trimmed = text.replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "");
   return { next: `${trimmed}\n`, removedBinds };
+}
+
+// The Caddyfile with devsite's own lines deleted: the import line, each `import devsite-guard`, the ask, and the storage pin, each matched as init writes it, so a storage line or an ask of the user's own stays. A global options block left with nothing in it goes too.
+// before: Caddyfile.pre-devsite. init re-renders a global block that holds only a storage line as its own pin, so a storage line there is the user's, and only devsite's comment above it goes.
+export function caddyfileWithoutDevsite(text: string, before: string | null): string {
+  const lines = text.split("\n");
+  const trimmed = (i: number) => lines[i]?.trim();
+  const userStorage = before !== null && /^[ \t]*storage\b/m.test(before);
+  const drop = new Set<number>();
+  lines.forEach((l, i) => {
+    if (IMPORT_RE.test(l) || /^[ \t]*import[ \t]+devsite-guard(?:[ \t]+#.*)?[ \t]*$/.test(l)) {
+      drop.add(i);
+    }
+  });
+  const block = findGlobalBlock(text);
+  if (block !== null) {
+    const open = text.slice(0, block.start).split("\n").length - 1;
+    const close = open + block.full.replace(/\n$/, "").split("\n").length - 1;
+    const [askComment, askOpen, askLine, askClose] = askLines().map((l) => l.trim());
+    const [pinComment1, pinComment2] = storagePinLines("").map((l) => l.trim());
+    const range = (from: number, to: number) => {
+      for (let i = from; i <= to; i++) drop.add(i);
+    };
+    for (let i = open + 1; i < close; i++) {
+      if (trimmed(i) === askOpen && trimmed(i + 1) === askLine && trimmed(i + 2) === askClose) {
+        range(trimmed(i - 1) === askComment ? i - 1 : i, i + 2);
+      }
+      if (
+        trimmed(i) === "storage file_system {" &&
+        /^root\s/.test(trimmed(i + 1) ?? "") &&
+        trimmed(i + 2) === "}" &&
+        trimmed(i - 3) === pinComment1 &&
+        trimmed(i - 2) === pinComment2 &&
+        trimmed(i - 1)?.startsWith("# this one CA root:")
+      ) {
+        range(i - 3, userStorage ? i - 1 : i + 2);
+      }
+    }
+    let empty = true;
+    for (let i = open + 1; i < close; i++) if (!drop.has(i) && trimmed(i) !== "") empty = false;
+    if (empty) range(open, close);
+  }
+  // A deleted line between two blank lines leaves one blank line.
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (drop.has(i)) {
+      while (drop.has(i + 1)) i++;
+      if (kept.at(-1)?.trim() === "" && trimmed(i + 1) === "") i++;
+      continue;
+    }
+    kept.push(lines[i] as string);
+  }
+  const next = kept.join("\n").replace(/^(?:[ \t]*\n)+/, "");
+  return next.trim() === "" ? "" : `${next.trimEnd()}\n`;
 }
 
 // A top-level entry of the user's own that does not import devsite-guard, so a deleted default_bind would open it to the LAN. line is the index of a site block's opening line, where init can add the import; null for an entry init cannot guard: an import of the user's own (the sites it pulls in are not read here) or a site with no braces.
