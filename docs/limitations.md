@@ -1,6 +1,6 @@
-# Known gaps and risks
+# Limitations
 
-Each entry is accepted, with its reason; a gap that waits for a fix is its issue instead. A change that closes an entry deletes it.
+What this project does not do, each entry with the reason why it is accepted. A gap found during work is fixed, opened as an issue, or accepted by the user; only an accepted one goes here. A change that removes a limitation deletes its entry.
 
 - **The stored secret and the CA root key.** A program that runs as the user can read the Tailscale OAuth client secret from the login Keychain with no prompt, and change every DNS setting of the tailnet with it. The same program can read the key of Caddy's CA root, which the phone trusts. With both, it can send the phone to a false copy of a site that the phone accepts as real. Accepted because the node reads the secret with no one present. Looked at again when the node is a signed app (#112), because macOS can then limit the secret to that app.
 - **An HTTP/3 connection from before `Alt-Svc: clear`.** A browser that holds one stays on its machine until that connection ends. Accepted because it happens once per browser.
