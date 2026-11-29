@@ -15,12 +15,18 @@ export type SplitDnsApi = {
   // The nameservers of the route, [] for none; null when the API gave no answer.
   read: () => Promise<string[] | null>;
   write: (ip: string) => Promise<boolean>;
+  // Deletes the route, for `uninstall` on the last Mac.
+  clear: () => Promise<boolean>;
 };
 
 // The secret carries its client ID (`tskey-client-<ID>-<secret>`); Tailscale's own client sends a placeholder ID with it (feature/oauthkey/oauthkey.go).
 const clientIdOf = (secret: string) => secret.match(/^tskey-client-([^-]+)-/)?.[1] ?? "";
 
-export function makeSplitDnsApi(secret: string, env: ApiEnv): SplitDnsApi {
+export function makeSplitDnsApi(
+  secret: string,
+  env: ApiEnv,
+  log: (s: string) => void = (s) => console.error(`devsite node: ${s}`),
+): SplitDnsApi {
   // Each token lasts an hour; it is taken again a minute before it ends.
   let token: { value: string; until: number } | null = null;
 
@@ -36,7 +42,7 @@ export function makeSplitDnsApi(secret: string, env: ApiEnv): SplitDnsApi {
       signal: AbortSignal.timeout(API_MS),
     });
     if (!res.ok) {
-      console.error(`devsite node: Tailscale refused the OAuth client secret (HTTP ${res.status})`);
+      log(`Tailscale refused the OAuth client secret (HTTP ${res.status})`);
       return null;
     }
     const body = (await res.json()) as { access_token?: unknown; expires_in?: unknown };
@@ -56,12 +62,12 @@ export function makeSplitDnsApi(secret: string, env: ApiEnv): SplitDnsApi {
         signal: AbortSignal.timeout(API_MS),
       });
       if (!res.ok) {
-        console.error(`devsite node: Tailscale's split DNS API answered HTTP ${res.status}`);
+        log(`Tailscale's split DNS API answered HTTP ${res.status}`);
         return null;
       }
       return (await res.json()) as Record<string, unknown>;
     } catch (err) {
-      console.error(`devsite node: Tailscale's API gave no answer: ${(err as Error).message}`);
+      log(`Tailscale's API gave no answer: ${(err as Error).message}`);
       return null;
     }
   };
@@ -83,6 +89,14 @@ export function makeSplitDnsApi(secret: string, env: ApiEnv): SplitDnsApi {
         body: JSON.stringify({ [SPLIT_DNS_DOMAIN]: [ip] }),
       });
       return map !== null && nameservers(map).join() === ip;
+    },
+    // Tailscale's API spec: a domain set to null in a PATCH loses its route.
+    clear: async () => {
+      const map = await call({
+        method: "PATCH",
+        body: JSON.stringify({ [SPLIT_DNS_DOMAIN]: null }),
+      });
+      return map !== null && nameservers(map).length === 0;
     },
   };
 }

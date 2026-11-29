@@ -229,18 +229,17 @@ What the Vite plugin changes: nothing on disk. It tells the node the project's n
 
 **Undoing it** — `devsite uninstall` removes devsite's own files: it prints its plan, and one `y` runs it, with one `sudo` for the root files. It stops the node, so another Mac takes the split DNS route, and removes its LaunchAgent, `~/Library/Application Support/devsite/` and `~/Library/Logs/devsite/`; it stops devsite's dnsmasq and removes its LaunchDaemon and `/Library/Application Support/devsite/`; last, it deletes the Tailscale secret from the login Keychain. Then it shows the diff of devsite's part of your Caddy config and asks before it removes it: `devsite.d/` and devsite's own Caddyfile lines (the import line, the `on_demand_tls` ask, the `storage` pin, each `import devsite-guard`), or the objects tagged `devsite.*` in a JSON config or the live config. It reloads Caddy after; for a root Caddy, the Caddy steps run in a second `sudo` call. It never restores `Caddyfile.pre-devsite`, because that would undo your later edits; copy a `default_bind` line that `init` deleted back from that file.
 
+Last, it asks once about each thing you or your other Macs may also use:
+
+- The `internal` split DNS route, only when no other Mac's node answers to take it over: a `y` deletes it through Tailscale's API, with the secret it read before it deleted it from the Keychain.
+- The trust of Caddy's local CA (`sudo caddy untrust`), only when this Mac trusts it. The CA files in Caddy's storage always stay, so a later `init` reuses the root your other devices trust.
+- `brew services stop caddy`, `brew uninstall caddy` and `brew uninstall dnsmasq`, each only when installed. Enter keeps each one, because devsite does not record whether it installed them.
+
 ```sh
 bunx devsite uninstall
 ```
 
-`uninstall` leaves the rest in place. Remove it by hand:
-
-```sh
-sudo caddy untrust                      # remove the CA root from the keychain
-brew services stop caddy && brew uninstall caddy dnsmasq   # only when nothing else of yours uses them
-```
-
-On your last Mac, also delete the `internal` split DNS nameserver in the [Tailscale admin console](https://login.tailscale.com/admin/dns), and the OAuth client on the [Trust credentials page](https://console.tailscale.com/admin/settings/trust-credentials).
+devsite cannot delete the Tailscale OAuth client, so `uninstall` prints the link to the [Trust credentials page](https://console.tailscale.com/admin/settings/trust-credentials): delete the client there once no Mac runs devsite.
 
 Note: a renamed or deleted project stays in the node's state, and its old name keeps answering the offline page. `devsite doctor` lists projects unused for 30+ days.
 

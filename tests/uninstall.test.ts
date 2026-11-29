@@ -7,6 +7,7 @@ import { type CliContext, processRunner } from "../src/context";
 import { dnsmasqPaths } from "../src/dnsmasq";
 import { installedProgram, nodePlistPath } from "../src/node/install";
 import { nodeLog, settingsFile, stateFile, supportDir } from "../src/paths";
+import { TRUST_CREDENTIALS_URL } from "../src/tailscale";
 import { type CommandCall, cli, fakeStdin, makeIo, scriptedRunner, writeSettings } from "./helpers";
 import {
   adminConfig,
@@ -18,8 +19,12 @@ import {
   useMachine,
   useNodeWith,
 } from "./machine";
+import { useNodes } from "./node-helpers";
+import { fakeSplitDnsApi, type Route, SECRET } from "./split-dns-api";
+import { OTHER_MAC, THIS_MAC, twoMacs } from "./two-macs";
 
 useMachine();
+useNodes();
 
 const UID = "501";
 
@@ -31,6 +36,10 @@ type Mac = {
   nodeLoaded: boolean;
   dnsmasqLoaded: boolean;
   secret: boolean;
+  // Whether `security verify-cert` finds Caddy's CA root trusted.
+  trusted: boolean;
+  // Whether `brew services info caddy` reports the service loaded.
+  brewService: boolean;
   // The `caddy run` line ps prints; null: no Caddy runs.
   running: { user: string; args: string } | null;
 };
@@ -73,6 +82,8 @@ function devsiteMac(
     nodeLoaded: opts.node !== false,
     dnsmasqLoaded: opts.dnsmasq !== false && opts.dnsmasqLoaded !== false,
     secret: opts.secret !== false,
+    trusted: false,
+    brewService: false,
     running: null,
   };
 }
@@ -104,7 +115,14 @@ function runner(mac: Mac, node: { close: () => Promise<void> } | null) {
       return {};
     }
     if (c.cmd === "security" && c.args[0] === "find-generic-password") {
-      return { status: mac.secret ? 0 : 44 };
+      if (!mac.secret) return { status: 44 };
+      return { stdout: c.args.includes("-w") ? `${SECRET}\n` : "" };
+    }
+    if (c.cmd === "security" && c.args[0] === "verify-cert") {
+      return { status: mac.trusted ? 0 : 1 };
+    }
+    if (c.cmd === "brew" && c.args.join(" ") === "services info caddy --json") {
+      return { stdout: JSON.stringify([{ name: "caddy", loaded: mac.brewService }]) };
     }
     if (c.cmd === "security" && c.args[0] === "delete-generic-password") {
       mac.secret = false;
@@ -118,22 +136,33 @@ function runner(mac: Mac, node: { close: () => Promise<void> } | null) {
   });
 }
 
-// heldPort: a node answers that is not the LaunchAgent's, so the bootout stops nothing. The default keys answer y to the plan of devsite's own files and y to the Caddy question.
+// heldPort: a node answers that is not the LaunchAgent's, so the bootout stops nothing. node: a node the test started, which the bootout stops. api: the URL of the fake of Tailscale's API; by default a fake with no route, so no test calls the real API. The default keys answer y to the plan of devsite's own files and y to the Caddy question, then Enter to every question after it.
 async function uninstall(
   mac: Mac,
-  opts: { stdin?: CliContext["stdin"]; node?: false; heldPort?: true } = {},
+  opts: {
+    stdin?: CliContext["stdin"];
+    node?: false | { close: () => Promise<void> };
+    heldPort?: true;
+    api?: string;
+  } = {},
 ) {
-  const node = opts.node === false ? null : await useNodeWith({ web: {} });
+  const node =
+    opts.node === false
+      ? null
+      : opts.node !== undefined
+        ? opts.node
+        : await useNodeWith({ web: {} });
   const { runCommand, calls } = runner(mac, opts.heldPort ? null : node);
   const r = await cli(["uninstall"], {
     caddyfile: mac.caddy.caddyfile,
     home: mac.home,
     runCommand,
-    stdin: opts.stdin ?? fakeStdin(["y", "y"], true),
+    stdin: opts.stdin ?? fakeStdin(["y", "y", ...ENTERS], true),
     env: {
       DEVSITE_UID: UID,
       DEVSITE_SYSTEM_ROOT: mac.system,
       DEVSITE_NODE_WAIT_MS: opts.heldPort ? "300" : "2000",
+      DEVSITE_TAILSCALE_API: opts.api ?? fakeSplitDnsApi(null).url,
     },
   });
   return { ...r, calls };
@@ -149,6 +178,8 @@ const nodeAnswers = async () =>
     () => false,
   );
 const CADDY_QUESTION = "Remove devsite's part of your Caddy config? [Y/n]";
+// Enter takes each question's default.
+const ENTERS = ["\r", "\r", "\r", "\r", "\r"];
 
 test("uninstall prints its plan, and one y stops the node and removes devsite's own files", async () => {
   const mac = devsiteMac();
@@ -379,7 +410,7 @@ test("uninstall answered n at the Caddy question keeps the Caddy config, and the
   const mac = devsiteMac();
   caddyRuns(mac);
   const before = caddyText(mac);
-  const r = await uninstall(mac, { stdin: fakeStdin(["y", "n"], true) });
+  const r = await uninstall(mac, { stdin: fakeStdin(["y", "n", ...ENTERS], true) });
   expect(r.status).toBe(0);
   expect(caddyText(mac)).toBe(before);
   expect(existsSync(devsiteDir(mac))).toBe(true);
@@ -393,7 +424,7 @@ test("uninstall answered n at the Caddy question keeps the Caddy config, and the
 
 test("uninstall on a Mac with only devsite's Caddy config asks only the Caddy question", async () => {
   const mac = devsiteMac({ node: false, dnsmasq: false, secret: false });
-  const r = await uninstall(mac, { node: false, stdin: fakeStdin("y", true) });
+  const r = await uninstall(mac, { node: false, stdin: fakeStdin(["y", ...ENTERS], true) });
   expect(r.status).toBe(0);
   expect(r.stdout).not.toContain("Remove devsite from this Mac?");
   expect(r.stdout).toContain(CADDY_QUESTION);
@@ -549,4 +580,160 @@ test("uninstall with no terminal prints the Caddy plan and its diff, and changes
   expect(r.stdout).toContain("Your Caddy config");
   expect(r.stdout).toContain("-import devsite.d/*.caddy # devsite");
   expect(caddyText(mac)).toBe(before);
+});
+
+// --- what the user or other Macs also use: the split DNS route, the CA trust, Homebrew ---
+
+const ROUTE_QUESTION = "Delete the internal split DNS route from your tailnet? [Y/n]";
+const TRUST_QUESTION = "Stop trusting Caddy's local CA on this Mac? [y/N]";
+
+// This Mac's node and the other Mac's node over the two-Mac helper, with this Mac's node as the one uninstall stops; otherMac: whether the other Mac's node still runs.
+async function macsWithRoute(route: Route, otherMac: boolean) {
+  const api = fakeSplitDnsApi(route);
+  const { here, there } = await twoMacs();
+  if (!otherMac) await there.stop();
+  process.env.DEVSITE_NODE = here.url;
+  return { api, node: { close: () => here.stop() } };
+}
+
+test("uninstall on the last Mac asks before it deletes the split DNS route, and a y clears it with the stored secret", async () => {
+  const mac = devsiteMac();
+  const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
+  const r = await uninstall(mac, { node, api: api.url });
+  expect(r.status).toBe(0);
+  const part = r.stdout.slice(r.stdout.indexOf("The split DNS route"));
+  expect(part.slice(0, part.indexOf(ROUTE_QUESTION))).toContain(THIS_MAC.ip);
+  expect(api.state.route).toBeNull();
+  expect(api.state.clears).toBe(1);
+  expect(r.stdout).toContain("The internal split DNS route is deleted.");
+  expect(mac.secret).toBe(false);
+});
+
+test("uninstall on the last Mac answered n at the route question leaves the route", async () => {
+  const mac = devsiteMac();
+  const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
+  const r = await uninstall(mac, {
+    node,
+    api: api.url,
+    stdin: fakeStdin(["y", "y", "n", ...ENTERS], true),
+  });
+  expect(r.status).toBe(0);
+  expect(r.stdout).toContain(ROUTE_QUESTION);
+  expect(api.state.route).toEqual([THIS_MAC.ip]);
+  expect(r.stdout).toContain("The internal split DNS route stays.");
+});
+
+test("uninstall leaves the split DNS route to the takeover and asks nothing when another Mac's node answers", async () => {
+  const mac = devsiteMac();
+  const { api, node } = await macsWithRoute([THIS_MAC.ip], true);
+  const r = await uninstall(mac, { node, api: api.url });
+  expect(r.status).toBe(0);
+  expect(r.stdout).not.toContain(ROUTE_QUESTION);
+  expect(r.stdout).toContain(
+    `${OTHER_MAC.name}'s node answers, so it takes over the split DNS route.`,
+  );
+  expect(api.state.clears).toBe(0);
+});
+
+test("uninstall asks nothing about a split DNS route that names no Mac", async () => {
+  const mac = devsiteMac();
+  const { api, node } = await macsWithRoute(null, false);
+  const r = await uninstall(mac, { node, api: api.url });
+  expect(r.status).toBe(0);
+  expect(r.stdout).not.toContain(ROUTE_QUESTION);
+  expect(api.state.clears).toBe(0);
+});
+
+test("uninstall says it leaves the route when Tailscale's API gives no answer, and names the admin console", async () => {
+  const mac = devsiteMac();
+  const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
+  api.state.down = true;
+  const r = await uninstall(mac, { node, api: api.url });
+  expect(r.status).toBe(0);
+  expect(r.stdout).not.toContain(ROUTE_QUESTION);
+  expect(r.stdout).toContain(
+    "uninstall could not read the split DNS route through Tailscale's API, so it leaves the route.",
+  );
+  expect(r.stdout).toContain("https://login.tailscale.com/admin/dns");
+});
+
+test("uninstall prints the Trust credentials page link for the OAuth client it cannot delete", async () => {
+  const mac = devsiteMac();
+  const r = await uninstall(mac);
+  expect(r.status).toBe(0);
+  expect(r.stdout).toContain(TRUST_CREDENTIALS_URL);
+  const none = devsiteMac({ secret: false });
+  expect((await uninstall(none)).stdout).not.toContain(TRUST_CREDENTIALS_URL);
+});
+
+test("uninstall asks before sudo caddy untrust, keeps the trust on Enter, and never deletes the CA files", async () => {
+  const mac = devsiteMac({ dnsmasq: false });
+  mac.trusted = true;
+  const r = await uninstall(mac);
+  expect(r.status).toBe(0);
+  expect(r.stdout).toContain(TRUST_QUESTION);
+  expect(r.stdout).toContain("This Mac still trusts Caddy's local CA.");
+  expect(r.calls.some((c) => c.cmd === "sudo")).toBe(false);
+});
+
+test("uninstall answered y at the CA question runs caddy untrust with sudo on the root in Caddy's storage, and keeps the file", async () => {
+  const mac = devsiteMac({ dnsmasq: false });
+  mac.trusted = true;
+  const r = await uninstall(mac, { stdin: fakeStdin(["y", "y", "y", ...ENTERS], true) });
+  expect(r.status).toBe(0);
+  const root = join(mac.caddy.storage, "pki", "authorities", "local", "root.crt");
+  expect(sudoScripts(r.calls)).toEqual([`caddy untrust --cert ${root}`]);
+  expect(existsSync(root)).toBe(true);
+  expect(r.stdout).toContain("This Mac no longer trusts Caddy's local CA.");
+});
+
+test("uninstall asks nothing about a CA this Mac does not trust", async () => {
+  const mac = devsiteMac();
+  const r = await uninstall(mac);
+  expect(r.stdout).not.toContain(TRUST_QUESTION);
+});
+
+const BREW_QUESTIONS = [
+  "Stop Caddy's Homebrew service (brew services stop caddy)? [y/N]",
+  "Uninstall Caddy (brew uninstall caddy)? [y/N]",
+  "Uninstall dnsmasq (brew uninstall dnsmasq)? [y/N]",
+];
+const brewCalls = (calls: CommandCall[]) =>
+  calls
+    .filter((c) => c.cmd === "brew" && c.args[0] !== "--prefix" && c.args[1] !== "info")
+    .map(line);
+
+function withBrew(mac: Mac) {
+  mac.brewService = true;
+  mkdirSync(join(mac.caddy.prefix, "opt", "dnsmasq"), { recursive: true });
+}
+
+test("uninstall asks once for each Homebrew item, and Enter keeps each one", async () => {
+  const mac = devsiteMac();
+  withBrew(mac);
+  const r = await uninstall(mac);
+  expect(r.status).toBe(0);
+  const at = BREW_QUESTIONS.map((q) => r.stdout.indexOf(q));
+  expect(at.every((i) => i > 0)).toBe(true);
+  expect(at).toEqual([...at].sort((a, b) => a - b));
+  for (const q of BREW_QUESTIONS) expect(r.stdout.split(q)).toHaveLength(2);
+  expect(brewCalls(r.calls)).toEqual([]);
+});
+
+test("uninstall answered y at each Homebrew question stops the service, then uninstalls Caddy and dnsmasq", async () => {
+  const mac = devsiteMac();
+  withBrew(mac);
+  const r = await uninstall(mac, { stdin: fakeStdin(["y", "y", "y", "y", "y"], true) });
+  expect(r.status).toBe(0);
+  expect(brewCalls(r.calls)).toEqual([
+    "brew services stop caddy",
+    "brew uninstall caddy",
+    "brew uninstall dnsmasq",
+  ]);
+});
+
+test("uninstall asks nothing about a Homebrew item that is not installed", async () => {
+  const mac = devsiteMac({ caddy: { installed: false } });
+  const r = await uninstall(mac);
+  for (const q of BREW_QUESTIONS) expect(r.stdout).not.toContain(q);
 });

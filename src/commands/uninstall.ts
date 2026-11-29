@@ -1,17 +1,29 @@
-// devsite uninstall — removes devsite's own files from this Mac, then asks before it removes devsite's part of the Caddy config.
+// devsite uninstall — removes devsite's own files from this Mac, then asks before it removes devsite's part of the Caddy config, and once for each thing the user or other Macs also use: the split DNS route, the CA trust, and the Homebrew items.
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { adminBase } from "../caddy-admin";
 import { applyOp, formatLike, readJsonConfig, removalOps } from "../caddy-json";
 import { type CliContext, processContext } from "../context";
 import { dnsmasqPaths, removeDnsmasqCommands } from "../dnsmasq";
-import { findCaddy } from "../install";
-import { BOLD, DIM, GREEN, type Paint, painter } from "../io";
-import { deleteSecret, hasSecret, SECRET_ITEM_DESCRIPTION } from "../keychain";
-import { nodeInstalled, nodePlistPath, uninstallNode } from "../node/install";
+import { brewPrefix, brewService, findCaddy } from "../install";
+import { BOLD, DIM, exec, GREEN, type Paint, painter } from "../io";
+import { deleteSecret, hasSecret, SECRET_ITEM_DESCRIPTION, secretValue } from "../keychain";
+import { nodeInstalled, nodePlistPath, readNode, readPeers, uninstallNode } from "../node/install";
+import { makeSplitDnsApi } from "../node/split-dns-api";
 import { nodeLog, supportDir } from "../paths";
 import { readSettings } from "../settings";
-import { confirm, printSteps, runInTerminal, runSteps, type Step, sortSteps } from "../steps";
+import {
+  confirm,
+  printSteps,
+  runInTerminal,
+  runSteps,
+  type Step,
+  shellQuote,
+  sortSteps,
+  sudoAll,
+} from "../steps";
+import { caRootFile, findStorage } from "../storage";
+import { TRUST_CREDENTIALS_URL } from "../tailscale";
 import {
   type Change,
   caddyfileBackups,
@@ -198,6 +210,169 @@ function printCaddyPlan(caddy: CaddyPlan, paint: Paint, ctx: CliContext) {
   }
 }
 
+const DNS_ADMIN_URL = "https://login.tailscale.com/admin/dns";
+
+// One question about a thing the user or other Macs also use. run makes the change on a yes; a step it hands to sudo prints the command first.
+type SharedItem = {
+  heading: string;
+  details: string[];
+  question: string;
+  defaultYes: boolean;
+  done: string;
+  kept: string;
+  run: () => Promise<void>;
+};
+
+// What uninstall asks about after devsite's own files, and what it only says. Read before devsite's own files go: the node answers for the other Macs only while it runs, and the settings and the secret go with devsite's files.
+type SharedPlan = { items: SharedItem[]; notes: string[]; oauthClient: boolean };
+
+function asRoot(command: string[], ctx: CliContext) {
+  return async () => {
+    ctx.stdout.write(`  sudo ${command.map(shellQuote).join(" ")}\n`);
+    sudoAll([command], ctx);
+  };
+}
+
+async function planRoute(ctx: CliContext, plan: SharedPlan) {
+  const secret = secretValue(ctx);
+  if (secret === null) return;
+  plan.oauthClient = true;
+  if ((await readNode()).ok) {
+    const other = (await readPeers()).find((p) => p.state === "same-protocol");
+    if (other !== undefined) {
+      plan.notes.push(`${other.mac}'s node answers, so it takes over the split DNS route.`);
+      return;
+    }
+  }
+  const api = makeSplitDnsApi(
+    secret,
+    { DEVSITE_TAILSCALE_API: ctx.env.DEVSITE_TAILSCALE_API },
+    (s) => ctx.stderr.write(`${s}\n`),
+  );
+  const route = await api.read();
+  if (route === null) {
+    plan.notes.push(
+      `uninstall could not read the split DNS route through Tailscale's API, so it leaves the route. On your last Mac, delete the internal nameserver in the Tailscale admin console: ${DNS_ADMIN_URL}`,
+    );
+    return;
+  }
+  if (route.length === 0) return;
+  plan.items.push({
+    heading: "The split DNS route",
+    details: [
+      `It sends your phone's .internal lookups to ${route.join(", ")}.`,
+      "No other Mac's node answers, so no Mac takes it over.",
+    ],
+    question: "Delete the internal split DNS route from your tailnet? [Y/n]",
+    defaultYes: true,
+    done: "The internal split DNS route is deleted.",
+    kept: "The internal split DNS route stays.",
+    run: async () => {
+      if (!(await api.clear())) {
+        throw new Error(
+          `Tailscale's API did not delete the route. Delete the internal nameserver in the Tailscale admin console: ${DNS_ADMIN_URL}`,
+        );
+      }
+    },
+  });
+}
+
+async function planTrust(ctx: CliContext, plan: SharedPlan) {
+  const read = readSettings(ctx);
+  if (!read.ok) return;
+  const install = findCaddy(read.settings, ctx);
+  if (install.kind === "unknown") return;
+  const root = await caRootFile(await findStorage(install, ctx), writeTmp(""));
+  if (root === null) return;
+  if (exec("security", ["verify-cert", "-c", root, "-p", "ssl"], ctx, true).status !== 0) return;
+  plan.items.push({
+    heading: "Caddy's local CA",
+    details: [
+      "This Mac trusts it in the System keychain.",
+      "Its files in Caddy's storage stay, so a later init reuses the root your other devices trust.",
+    ],
+    question: "Stop trusting Caddy's local CA on this Mac? [y/N]",
+    defaultYes: false,
+    done: "This Mac no longer trusts Caddy's local CA.",
+    kept: "This Mac still trusts Caddy's local CA.",
+    run: asRoot(["caddy", "untrust", "--cert", root], ctx),
+  });
+}
+
+// devsite does not record whether it installed these, so each one stays unless the user answers y.
+function planBrew(ctx: CliContext, plan: SharedPlan) {
+  const prefix = brewPrefix(ctx);
+  if (prefix === null) return;
+  const read = readSettings(ctx);
+  const install = read.ok ? findCaddy(read.settings, ctx) : null;
+  const rootCaddy = install !== null && install.kind !== "unknown" && install.user === "root";
+  const caddy = existsSync(join(prefix, "opt", "caddy"));
+  if (caddy && brewService(ctx)?.loaded === true) {
+    const stop = ["brew", "services", "stop", "caddy"];
+    plan.items.push({
+      heading: "Caddy's Homebrew service",
+      details: ["It starts Caddy at login. Your own Caddy sites may need it."],
+      question: "Stop Caddy's Homebrew service (brew services stop caddy)? [y/N]",
+      defaultYes: false,
+      done: "Caddy's Homebrew service is stopped.",
+      kept: "Caddy's Homebrew service stays.",
+      run: rootCaddy ? asRoot(stop, ctx) : async () => runInTerminal("brew", stop.slice(1), ctx),
+    });
+  }
+  for (const [formula, name] of [
+    ["caddy", "Caddy"],
+    ["dnsmasq", "dnsmasq"],
+  ] as const) {
+    if (!existsSync(join(prefix, "opt", formula))) continue;
+    plan.items.push({
+      heading: `${name} from Homebrew`,
+      details: [
+        "devsite does not record whether it installed it. Other tools of yours may use it.",
+      ],
+      question: `Uninstall ${name} (brew uninstall ${formula})? [y/N]`,
+      defaultYes: false,
+      done: `${name} is uninstalled.`,
+      kept: `${name} stays.`,
+      run: async () => runInTerminal("brew", ["uninstall", formula], ctx),
+    });
+  }
+}
+
+async function planShared(ctx: CliContext): Promise<SharedPlan> {
+  const plan: SharedPlan = { items: [], notes: [], oauthClient: false };
+  await planRoute(ctx, plan);
+  await planTrust(ctx, plan);
+  planBrew(ctx, plan);
+  return plan;
+}
+
+// true when every change the user said yes to ran.
+async function askShared(plan: SharedPlan, paint: Paint, ctx: CliContext): Promise<boolean> {
+  let ok = true;
+  for (const note of plan.notes) ctx.stdout.write(`\n${paint(DIM, note)}\n`);
+  for (const item of plan.items) {
+    ctx.stdout.write(`\n${paint(BOLD, item.heading)}\n`);
+    for (const d of item.details) ctx.stdout.write(`  ${paint(DIM, d)}\n`);
+    if (!(await confirm(`${paint(BOLD, item.question)} `, ctx, item.defaultYes))) {
+      ctx.stdout.write(`${item.kept}\n`);
+      continue;
+    }
+    try {
+      await item.run();
+      ctx.stdout.write(`${paint(GREEN, item.done)}\n`);
+    } catch (err) {
+      ctx.stderr.write(`${(err as Error).message}\n`);
+      ok = false;
+    }
+  }
+  if (plan.oauthClient) {
+    ctx.stdout.write(
+      `\n${paint(DIM, `devsite cannot delete the Tailscale OAuth client, because a secret of the dns scope cannot delete it. Once no Mac runs devsite, delete the client on the Trust credentials page: ${TRUST_CREDENTIALS_URL}`)}\n`,
+    );
+  }
+  return ok;
+}
+
 export function uninstall(ctx: CliContext = processContext()): Promise<number> {
   return removingTmpFiles(() => runUninstall(ctx));
 }
@@ -208,6 +383,7 @@ async function runUninstall(ctx: CliContext): Promise<number> {
   ctx.stdout.write(`${paint(BOLD, "devsite uninstall")}\n`);
   const steps = planSteps(ctx);
   const caddy = await planCaddy(ctx);
+  const shared = await planShared(ctx);
   if (steps.length === 0 && caddy === null) {
     ctx.stdout.write(`\n${paint(GREEN, "Nothing to remove: devsite has no files on this Mac.")}\n`);
     return 0;
@@ -249,8 +425,5 @@ async function runUninstall(ctx: CliContext): Promise<number> {
       );
     }
   }
-  ctx.stdout.write(
-    `${paint(DIM, "The CA trust, Caddy and dnsmasq from Homebrew, and the split DNS route stay. The README's section on undoing devsite lists how to remove them.")}\n`,
-  );
-  return 0;
+  return (await askShared(shared, paint, ctx)) ? 0 : 1;
 }

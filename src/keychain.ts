@@ -48,6 +48,13 @@ export function readSecret(env: { DEVSITE_SECURITY?: string }): Promise<string |
   });
 }
 
+// The secret through the CLI's runner, for `uninstall`, which still needs it once the Keychain item is gone. null when the Keychain holds none.
+export function secretValue(ctx: CliContext): string | null {
+  const args = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"];
+  const r = exec(SECURITY, args, ctx, true);
+  return r.status === 0 && r.out !== "" ? r.out : null;
+}
+
 // true when the Keychain held the secret and `security` deleted it.
 export function deleteSecret(ctx: CliContext): boolean {
   const args = ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT];
