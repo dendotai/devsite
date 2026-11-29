@@ -143,13 +143,20 @@ function readOrNull(path: string): string | null {
   }
 }
 
+// devsite's root-owned dnsmasq files.
+export function dnsmasqPaths(ctx: CliContext) {
+  const dir = systemPath(ctx, "Library", "Application Support", "devsite");
+  return {
+    conf: join(dir, "dnsmasq.conf"),
+    watcher: join(dir, "dnsmasq-watcher.zsh"),
+    plist: systemPath(ctx, "Library", "LaunchDaemons", `${LABEL}.plist`),
+  };
+}
+
 function findDnsmasq(ip: string, ctx: CliContext): Dnsmasq {
   const prefix = brewPrefix(ctx);
   const binary = prefix === null ? null : join(prefix, "opt", "dnsmasq", "sbin", "dnsmasq");
-  const appSupport = systemPath(ctx, "Library", "Application Support", "devsite");
-  const confPath = join(appSupport, "dnsmasq.conf");
-  const watcherPath = join(appSupport, "dnsmasq-watcher.zsh");
-  const plistPath = systemPath(ctx, "Library", "LaunchDaemons", `${LABEL}.plist`);
+  const { conf: confPath, watcher: watcherPath, plist: plistPath } = dnsmasqPaths(ctx);
   const confNow = readOrNull(confPath);
   const listen = confNow?.match(/^listen-address=(.+)$/m)?.[1]?.trim() ?? null;
   return {
