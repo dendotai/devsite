@@ -382,7 +382,7 @@ async function runUninstall(ctx: CliContext): Promise<number> {
   ctx.stdout.write(`${paint(BOLD, "devsite uninstall")}\n`);
   const steps = planSteps(ctx);
   const caddy = await planCaddy(ctx);
-  // A Mac with nothing of devsite's left still gets the questions about what devsite may have installed, so a second run can remove them. With no terminal, it asks nothing.
+  // A Mac with nothing of devsite's left still gets the questions about what devsite may have installed, so a second run can remove them.
   if (steps.length === 0 && caddy === null) {
     const shared = ctx.stdin.isTTY ? await planShared(ctx) : null;
     if (shared === null || (shared.items.length === 0 && shared.notes.length === 0)) {

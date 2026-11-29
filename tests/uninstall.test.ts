@@ -88,6 +88,15 @@ function devsiteMac(
   };
 }
 
+// A Mac with nothing of devsite's left: Homebrew's Caddy with an empty Caddyfile.
+const bareMac = () =>
+  devsiteMac({
+    node: false,
+    dnsmasq: false,
+    secret: false,
+    caddy: { caddyfile: "", devsiteFiles: false },
+  });
+
 // Homebrew's Caddy runs, as `user`, with `config` as its --config; null config: with none, so its config came through the admin API.
 function caddyRuns(mac: Mac, user = "den", config: string | null = mac.caddy.caddyfile) {
   const flag = config === null ? "" : ` --config ${config}`;
@@ -739,12 +748,7 @@ test("uninstall asks nothing about a Homebrew item that is not installed", async
 });
 
 test("uninstall run again after devsite's files are gone still asks the CA and Homebrew questions that apply", async () => {
-  const mac = devsiteMac({
-    node: false,
-    dnsmasq: false,
-    secret: false,
-    caddy: { caddyfile: "", devsiteFiles: false },
-  });
+  const mac = bareMac();
   mac.trusted = true;
   const r = await uninstall(mac, { node: false, stdin: fakeStdin(ENTERS, true) });
   expect(r.status).toBe(0);
@@ -756,12 +760,7 @@ test("uninstall run again after devsite's files are gone still asks the CA and H
 });
 
 test("uninstall with no terminal on a Mac with nothing of devsite's asks nothing and exits 0", async () => {
-  const mac = devsiteMac({
-    node: false,
-    dnsmasq: false,
-    secret: false,
-    caddy: { caddyfile: "", devsiteFiles: false },
-  });
+  const mac = bareMac();
   const r = await uninstall(mac, { node: false, stdin: fakeStdin("", false) });
   expect(r.status).toBe(0);
   expect(r.stdout).toContain("Nothing to remove: devsite has no files on this Mac.");
