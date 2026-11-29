@@ -1,5 +1,5 @@
 // `devsite uninstall` scenarios: run(["uninstall"]) over the scratch Mac of the init and doctor scenarios, with devsite's own files in a scratch home and a scratch system root, devsite's Caddy config in a scratch Homebrew prefix, a scripted runner, the local mock of Caddy's admin API, and a real node. Each test reads what uninstall printed, which commands it ran, and what is left on disk.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,6 +25,8 @@ import { OTHER_MAC, THIS_MAC, twoMacs } from "./two-macs";
 
 useMachine();
 useNodes();
+// The split DNS route tests start two real nodes, as the takeover tests do.
+setDefaultTimeout(15_000);
 
 const UID = "501";
 
