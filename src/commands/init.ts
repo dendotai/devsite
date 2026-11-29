@@ -13,7 +13,15 @@
  * `bun dev` never needs sudo: it only tells the node which port the project runs on.
  */
 // Adding a version-sensitive Node.js API here? Check engines.node in package.json, and consider a Node.js version matrix on the CI smoke step (ci.yml) — one version stops proving the floor.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { BlockList, isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -298,10 +306,52 @@ function dirsToMake(changes: Change[], userFile: string | null): string[] {
 }
 
 let tmpSeq = 0;
+const tmpFiles = new Set<string>();
 function writeTmp(content: string): string {
   const p = join(tmpdir(), `devsite.next.${process.pid}.${tmpSeq++}`);
+  tmpFiles.add(p);
   writeFileSync(p, content);
   return p;
+}
+
+function removeTmpFiles() {
+  for (const p of tmpFiles) rmSync(p, { force: true });
+  tmpFiles.clear();
+}
+
+// Signal 0 tests a pid without signalling it: ESRCH means no process holds it; EPERM means one does, as another user.
+function pidRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+// Earlier versions left their temp files behind, and a crash still can. A running pid is another init run, which deletes its own.
+function removeDeadRunsTmpFiles() {
+  for (const name of readdirSync(tmpdir())) {
+    const pid = name.match(/^devsite\.next\.(\d+)\.\d+$/)?.[1];
+    if (pid !== undefined && !pidRuns(Number(pid))) rmSync(join(tmpdir(), name), { force: true });
+  }
+}
+
+// A signal ends the process with no finally run, so each one removes the temp files first, then ends the process as the signal would have.
+const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+async function removingTmpFiles<T>(run: () => Promise<T>): Promise<T> {
+  const onSignal = (signal: NodeJS.Signals) => {
+    removeTmpFiles();
+    for (const s of EXIT_SIGNALS) process.removeListener(s, onSignal);
+    process.kill(process.pid, signal);
+  };
+  for (const s of EXIT_SIGNALS) process.once(s, onSignal);
+  try {
+    return await run();
+  } finally {
+    for (const s of EXIT_SIGNALS) process.removeListener(s, onSignal);
+    removeTmpFiles();
+  }
 }
 
 // diff's contract: exit 0 identical, exit 1 different — a failed spawn or any other exit is trouble, and must never read as "there is a change" and walk toward a write over a diff nobody saw.
@@ -433,14 +483,19 @@ type StepPlan = {
   pipedSecret: string | null;
 };
 
+// first: the Caddyfile before devsite ever touched it — created once, never written again. last: the Caddyfile before the latest write.
+export const caddyfileBackups = (userFile: string) => ({
+  first: `${userFile}.pre-devsite`,
+  last: `${userFile}.bak`,
+});
+
 // Under a root Caddy its files are root-owned: each file is staged in the temp dir and copied into place with sudo.
 function rootWriteCommands(changes: Change[], userFile: string | null) {
   const commands: string[][] = [];
   if (userFile !== null && changes.some((c) => c.abs === userFile) && existsSync(userFile)) {
-    if (!existsSync(`${userFile}.pre-devsite`)) {
-      commands.push(["cp", userFile, `${userFile}.pre-devsite`]);
-    }
-    commands.push(["cp", userFile, `${userFile}.bak`]);
+    const { first, last } = caddyfileBackups(userFile);
+    if (!existsSync(first)) commands.push(["cp", userFile, first]);
+    commands.push(["cp", userFile, last]);
   }
   for (const dir of dirsToMake(changes, userFile)) commands.push(["mkdir", "-p", dir]);
   for (const c of changes) {
@@ -938,11 +993,9 @@ async function runSteps(
 
 function applyChanges(changes: Change[], userFile: string | null) {
   if (userFile !== null && changes.some((c) => c.abs === userFile) && existsSync(userFile)) {
-    // The world before devsite ever touched it — created once, never written again.
-    if (!existsSync(`${userFile}.pre-devsite`)) {
-      copyFileSync(userFile, `${userFile}.pre-devsite`);
-    }
-    copyFileSync(userFile, `${userFile}.bak`);
+    const { first, last } = caddyfileBackups(userFile);
+    if (!existsSync(first)) copyFileSync(userFile, first);
+    copyFileSync(userFile, last);
   }
   for (const dir of dirsToMake(changes, userFile)) mkdirSync(dir, { recursive: true });
   for (const c of changes) {
@@ -1193,13 +1246,20 @@ function installAfter(settings: Settings, before: KnownInstall, ctx: CliContext)
   return after.kind === "unknown" ? before : after;
 }
 
+type InitOptions = { dryRun: boolean; ca?: string; tailscaleSecret?: string };
+
 // No argv knowledge here — run.ts parses flags and passes options plus the io context. Fatal conditions return 1 (after explaining themselves); unexpected errors throw and run.ts turns them into an exit code.
-export async function init(
-  { dryRun, ca, tailscaleSecret }: { dryRun: boolean; ca?: string; tailscaleSecret?: string },
-  given: CliContext = processContext(),
+export function init(opts: InitOptions, given: CliContext = processContext()): Promise<number> {
+  return removingTmpFiles(() => runInit(opts, given));
+}
+
+async function runInit(
+  { dryRun, ca, tailscaleSecret }: InitOptions,
+  given: CliContext,
 ): Promise<number> {
   let ctx = given;
   if (refuseRoot("init", ctx)) return 1;
+  removeDeadRunsTmpFiles();
   let imported: CaRoot | null = null;
   let pipedSecret: string | null = null;
   if (ca !== undefined && tailscaleSecret !== undefined) {

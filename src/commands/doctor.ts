@@ -1,6 +1,7 @@
 /**
  * devsite doctor — checks the node first, prints how this Mac is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
  */
+import { existsSync } from "node:fs";
 import { sep } from "node:path";
 import { initPrintsJson } from "../caddy-json";
 import {
@@ -16,16 +17,24 @@ import {
 } from "../checks";
 import { NODE_PORT } from "../client.mjs";
 import { type CliContext, processContext } from "../context";
-import { type DnsmasqProbe, describeDnsmasq, probeDnsmasq } from "../dnsmasq";
+import { type DnsmasqProbe, describeDnsmasq, dnsmasqPaths, probeDnsmasq } from "../dnsmasq";
 import { type CaddyInstall, describeKind, findCaddy, unknownFix } from "../install";
 import { BOLD, GREEN, type Paint, painter, plural, RED } from "../io";
-import { type NodeAnswer, nodeAddress, readNode, readPeers } from "../node/install";
+import { hasSecret, SECRET_ITEM_DESCRIPTION } from "../keychain";
+import {
+  installedProgram,
+  type NodeAnswer,
+  nodeAddress,
+  nodePlistPath,
+  readNode,
+  readPeers,
+} from "../node/install";
 import { nodeLog, settingsFile, supportDir } from "../paths";
 import { discoverProjects, type RepoProject } from "../repo";
 import { readSettings } from "../settings";
 import { findStorage, type Storage } from "../storage";
 import { tailscaleChecks } from "../tailscale";
-import { refuseRoot } from "./init";
+import { caddyfileBackups, refuseRoot } from "./init";
 
 const UNUSED_DAYS = 30;
 
@@ -39,6 +48,9 @@ function unusedNames(node: NodeAnswer): string[] {
     .sort();
 }
 
+// The Setup section names each place devsite writes, written or not, so a user sees every place to look.
+const pathOrNotWritten = (path: string) => (existsSync(path) ? path : `${path} (not written)`);
+
 function printSetup(
   install: CaddyInstall,
   storage: Storage | null,
@@ -48,13 +60,22 @@ function printSetup(
   paint: Paint,
 ) {
   const line = (s: string) => ctx.stdout.write(`  ${s}\n`);
+  const dnsmasqLines = () => {
+    const root = dnsmasqPaths(ctx);
+    line(`dnsmasq: ${describeDnsmasq(dns)}`);
+    line(`devsite's root files: ${[root.conf, root.watcher].map(pathOrNotWritten).join(", ")}`);
+    line(`devsite's dnsmasq LaunchDaemon: ${pathOrNotWritten(root.plist)}`);
+  };
   ctx.stdout.write(`\n${paint(BOLD, "Setup")}\n`);
   line(`devsite's files: ${supportDir(ctx.env)}`);
   line(`devsite's settings: ${settingsFile(ctx.env)}`);
+  line(`Node program: ${pathOrNotWritten(installedProgram(ctx))}`);
+  line(`Node LaunchAgent: ${pathOrNotWritten(nodePlistPath(ctx))}`);
   line(`Node log: ${nodeLog(ctx.env)}`);
+  line(`Tailscale secret: ${SECRET_ITEM_DESCRIPTION}${hasSecret(ctx) ? "" : " (not stored)"}`);
   if (install.kind === "unknown") {
     line(`Caddy: an install devsite does not know (${install.why})`);
-    line(`dnsmasq: ${describeDnsmasq(dns)}`);
+    dnsmasqLines();
     return;
   }
   line(`Caddy: ${describeKind(install)}`);
@@ -63,7 +84,14 @@ function printSetup(
       ? `Caddy config: none (${install.configSource})`
       : `Caddy config: ${install.config} (${install.configSource})`,
   );
-  if (install.configKind === "caddyfile") line(`devsite's Caddy config: ${install.devsiteDir}`);
+  if (install.configKind === "caddyfile") {
+    line(`devsite's Caddy config: ${install.devsiteDir}`);
+    if (install.config !== null) {
+      const { first, last } = caddyfileBackups(install.config);
+      const backups = [first, last].map(pathOrNotWritten);
+      line(`Caddyfile backups: ${backups.join(", ")}`);
+    }
+  }
   line(`Caddy log: ${install.log ?? "unknown"}`);
   line(
     `Service manager: ${install.manager ?? (install.installed ? "none, Caddy does not run" : "none, Caddy is not installed")}`,
@@ -71,7 +99,7 @@ function printSetup(
   line(`Runs as: ${install.user === "root" ? "root" : "you"} (${install.userSource})`);
   if (storage !== null)
     line(`Caddy storage: ${storage.root ?? "not read by devsite"} (${storage.source})`);
-  line(`dnsmasq: ${describeDnsmasq(dns)}`);
+  dnsmasqLines();
   const unused = unusedNames(node);
   line(
     `Projects unused for ${UNUSED_DAYS}+ days: ${unused.length === 0 ? "none" : unused.join(", ")}`,

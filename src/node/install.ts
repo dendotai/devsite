@@ -10,7 +10,8 @@ import type { PeerState, Status } from "./server";
 
 export const NODE_LABEL = "ai.den.devsite.node";
 
-export const plistPath = (ctx: CliContext) => join(launchAgentsDir(ctx.env), `${NODE_LABEL}.plist`);
+export const nodePlistPath = (ctx: CliContext) =>
+  join(launchAgentsDir(ctx.env), `${NODE_LABEL}.plist`);
 export const installedProgram = (ctx: CliContext) => join(nodeProgramDir(ctx.env), "cli.js");
 
 // The file this code runs from: `bun build` makes the whole CLI one file, dist/cli.js, which runs the node too. Run from source, it is this .ts file, which cannot run alone. DEVSITE_NODE_PROGRAM names the file to copy in tests, which run from source.
@@ -117,7 +118,7 @@ export async function installNode(ctx: CliContext) {
   mkdirSync(dirname(log), { recursive: true });
   mkdirSync(launchAgentsDir(ctx.env), { recursive: true });
   copyFileSync(source, program);
-  writeFileSync(plistPath(ctx), renderNodePlist(stableRuntime(process.execPath), program, log));
+  writeFileSync(nodePlistPath(ctx), renderNodePlist(stableRuntime(process.execPath), program, log));
   const waitMs = nodeWaitMs(ctx);
   exec("launchctl", ["bootout", `gui/${uid}/${NODE_LABEL}`], ctx, true);
   // A node that still answers after the bootout is not the LaunchAgent's: the new node could not bind its port, and init would read the old one as installed.
@@ -128,10 +129,10 @@ export async function installNode(ctx: CliContext) {
     );
   }
   for (let tries = 1; ; tries++) {
-    const boot = exec("launchctl", ["bootstrap", `gui/${uid}`, plistPath(ctx)], ctx, true);
+    const boot = exec("launchctl", ["bootstrap", `gui/${uid}`, nodePlistPath(ctx)], ctx, true);
     if (boot.status === 0) break;
     if (tries === BOOTSTRAP_TRIES) {
-      throw new Error(`\`launchctl bootstrap gui/${uid} ${plistPath(ctx)}\` failed`);
+      throw new Error(`\`launchctl bootstrap gui/${uid} ${nodePlistPath(ctx)}\` failed`);
     }
     await sleep(BOOTSTRAP_GAP_MS);
   }

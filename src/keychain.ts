@@ -5,6 +5,7 @@ import { exec } from "./io";
 
 const KEYCHAIN_SERVICE = "devsite";
 const KEYCHAIN_ACCOUNT = "tailscale-oauth-client-secret";
+export const SECRET_ITEM_DESCRIPTION = `login Keychain, service ${KEYCHAIN_SERVICE}, account ${KEYCHAIN_ACCOUNT}`;
 const KEYCHAIN_LABEL = "devsite: Tailscale OAuth client secret (dns scope) for the split DNS route";
 
 // Tailscale prints an OAuth client secret as `tskey-client-<client ID>-<secret>`.

@@ -1,6 +1,7 @@
 // `devsite init` scenarios: run(["init"]) over a scratch Caddy dir, a scripted runner, a local mock of Caddy's admin API, and a real node. Each test reads what init printed, which commands it ran, and its exit code.
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CliContext, processRunner } from "../src/context";
 import { installNode } from "../src/node/install";
@@ -36,6 +37,7 @@ type Answers = {
   onBrew?: () => void;
   onBootstrap?: () => void;
   adapted?: object | null;
+  brewFails?: boolean;
 };
 
 // diff runs for real, so the printed plan carries the real diff; every other command is scripted.
@@ -45,6 +47,7 @@ function runner(a: Answers = {}) {
     if (c.cmd === "openssl" && c.args[0] === "s_client") return { stdout: pki.served };
     if (c.cmd === "security") return { status: a.trusted === false ? 1 : 0 };
     if (/(?:^|\/)tailscale$/i.test(c.cmd)) return MISSING;
+    if (c.cmd === "brew" && a.brewFails) return { status: 1 };
     if (c.cmd === "brew" && c.args[0] === "services") a.onBrew?.();
     if (c.cmd === "launchctl" && c.args[0] === "bootstrap") a.onBootstrap?.();
     if (c.cmd === "caddy" && c.args[0] === "adapt") {
@@ -249,6 +252,55 @@ test("a node that does not come up after the install: init stops and names the n
     `the node did not answer within 0.3 s. See its log: ${join(m.home, "Library", "Logs", "devsite", "node.log")}`,
   );
   expect(r.status).toBe(1);
+});
+
+// init runs in the test's process, so its temp files carry the test's pid.
+const leftTempFiles = () =>
+  readdirSync(tmpdir()).filter((f) => f.startsWith(`devsite.next.${process.pid}.`));
+
+function deadPid(): number {
+  const child = Bun.spawnSync(["true"]);
+  return child.pid;
+}
+
+test("init deletes the temp files a run that no longer runs left, and keeps a running one's", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  const dead = join(tmpdir(), `devsite.next.${deadPid()}.0`);
+  const live = join(tmpdir(), `devsite.next.${process.pid}.999999`);
+  writeFileSync(dead, "");
+  writeFileSync(live, "");
+  try {
+    const r = await init(m.caddyfile, { stdin: fakeStdin("", false) });
+    expect(r.status).toBe(0);
+    expect(existsSync(dead)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+  } finally {
+    rmSync(live, { force: true });
+    rmSync(dead, { force: true });
+  }
+});
+
+test("init deletes each temp file it writes: after a dry run, a no, a run, and a failed step", async () => {
+  await mockAdmin([nodeRoute()]);
+  const stale = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
+  const dry = await init(stale.caddyfile, { argv: ["init", "--dry-run"] });
+  expect(dry.stdout).toContain("+++ devsite.d/node.caddy");
+  expect(leftTempFiles()).toEqual([]);
+
+  const no = await init(stale.caddyfile, { stdin: fakeStdin("n", true) });
+  expect(no.stdout).toContain("Apply these changes?");
+  expect(leftTempFiles()).toEqual([]);
+
+  const yes = await init(stale.caddyfile);
+  expect(yes.status).toBe(0);
+  expect(leftTempFiles()).toEqual([]);
+
+  const fresh = setUpMachine({ caddyfile: "", root: null, devsiteFiles: false, installed: false });
+  const failed = await init(fresh.caddyfile, { answers: { brewFails: true } });
+  expect(failed.stderr).toContain("`brew install caddy` failed");
+  expect(failed.status).toBe(1);
+  expect(leftTempFiles()).toEqual([]);
 });
 
 test("counts read as plain plurals", async () => {

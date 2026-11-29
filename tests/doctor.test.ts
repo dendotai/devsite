@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import pkg from "../package.json";
 import {
   type CommandCall,
@@ -34,11 +34,15 @@ useNodes();
 const TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 // lsof: the `-F pc` lines lsof prints for the program holding a port.
-type Answers = { served?: string; trusted?: boolean; lsof?: string };
+// secret: whether the login Keychain holds the Tailscale secret.
+type Answers = { served?: string; trusted?: boolean; secret?: boolean; lsof?: string };
 
 function runner(a: Answers = {}) {
   return scriptedRunner((c: CommandCall) => {
     if (c.cmd === "openssl" && c.args[0] === "s_client") return { stdout: a.served ?? pki.served };
+    if (c.cmd === "security" && c.args[0] === "find-generic-password") {
+      return { status: a.secret === false ? 1 : 0 };
+    }
     if (c.cmd === "security") return { status: a.trusted === false ? 1 : 0 };
     if (/(?:^|\/)tailscale$/i.test(c.cmd)) return MISSING;
     if (c.cmd === "lsof" && a.lsof !== undefined) return { stdout: a.lsof };
@@ -51,14 +55,19 @@ type NodeProjects = Parameters<typeof useNodeWith>[0];
 // node: the projects the node knows; by default the repo's web, registered from its folder as `bun dev` does. false: no node answers.
 async function doctor(
   m: Machine,
-  opts: { cwd?: string; answers?: Answers; node?: NodeProjects | false } = {},
+  opts: {
+    cwd?: string;
+    answers?: Answers;
+    node?: NodeProjects | false;
+    env?: Record<string, string>;
+  } = {},
 ): Promise<{ status: number; stdout: string; stderr: string; calls: CommandCall[] }> {
   const cwd = opts.cwd ?? makeRepo();
   if (opts.node !== false) {
     await useNodeWith(opts.node ?? { web: { folder: join(cwd, "apps", "web") } });
   }
   const { runCommand, calls } = runner(opts.answers);
-  const r = await cli(["doctor"], { cwd, caddyfile: m.caddyfile, runCommand });
+  const r = await cli(["doctor"], { cwd, caddyfile: m.caddyfile, runCommand, env: opts.env });
   return { ...r, calls };
 }
 
@@ -80,6 +89,12 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
   );
   expect(r.stdout).toContain("Projects unused for 30+ days: none");
   expect(r.stdout).toContain(`Node log: ${join(m.home, "Library", "Logs", "devsite", "node.log")}`);
+  expect(r.stdout).toContain(
+    "Tailscale secret: login Keychain, service devsite, account tailscale-oauth-client-secret\n",
+  );
+  expect(r.stdout).toContain(
+    `Caddyfile backups: ${m.caddyfile}.pre-devsite (not written), ${m.caddyfile}.bak (not written)`,
+  );
   expect(r.stdout).toContain(
     `devsite's settings: ${join(m.home, "Library", "Application Support", "devsite", "config.json")}`,
   );
@@ -105,11 +120,20 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
     "ps",
     "tailscale",
     TAILSCALE_APP,
+    "security",
     "openssl",
     "security",
   ]);
-  // The certificate check connects to this Mac with the host as SNI, so it needs no DNS.
+  // The Setup section's Tailscale secret line reads the item's attributes, never the secret.
   expect(r.calls[3]?.args).toEqual([
+    "find-generic-password",
+    "-s",
+    "devsite",
+    "-a",
+    "tailscale-oauth-client-secret",
+  ]);
+  // The certificate check connects to this Mac with the host as SNI, so it needs no DNS.
+  expect(r.calls[4]?.args).toEqual([
     "s_client",
     "-connect",
     "127.0.0.1:443",
@@ -117,7 +141,7 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
     HOST,
     "-showcerts",
   ]);
-  expect(r.calls[4]?.args).toEqual([
+  expect(r.calls[5]?.args).toEqual([
     "verify-cert",
     "-c",
     join(m.dir, "storage", "pki", "authorities", "local", "root.crt"),
@@ -134,6 +158,55 @@ test("a Caddyfile with no storage line and Caddy stopped: the Setup section name
   expect(r.stdout).toContain(
     `Caddy storage: ${join(m.prefix, "var", "lib", "caddy")} (the data dir \`brew services\` gives Caddy)`,
   );
+});
+
+test("the Setup section names every place devsite writes, written or not, and never turns a check red", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine();
+  const systemRoot = makeEmptyRepo();
+  const root = join(systemRoot, "Library", "Application Support", "devsite");
+  const daemon = join(systemRoot, "Library", "LaunchDaemons", "ai.den.devsite.dnsmasq.plist");
+  const program = join(m.home, "Library", "Application Support", "devsite", "node", "cli.js");
+  const agent = join(m.home, "Library", "LaunchAgents", "ai.den.devsite.node.plist");
+  const env = { DEVSITE_SYSTEM_ROOT: systemRoot };
+
+  const none = await doctor(m, { env, answers: { secret: false } });
+  expect(none.stdout).toContain(`Node program: ${program} (not written)`);
+  expect(none.stdout).toContain(`Node LaunchAgent: ${agent} (not written)`);
+  expect(none.stdout).toContain(
+    `devsite's root files: ${join(root, "dnsmasq.conf")} (not written), ${join(root, "dnsmasq-watcher.zsh")} (not written)`,
+  );
+  expect(none.stdout).toContain(`devsite's dnsmasq LaunchDaemon: ${daemon} (not written)`);
+  expect(none.stdout).toContain(
+    "Tailscale secret: login Keychain, service devsite, account tailscale-oauth-client-secret (not stored)",
+  );
+  expect(none.stdout).toContain("Every check is green.");
+  expect(none.status).toBe(0);
+
+  for (const f of [
+    program,
+    agent,
+    daemon,
+    join(root, "dnsmasq.conf"),
+    join(root, "dnsmasq-watcher.zsh"),
+  ]) {
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, "");
+  }
+  writeFileSync(`${m.caddyfile}.pre-devsite`, "");
+  writeFileSync(`${m.caddyfile}.bak`, "");
+  const all = await doctor(m, { env });
+  expect(all.stdout).toContain(`Node program: ${program}\n`);
+  expect(all.stdout).toContain(`Node LaunchAgent: ${agent}\n`);
+  expect(all.stdout).toContain(
+    `devsite's root files: ${join(root, "dnsmasq.conf")}, ${join(root, "dnsmasq-watcher.zsh")}\n`,
+  );
+  expect(all.stdout).toContain(`devsite's dnsmasq LaunchDaemon: ${daemon}\n`);
+  expect(all.stdout).toContain(
+    `Caddyfile backups: ${m.caddyfile}.pre-devsite, ${m.caddyfile}.bak\n`,
+  );
+  expect(all.stdout).toContain("Every check is green.");
+  expect(all.status).toBe(0);
 });
 
 // --- the Caddy checks, red ---
@@ -226,7 +299,7 @@ test("no CA in Caddy's storage: red, and the trust check is skipped", async () =
     "✗ the served certificate chains to the CA in Caddy's storage — no CA at",
   );
   expect(r.stdout).toContain("– that CA is trusted in the keychain — no CA to check");
-  expect(r.calls.map((c) => c.cmd)).toEqual(["ps", "tailscale", TAILSCALE_APP]);
+  expect(r.calls.map((c) => c.cmd)).toEqual(["ps", "tailscale", TAILSCALE_APP, "security"]);
   expect(r.status).toBe(1);
 });
 
@@ -365,7 +438,7 @@ test("a storage devsite cannot read and no CA from the admin API: the CA checks 
   expect(r.stdout).toContain(
     "– the served certificate chains to the CA in Caddy's storage — devsite cannot read the Caddyfile's storage line, storage redis, and Caddy's admin API gives no CA",
   );
-  expect(r.calls.map((c) => c.cmd)).toEqual(["ps", "tailscale", TAILSCALE_APP]);
+  expect(r.calls.map((c) => c.cmd)).toEqual(["ps", "tailscale", TAILSCALE_APP, "security"]);
   expect(r.status).toBe(0);
 });
 

@@ -60,6 +60,8 @@ export function makeIo(opts: IoOpts = {}) {
       DEVSITE_BREW_PREFIX: dirname(dirname(opts.caddyfile ?? scratchCaddyfile())),
       DEVSITE_USER_HOME: opts.home ?? process.env.DEVSITE_USER_HOME,
       DEVSITE_NODE_PROGRAM: process.env.DEVSITE_NODE_PROGRAM,
+      // The root-owned paths (devsite's dnsmasq files) point at an empty dir, so no run reads this Mac's real /Library.
+      DEVSITE_SYSTEM_ROOT: makeEmptyRepo(),
       ...opts.env,
     },
     runCommand: opts.runCommand ?? quietRunner().runCommand,
