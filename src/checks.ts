@@ -166,21 +166,39 @@ async function certChecks(
   storage: Storage,
   ctx: CliContext,
 ): Promise<Result[]> {
-  // A Mac with no certificate yet still needs the trust step.
-  if ("skip" in target) {
-    const detail = target.skip;
-    return [
-      { state: "skipped", label: chainLabel, detail },
-      { state: "skipped", label: trustLabel, detail, repair: "trust" },
-    ];
-  }
   // doctor writes nothing that outlives the run, so the admin API's root goes to a temp file the check deletes.
   const temp = join(tmpdir(), `devsite-caddy-root-${process.pid}.crt`);
   try {
-    return await certChecksOf(target.host, await caRootFile(storage, temp), storage, ctx);
+    const rootCrt = await caRootFile(storage, temp);
+    // The trust of the root needs no served certificate, so it is checked with none.
+    if ("skip" in target) {
+      return [
+        { state: "skipped", label: chainLabel, detail: target.skip },
+        trustCheck(rootCrt, storage, ctx, target.skip),
+      ];
+    }
+    return await certChecksOf(target.host, rootCrt, storage, ctx);
   } finally {
     rmSync(temp, { force: true });
   }
+}
+
+// A Mac with no CA yet still needs the trust step: `caddy trust` makes the CA.
+function trustCheck(
+  rootCrt: string | null,
+  storage: Storage,
+  ctx: CliContext,
+  noRoot: string,
+): Result {
+  if (rootCrt === null || !existsSync(rootCrt)) {
+    return { state: "skipped", label: trustLabel, detail: noRoot, repair: "trust" };
+  }
+  // verify-cert reads the keychain's trust settings and needs no sudo: exit 0 means trusted.
+  const trusted = exec("security", ["verify-cert", "-c", rootCrt, "-p", "ssl"], ctx, true);
+  const where = storage.root === null ? "the CA Caddy's admin API gives" : rootCrt;
+  return trusted.status === 0
+    ? { state: "green", label: trustLabel, detail: where }
+    : { state: "red", label: trustLabel, detail: where, fix: INIT, repair: "trust" };
 }
 
 async function certChecksOf(
@@ -235,14 +253,7 @@ async function certChecksOf(
       repair: "load",
     });
   }
-  // verify-cert reads the keychain's trust settings and needs no sudo: exit 0 means trusted.
-  const trusted = exec("security", ["verify-cert", "-c", rootCrt, "-p", "ssl"], ctx, true);
-  const where = storage.root === null ? "the CA Caddy's admin API gives" : rootCrt;
-  results.push(
-    trusted.status === 0
-      ? { state: "green", label: trustLabel, detail: where }
-      : { state: "red", label: trustLabel, detail: where, fix: INIT, repair: "trust" },
-  );
+  results.push(trustCheck(rootCrt, storage, ctx, "no CA to check"));
   return results;
 }
 
