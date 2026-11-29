@@ -20,11 +20,14 @@ import { makeRelay, RELAYED_HEADER, type RelayEnv, requestHead } from "./relay";
 import { listenForSleep, type SleepEnv } from "./sleep";
 import {
   addressOf,
+  askPeer,
   fallbackPorts,
+  fromNode,
   makePeerCaller,
   type Peer,
   PROTOCOL,
   PROTOCOL_HEADER,
+  reachPeer,
   readTailnet,
   type Tailnet,
   type TailnetEnv,
@@ -53,6 +56,9 @@ export type Status = {
   // Absent from an older node.
   tailnetListeners?: TailnetListener[];
   route?: RouteState;
+  // The program the node runs on, and whether a call from this Mac to the node on its Tailscale IP gets the node's answer: the macOS firewall check reads both. Absent from an older node; answersOnTailnet is also absent with no Tailscale IP.
+  runtime?: string;
+  answersOnTailnet?: boolean;
 };
 
 type State = { projects: Record<string, Project> };
@@ -218,15 +224,15 @@ export type NodeOptions = {
     TailnetEnv &
     RelayEnv &
     MainMacEnv &
-    SleepEnv & { DEVSITE_TAILNET_REFRESH_MS?: string };
+    SleepEnv & { DEVSITE_TAILNET_REFRESH_MS?: string; DEVSITE_SELF_AT?: string };
 };
 
 // How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP. DEVSITE_TAILNET_REFRESH_MS shortens it in tests.
 export const TAILNET_REFRESH_MS = 10_000;
 
-// The states askPeer names (src/node/tailnet.ts), with same-protocol for a node that answered. ip is absent from an older node.
+// The states askPeer names (src/node/tailnet.ts), with same-protocol for a node that answered, and blocked for a node that gave no answer on a Mac that is up (#126). ip is absent from an older node.
 export type PeerState = { mac: string; ip?: string } & (
-  | { state: "same-protocol" | "denied" | "refused" | "timeout" | "not-a-node" }
+  | { state: "same-protocol" | "denied" | "refused" | "timeout" | "not-a-node" | "blocked" }
   | { state: "other-protocol"; protocol: number | null }
 );
 
@@ -455,6 +461,8 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
     const body: Status = {
       version: pkg.version,
       pid: process.pid,
+      runtime: process.execPath,
+      answersOnTailnet: await answersOnTailnet(),
       projects: state.projects,
       tailnetListeners: (tailnet?.ips ?? []).map((ip) => {
         const address = addressOf(ip, peersAt);
@@ -470,11 +478,24 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
     sendJson(res, 200, body);
   };
 
+  // The macOS firewall closes every call to a program it blocks, from this Mac too, except on loopback (#126). DEVSITE_SELF_AT (host:port) names the address to call in tests, where every node listens on loopback.
+  const answersOnTailnet = async (): Promise<boolean | undefined> => {
+    const at = env.DEVSITE_SELF_AT;
+    const colon = at?.lastIndexOf(":") ?? -1;
+    const ip = at === undefined ? tailnet?.ips.find((a) => !failedIps.has(a)) : at.slice(0, colon);
+    if (ip === undefined) return undefined;
+    const port = at === undefined ? peersAt : Number(at.slice(colon + 1));
+    return fromNode(await askPeer({ mac: "", ip }, port, "/hello"));
+  };
+
   const peers = async (res: ServerResponse) => {
     const tailnet = await readTailnet(env);
     const list = await Promise.all(
       (tailnet?.peers ?? []).map(async (peer: Peer): Promise<PeerState> => {
-        const answer = await caller.ask(peer, "/hello");
+        const { answer, silence } = await reachPeer(peer, "/hello", caller, env);
+        if (silence === "blocked") {
+          return { mac: peer.mac, ip: peer.ip, state: "blocked" };
+        }
         if (answer.state === "other-protocol") {
           return { mac: peer.mac, ip: peer.ip, state: "other-protocol", protocol: answer.protocol };
         }

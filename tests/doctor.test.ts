@@ -1,9 +1,11 @@
 // `devsite doctor` scenarios, one per check, green and red: run(["doctor"]) over a scratch Caddy dir, a scripted runner (openssl s_client, security), a local mock of Caddy's admin API, and a real node.
+
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import pkg from "../package.json";
+import { SOCKETFILTERFW } from "../src/checks";
 import {
   type CommandCall,
   cli,
@@ -15,6 +17,7 @@ import {
   scriptedRunner,
 } from "./helpers";
 import {
+  blockSelfCall,
   HOST,
   type Machine,
   mockAdmin,
@@ -26,7 +29,7 @@ import {
   useNodeWith,
 } from "./machine";
 import { register, startTestNode, useNodes } from "./node-helpers";
-import { freePort } from "./two-macs";
+import { blockPorts, freePort } from "./two-macs";
 
 useMachine();
 useNodes();
@@ -35,7 +38,14 @@ const TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 // lsof: the `-F pc` lines lsof prints for the program holding a port.
 // secret: whether the login Keychain holds the Tailscale secret.
-type Answers = { served?: string; trusted?: boolean; secret?: boolean; lsof?: string };
+// firewallBlocks: the macOS firewall is on and blocks the node's runtime.
+type Answers = {
+  served?: string;
+  trusted?: boolean;
+  secret?: boolean;
+  lsof?: string;
+  firewallBlocks?: boolean;
+};
 
 function runner(a: Answers = {}) {
   return scriptedRunner((c: CommandCall) => {
@@ -46,6 +56,10 @@ function runner(a: Answers = {}) {
     if (c.cmd === "security") return { status: a.trusted === false ? 1 : 0 };
     if (/(?:^|\/)tailscale$/i.test(c.cmd)) return MISSING;
     if (c.cmd === "lsof" && a.lsof !== undefined) return { stdout: a.lsof };
+    if (c.cmd === SOCKETFILTERFW && a.firewallBlocks) {
+      if (c.args[0] === "--getglobalstate") return { stdout: "Firewall is enabled. (State = 1)" };
+      return { stdout: `Incoming connection to ${c.args[1]} is blocked ` };
+    }
     return { status: 1 };
   });
 }
@@ -72,6 +86,22 @@ async function doctor(
 }
 
 // --- every check green ---
+
+test("a macOS firewall that blocks the node's runtime is red, with init as the fix", async () => {
+  await mockAdmin([nodeRoute()]);
+  const unblock = await blockSelfCall();
+  let r: Awaited<ReturnType<typeof doctor>>;
+  try {
+    r = await doctor(setUpMachine(), { answers: { firewallBlocks: true } });
+  } finally {
+    await unblock();
+  }
+  expect(r.stdout).toContain(
+    `✗ the macOS firewall lets other machines reach the node — it blocks ${process.execPath}`,
+  );
+  expect(r.stdout).toContain("fix: run `bunx devsite init`");
+  expect(r.status).toBe(1);
+});
 
 test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", async () => {
   await mockAdmin([nodeRoute()]);
@@ -537,6 +567,78 @@ test("a Mac where another program holds the peer port is red, with the doctor ru
     /✗ the node on Mac mini answers on port \d+ — another program answers there/,
   );
   expect(r.stdout).toContain("fix: run `bunx devsite doctor` on Mac mini: it names the program");
+});
+
+// Mac mini's peer ports close every connection, as the macOS firewall does for a runtime it blocks; Tailscale's ping of it gets a pong.
+test("a machine that is up while its firewall closes every call to its node is red, as one no call reaches", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine();
+  const cwd = makeRepo();
+  const peerPort = await freePort();
+  const unblock = await blockPorts(peerPort, "::1");
+  let r: Awaited<ReturnType<typeof doctor>>;
+  try {
+    const node = await startTestNode(undefined, {
+      peerPort,
+      tailnet: {
+        status: {
+          BackendState: "Running",
+          Self: { HostName: "MacBook Pro", OS: "macOS", UserID: 1, TailscaleIPs: ["127.0.0.1"] },
+          Peer: {
+            a: {
+              HostName: "Mac mini",
+              OS: "macOS",
+              UserID: 1,
+              TailscaleIPs: ["::1"],
+              Online: true,
+            },
+          },
+        },
+        pongs: ["::1"],
+      },
+    });
+    process.env.DEVSITE_NODE = node.url;
+    r = await doctor(m, { cwd, node: false });
+  } finally {
+    await unblock();
+  }
+  expect(r.stdout).toMatch(
+    /✗ the node on Mac mini answers on port \d+ — Mac mini is up, but no call reaches its node/,
+  );
+});
+
+// 192.0.2.1 is a documentation address no connection reaches, as a Tailscale access rule drops the port; Tailscale's ping of it gets a pong, as from a machine that is up.
+test("a machine that is up while no call reaches its node is red, with the firewall and the access rules as the fix", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine();
+  const cwd = makeRepo();
+  const node = await startTestNode(undefined, {
+    peerPort: await freePort(),
+    tailnet: {
+      status: {
+        BackendState: "Running",
+        Self: { HostName: "MacBook Pro", OS: "macOS", UserID: 1, TailscaleIPs: ["127.0.0.1"] },
+        Peer: {
+          a: {
+            HostName: "Mac mini",
+            OS: "macOS",
+            UserID: 1,
+            TailscaleIPs: ["192.0.2.1"],
+            Online: true,
+          },
+        },
+      },
+      pongs: ["192.0.2.1"],
+    },
+  });
+  process.env.DEVSITE_NODE = node.url;
+  const r = await doctor(m, { cwd, node: false });
+  expect(r.stdout).toMatch(
+    /✗ the node on Mac mini answers on port \d+ — Mac mini is up, but no call reaches its node/,
+  );
+  expect(r.stdout).toMatch(
+    /fix: a firewall or a Tailscale access rule blocks the port: run `bunx devsite doctor` on Mac mini, which names a macOS firewall block, or allow TCP ports \d+-\d+ between your machines in Tailscale's access rules/,
+  );
 });
 
 test("a Mac whose node refuses this Mac's calls is red, with one Tailscale user as the fix", async () => {

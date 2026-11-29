@@ -4,7 +4,15 @@ import { readSecret } from "../keychain";
 import { IPV4 } from "../tailscale";
 import { type ServesEnv, servesNames } from "./serves";
 import { type ApiEnv, makeSplitDnsApi, type SplitDnsApi } from "./split-dns-api";
-import { type Peer, type PeerCaller, PROTOCOL, PROTOCOL_HEADER, type Tailnet } from "./tailnet";
+import {
+  type Peer,
+  type PeerCaller,
+  PROTOCOL,
+  PROTOCOL_HEADER,
+  reachPeer,
+  type Tailnet,
+  type TailnetEnv,
+} from "./tailnet";
 
 // The heartbeat interval; 3 missed heartbeats start a takeover. DEVSITE_HEARTBEAT_MS shortens it in tests.
 const HEARTBEAT_MS = 2000;
@@ -17,7 +25,8 @@ const HEARTBEAT = "heartbeat\n";
 const GOING = "going\n";
 
 export type MainMacEnv = ApiEnv &
-  ServesEnv & { DEVSITE_SECURITY?: string; DEVSITE_HEARTBEAT_MS?: string };
+  ServesEnv &
+  TailnetEnv & { DEVSITE_SECURITY?: string; DEVSITE_HEARTBEAT_MS?: string };
 
 // no-secret: the login Keychain holds no OAuth client secret. unknown: the route is not read yet, or Tailscale's API gave no answer; why says which.
 export type RouteState =
@@ -76,6 +85,9 @@ export function makeMainMac({ env, tailnet, caller }: Deps): MainMac {
     lastHeartbeat: number;
     conn: IncomingMessage | null;
     connecting: boolean;
+    // A check of whether the main Mac is gone runs; blockedLogged: the log says its Mac is up and its node out of reach.
+    checking: boolean;
+    blockedLogged: boolean;
   } | null = null;
 
   const log = (s: string) => console.error(`devsite node: ${s}`);
@@ -160,7 +172,15 @@ export function makeMainMac({ env, tailnet, caller }: Deps): MainMac {
     const peer = t.macs.find((p) => route.includes(p.ip)) ?? { mac: named, ip: named };
     if (follow?.peer.ip !== peer.ip) {
       stopFollowing();
-      follow = { peer, route, lastHeartbeat: Date.now(), conn: null, connecting: false };
+      follow = {
+        peer,
+        route,
+        lastHeartbeat: Date.now(),
+        conn: null,
+        connecting: false,
+        checking: false,
+        blockedLogged: false,
+      };
       connect();
     }
     set({ role: "follower", mac: peer.mac, ip: peer.ip });
@@ -222,6 +242,28 @@ export function makeMainMac({ env, tailnet, caller }: Deps): MainMac {
     });
   };
 
+  // After missed heartbeats: a node that is stopped, hung, or on a Mac that is gone loses the route. A main Mac that is up but out of this node's reach keeps it (#126): two Macs that cannot reach each other would otherwise take the route from each other in turn.
+  const takeOverIfGone = async () => {
+    const f = follow;
+    if (f === null || f.checking) return;
+    f.checking = true;
+    const { answer, silence } = await reachPeer(f.peer, "/hello", caller, env);
+    f.checking = false;
+    if (follow !== f) return;
+    if (answer.state === "refused" || silence === "hung" || silence === "gone") {
+      return takeOver(`missed ${MISSED} heartbeats`);
+    }
+    if (silence === "blocked" && !f.blockedLogged) {
+      log(`${f.peer.mac} is up, but its node gives no answer: the split DNS route stays with it`);
+    }
+    f.blockedLogged = silence === "blocked";
+    // The connection may be one the network dropped with no word, so a new one replaces it.
+    f.conn?.destroy();
+    f.conn = null;
+    f.lastHeartbeat = Date.now();
+    connect();
+  };
+
   // Another program, or nothing, at the port: the main Mac's node may listen on a fallback port, which the next connect then takes.
   const relearnMainMacPort = () => {
     if (follow !== null) void caller.ask(follow.peer, "/hello");
@@ -258,7 +300,10 @@ export function makeMainMac({ env, tailnet, caller }: Deps): MainMac {
         for (let i = buf.indexOf("\n"); i !== -1; i = buf.indexOf("\n")) {
           const line = `${buf.slice(0, i)}\n`;
           buf = buf.slice(i + 1);
-          if (line === HEARTBEAT) f.lastHeartbeat = Date.now();
+          if (line === HEARTBEAT) {
+            f.lastHeartbeat = Date.now();
+            f.blockedLogged = false;
+          }
           if (line === GOING) return takeOver("is going");
         }
       });
@@ -312,8 +357,7 @@ export function makeMainMac({ env, tailnet, caller }: Deps): MainMac {
       return;
     }
     if (follow === null) return;
-    if (now - follow.lastHeartbeat > MISSED * heartbeatMs)
-      return takeOver(`missed ${MISSED} heartbeats`);
+    if (now - follow.lastHeartbeat > MISSED * heartbeatMs) return void takeOverIfGone();
     connect();
   }, heartbeatMs);
   timer.unref();

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type AdminOp, applyOp } from "../src/caddy-json";
@@ -218,6 +218,17 @@ export function nodeRoute(): unknown {
 const nodes: RunningNode[] = [];
 
 // A real node in this process, on a free port and the test's home, with each project registered as `bun dev` registers it. Its dev server ports answer nothing, so no project is live.
+// The node's call to itself on its Tailscale IP goes to a firewall that closes every connection, as the macOS firewall does for a runtime it blocks. Resolves to the call that stops it.
+export async function blockSelfCall() {
+  const firewall = createNetServer((socket) => socket.destroy());
+  await new Promise<void>((r) => firewall.listen(0, "127.0.0.1", r));
+  process.env.DEVSITE_SELF_AT = `127.0.0.1:${(firewall.address() as AddressInfo).port}`;
+  return () => {
+    delete process.env.DEVSITE_SELF_AT;
+    return new Promise((r) => firewall.close(r));
+  };
+}
+
 export async function useNodeWith(
   projects: Record<string, { folder?: string; devsiteVersion?: string }> = {},
   { peerPort }: { peerPort?: number } = {},
@@ -234,6 +245,7 @@ export async function useNodeWith(
       DEVSITE_SLEEP_LISTENER: process.env.DEVSITE_SLEEP_LISTENER,
       DEVSITE_DNSMASQ_AT: process.env.DEVSITE_DNSMASQ_AT,
       DEVSITE_CADDY_AT: process.env.DEVSITE_CADDY_AT,
+      DEVSITE_SELF_AT: process.env.DEVSITE_SELF_AT,
     },
   });
   nodes.push(node);

@@ -27,6 +27,7 @@ export type Repair =
   | "run-dnsmasq"
   | "tailscale-secret"
   | "node"
+  | "unblock-node"
   | "write";
 
 export type Result =
@@ -355,6 +356,10 @@ export function nodeChecks(node: NodeAnswer, ctx: CliContext): Result[] {
         }
       : { state: "green", label: versionLabel },
   ];
+  const runtime = node.status.runtime;
+  if (runtime !== undefined && node.status.answersOnTailnet === false) {
+    results.push(...firewallChecks(runtime, ctx));
+  }
   const newer = Object.entries(node.status.projects).filter(
     ([, p]) => p.devsiteVersion !== "" && isOlder(node.status.version, p.devsiteVersion),
   );
@@ -370,6 +375,21 @@ export function nodeChecks(node: NodeAnswer, ctx: CliContext): Result[] {
         },
   );
   return results;
+}
+
+export const SOCKETFILTERFW = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+
+// The macOS firewall lists a program it blocks as "Block incoming connections". A Homebrew update of node gives the runtime a new path, which the firewall lists that way when nobody answers its prompt, as under launchd (#126). The node then still answers on 127.0.0.1, and no other machine reaches it. A path the firewall does not list reads as permitted, and so does a signed runtime the firewall lets through while it lists it as blocked, which is why the check also needs the failed call.
+function firewallChecks(runtime: string, ctx: CliContext): Result[] {
+  const on = exec(SOCKETFILTERFW, ["--getglobalstate"], ctx, true);
+  if (on.status !== 0 || !on.out.includes("enabled")) return [];
+  const label = "the macOS firewall lets other machines reach the node";
+  const app = exec(SOCKETFILTERFW, ["--getappblocked", runtime], ctx, true);
+  return [
+    app.out.includes("is blocked")
+      ? { state: "red", label, detail: `it blocks ${runtime}`, fix: INIT, repair: "unblock-node" }
+      : { state: "green", label },
+  ];
 }
 
 // A Mac whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. port: the peer port every Mac shares.
@@ -389,6 +409,15 @@ export function peerChecks(peers: PeerState[], port: number): Result[] {
             label: `the node on ${p.mac} answers on port ${port}`,
             detail: "another program answers there",
             fix: `run \`bunx devsite doctor\` on ${p.mac}: it names the program`,
+          },
+        ];
+      case "blocked":
+        return [
+          {
+            state: "red",
+            label: `the node on ${p.mac} answers on port ${port}`,
+            detail: `${p.mac} is up, but no call reaches its node`,
+            fix: `a firewall or a Tailscale access rule blocks the port: run \`bunx devsite doctor\` on ${p.mac}, which names a macOS firewall block, or allow TCP ports ${port}-${port + 4} between your machines in Tailscale's access rules`,
           },
         ];
       case "denied":

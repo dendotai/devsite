@@ -1,5 +1,6 @@
 // The node's part of the tailnet (#66): the other Macs' nodes it asks, and the check it makes on each call it answers.
 import { execFile } from "node:child_process";
+import { connect } from "node:net";
 import { IPV4, TAILSCALE_APP_CLI } from "../tailscale";
 
 // Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
@@ -71,6 +72,50 @@ export async function readTailnet(env: TailnetEnv): Promise<Tailnet | null> {
   const peers = devices.filter((d) => d.Online !== false).flatMap(peerOf);
   const name = typeof s.Self.HostName === "string" ? s.Self.HostName : "";
   return { ips: ipsOf(s.Self), name, user, macs, peers };
+}
+
+// Whether the device at a Tailscale IP is up: `tailscale ping` sends a disco ping, which passes through neither device's firewall nor Tailscale's access rules, so a device whose node no call reaches still answers (#126). A Mac that sleeps or is off gives no pong.
+async function pongs(ip: string, env: TailnetEnv): Promise<boolean> {
+  const out = await tailscale(["ping", "--c", "1", "--timeout", `${PEER_MS}ms`, ip], env);
+  return out?.includes("pong") ?? false;
+}
+
+// A hung node's Mac still accepts the connection, while a Tailscale access rule drops it.
+function connects(ip: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = connect({ host: ip, port, timeout: PEER_MS });
+    const done = (opened: boolean) => {
+      socket.destroy();
+      resolve(opened);
+    };
+    socket.once("connect", () => done(true));
+    socket.once("timeout", () => done(false));
+    socket.once("error", () => done(false));
+  });
+}
+
+// Why a node gave no answer (#126). blocked: its Mac is up, but no call reaches the node (a firewall or a Tailscale access rule). hung: its Mac accepts the connection, and the node sends nothing. gone: its Mac sleeps, is off, or left the network.
+export type Silence = "blocked" | "hung" | "gone";
+
+const silenceOf = (answer: PeerAnswer, opened: boolean, up: boolean): Silence | null => {
+  if (answer.state !== "timeout" && answer.state !== "not-a-node") return null;
+  if (answer.state === "timeout" && opened) return "hung";
+  return up ? "blocked" : "gone";
+};
+
+// A call to a peer's node, with the ping and the connection that tell why it gave no answer, at once, so a Mac that sleeps costs one wait.
+export async function reachPeer(
+  peer: Peer,
+  path: string,
+  caller: PeerCaller,
+  env: TailnetEnv,
+): Promise<{ answer: PeerAnswer; silence: Silence | null }> {
+  const [answer, opened, up] = await Promise.all([
+    caller.ask(peer, path),
+    connects(peer.ip, caller.portOf(peer)),
+    pongs(peer.ip, env),
+  ]);
+  return { answer, silence: silenceOf(answer, opened, up) };
 }
 
 // The Tailscale user who owns a tailnet IP, and every IP of that device; null for an address outside the tailnet.
@@ -146,7 +191,7 @@ export const fallbackPorts = (port: number) => [1, 2, 3, 4].map((i) => port + i)
 // Nothing, or another program, at the port: the Mac's node may listen on a fallback port. A timeout is not one: the Mac sleeps or drops the call, and its fallback ports would wait as long.
 const nodeMayBeElsewhere = (a: PeerAnswer) => a.state === "refused" || a.state === "not-a-node";
 // A node answered: on this protocol or another, or with a refusal of its own.
-const fromNode = (a: PeerAnswer) => !nodeMayBeElsewhere(a) && a.state !== "timeout";
+export const fromNode = (a: PeerAnswer) => !nodeMayBeElsewhere(a) && a.state !== "timeout";
 
 export type PeerCaller = {
   // askPeer at the peer port; after a refusal or another program's answer there, at the fallback ports, all at once.
