@@ -22,5 +22,5 @@
 - Never push a `v*` tag by hand.
 - commitlint checks every commit and the title of every PR into `dev`, so the version math never meets a malformed commit message. A squash merge of a PR with two or more commits writes the PR title as the commit subject.
 - semantic-release runs at one exact version, named in `publish.yml` and in the `semantic-release-dry-run` job of `ci.yml`, on the Node that `devEngines.runtime` in `package.json` names. `engines.node` is the promise to users, and the `check` job's plain-Node run proves it. That job dry-runs it on every PR, so a version that cannot load the release config fails its own PR.
-- Renovate's weekly run bumps every `semantic-release@` line in one PR. A major update of `conventional-changelog-conventionalcommits`, the release config's preset, comes in the same PR as semantic-release's major, because the preset must match the changelog writer semantic-release ships.
+- Renovate's weekly PR bumps every `semantic-release@` line and `conventional-changelog-conventionalcommits`, the release config's preset, together, because the preset must match the changelog writer semantic-release ships.
 - A promotion with nothing releasable (only `chore:`/`ci:`/`docs:` commits) is harmless: the workflow exits without publishing, and the PR keeps its `Release TBD` title.
