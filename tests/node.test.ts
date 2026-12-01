@@ -10,6 +10,7 @@ import pkg from "../package.json";
 import {
   register,
   startDevServer,
+  startedByAgent,
   startTestNode,
   status,
   upgrade,
@@ -68,7 +69,33 @@ test("a stopped project shows the offline page with where it last ran, and not l
   expect(page.body).toContain("<dt>last ran in</dt><dd>/Users/me/Projects/web</dd>");
   expect(page.body).toContain("<dt>live</dt><dd>no</dd>");
   expect(page.body).toContain("<span>@acme/web</span>");
+  expect(page.body).not.toContain("started with");
   expect(page.body).not.toContain("__");
+});
+
+test("the offline page shows the command that last started the dev server, in its folder", async () => {
+  const node = await startTestNode();
+  const dev = await startDevServer();
+  const { pid, folder } = await startedByAgent();
+  await register(node, "web", { port: dev.port, pid });
+  await dev.close();
+  const page = await viaNode(node, "web.localhost");
+  expect(page.body).toContain(`<dt>started with</dt><dd>cd ${folder} &#38;&#38; bun run dev</dd>`);
+  const file = join(node.home, "Library", "Application Support", "devsite", "state.json");
+  expect(JSON.parse(readFileSync(file, "utf8")).projects.web.startCommand).toEqual({
+    cwd: folder,
+    command: "bun run dev",
+  });
+});
+
+test("a start whose command the node cannot find drops the earlier start's command", async () => {
+  const node = await startTestNode();
+  const dev = await startDevServer();
+  const { pid } = await startedByAgent();
+  await register(node, "web", { port: dev.port, pid });
+  await register(node, "web", { port: dev.port });
+  await dev.close();
+  expect((await viaNode(node, "web.localhost")).body).not.toContain("started with");
 });
 
 test("a dev server that died with no stop: the next request shows the offline page, and the project is no longer live", async () => {

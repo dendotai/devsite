@@ -11,6 +11,7 @@ import { RELAYED_HEADER, requestHead } from "../src/node/relay";
 import {
   register,
   startDevServer,
+  startedByAgent,
   type TestNode,
   upgrade,
   useNodes,
@@ -189,15 +190,20 @@ test("the other Mac's Caddy does not answer: the answer names that Mac and the a
 test("a name live on no Mac shows the offline page with where it last ran on the other Mac", async () => {
   const { here, there } = await relayMacs();
   const dev = await startDevServer();
+  const started = await startedByAgent();
   await register(there, "web", {
     port: dev.port,
     folder: join(there.home, "Projects", "acme-web"),
     project: "@acme/web",
+    pid: started.pid,
   });
   await dev.close();
   const page = await viaNode(here, "web.internal");
   expect(page.status).toBe(503);
   expect(page.body).toContain("<dt>last ran in</dt><dd>~/Projects/acme-web</dd>");
+  expect(page.body).toContain(
+    `<dt>started with</dt><dd>cd ${started.folder} &#38;&#38; bun run dev</dd>`,
+  );
   expect(page.body).toContain("<dt>on</dt><dd>Mac mini</dd>");
   expect(page.body).toContain("<dt>live</dt><dd>no</dd>");
   expect(page.body).toContain("<span>@acme/web</span>");

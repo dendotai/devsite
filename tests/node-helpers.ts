@@ -1,7 +1,7 @@
 // A real node in its own process, on a scratch home and a free loopback port, plus small local HTTP servers that stand in for dev servers.
 import { afterEach } from "bun:test";
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -22,6 +22,8 @@ export type TestNode = {
 };
 
 const children: ChildProcess[] = [];
+// Process groups of the chains startedByAgent spawns.
+const groups: number[] = [];
 const servers: Server[] = [];
 // Upgraded sockets leave a server's connection list, so close() would wait on them.
 const tunnels = new Set<import("node:stream").Duplex>();
@@ -30,6 +32,11 @@ const tunnels = new Set<import("node:stream").Duplex>();
 export function useNodes() {
   afterEach(async () => {
     await Promise.all(children.splice(0).map(stopChild));
+    for (const pgid of groups.splice(0)) {
+      try {
+        process.kill(-pgid, "SIGKILL");
+      } catch {}
+    }
     for (const s of tunnels) s.destroy();
     tunnels.clear();
     await Promise.all(
@@ -162,7 +169,7 @@ export function viaNode(
 export function register(
   node: TestNode,
   name: string,
-  body: { port: number; folder?: string; project?: string; devsiteVersion?: string },
+  body: { port: number; folder?: string; project?: string; devsiteVersion?: string; pid?: number },
 ) {
   return fetch(`${node.url}/projects/${name}`, {
     method: "PUT",
@@ -198,4 +205,29 @@ export function upgrade(node: TestNode, host: string, send: string): Promise<str
     s.on("error", reject);
     s.on("close", () => resolve(got));
   });
+}
+
+// A process started as an agent starts `cd <folder> && bun run dev`: perl stands in for the agent, a program that is neither a shell nor a package manager, and the chain has no terminal. pid: the process the dev script runs, as the plugin's dev server; folder: the real path, as lsof gives it.
+export async function startedByAgent(): Promise<{ pid: number; folder: string }> {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "devsite-app-")));
+  writeFileSync(join(folder, "package.json"), JSON.stringify({ scripts: { dev: "bun leaf.mjs" } }));
+  writeFileSync(
+    join(folder, "leaf.mjs"),
+    "console.log(process.pid);\nsetInterval(() => {}, 1e6);\n",
+  );
+  const child = spawn("perl", ["-e", "system($ARGV[0])", `cd '${folder}' && bun run dev`], {
+    detached: true,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  if (child.pid !== undefined) groups.push(child.pid);
+  const pid = await new Promise<number>((resolve, reject) => {
+    let out = "";
+    child.stdout?.on("data", (d) => {
+      out += d;
+      const m = out.match(/^(\d+)\n/m);
+      if (m) resolve(Number(m[1]));
+    });
+    child.once("exit", (code) => reject(new Error(`the chain exited ${code}: ${out}`)));
+  });
+  return { pid, folder };
 }

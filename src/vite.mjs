@@ -1,6 +1,6 @@
 // devsite Vite plugin — a client of the node (ADR 0005).
 //
-// The plugin has Vite bind an OS-assigned port (`port: 0`) and tells the node the project's name, port and folder once the server listens; the node does the rest. It never changes the node or Caddy, and needs no sudo. The port exists only once the server is bound (ADR 0001), so it is read in the `listening` callback.
+// The plugin has Vite bind an OS-assigned port (`port: 0`) and tells the node the project's name, port, folder and pid once the server listens; the node does the rest. It never changes the node or Caddy, and needs no sudo. The port exists only once the server is bound (ADR 0001), so it is read in the `listening` callback.
 //
 // Plain .mjs (not .ts): Vite's config loader externalizes bare imports and hands them to the Node runtime, which won't execute TypeScript from node_modules. The published type surface lives in vite.types.d.mts — named so it does NOT shadow this module in the typecheck program (tsc skips a .js root file when an adjacent same-named .d.ts exists, and checkJs would then never look at this file); the exports map wires the two together.
 import { readFileSync } from "node:fs";
@@ -11,6 +11,12 @@ import { devSiteName, hostsOf } from "./names.mjs";
 const VERSION = /** @type {{ version: string }} */ (
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
 ).version;
+
+// The node finds the command that started the dev server from its pid; npm rewrites its process title, so these values, which only this process can read, rebuild what was typed.
+function npmEnv() {
+  const { INIT_CWD, npm_package_json, npm_package_name, npm_lifecycle_event } = process.env;
+  return { INIT_CWD, npm_package_json, npm_package_name, npm_lifecycle_event };
+}
 
 // The node refuses a name live on another Mac (#66); its message names that Mac and the folder there.
 class Refused extends Error {}
@@ -23,7 +29,7 @@ async function register(name, project) {
   const res = await callNode(`/projects/${name}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...project, devsiteVersion: VERSION }),
+    body: JSON.stringify({ ...project, devsiteVersion: VERSION, pid: process.pid, env: npmEnv() }),
   }).catch((cause) => {
     throw new Error("the node does not answer — run bunx devsite doctor", { cause });
   });
