@@ -7,7 +7,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { connect, type Socket } from "node:net";
+import { type AddressInfo, connect, type Socket } from "node:net";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 // bun-types types every .html import as an HTMLBundle for Bun.serve; the text attribute gives the file's text, which `bun build` inlines into dist, so the package ships no asset file.
@@ -15,7 +15,7 @@ import offlinePage from "../../assets/offline.html" with { type: "text" };
 import pkg from "../../package.json";
 import { NAME_RE } from "../names.mjs";
 import { type PathsEnv, stateFile, userHome } from "../paths";
-import { type MainMacEnv, makeMainMac, type RouteState } from "./main-mac";
+import { type MainMacEnv, makeMainMac, type RouteState, selfIp } from "./main-mac";
 import { makeRelay, RELAYED_HEADER, type RelayEnv, requestHead } from "./relay";
 import { listenForSleep, type SleepEnv } from "./sleep";
 import {
@@ -27,6 +27,7 @@ import {
   type Peer,
   PROTOCOL,
   PROTOCOL_HEADER,
+  peerIpOf,
   reachPeer,
   readTailnet,
   type Tailnet,
@@ -61,22 +62,35 @@ export type Status = {
   answersOnTailnet?: boolean;
 };
 
-type State = { projects: Record<string, Project> };
+// fallbackPort: the port the OS last gave this node's listener for other Macs, which it asks for again first. peerPorts: the port each other Mac's node told, by that Mac's Tailscale IP.
+type State = {
+  projects: Record<string, Project>;
+  fallbackPort?: number;
+  peerPorts: Record<string, number>;
+};
+
+const isPort = (n: unknown): n is number =>
+  typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 65535;
 
 const PROBE_MS = 300;
 
 function readState(file: string): State {
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as State;
-    // Null prototype, so a name such as __proto__ is a key like any other.
-    return { projects: Object.assign(Object.create(null), parsed.projects ?? {}) };
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<State>;
+    const peerPorts = Object.entries(parsed.peerPorts ?? {}).filter(([, port]) => isPort(port));
+    return {
+      // Null prototype, so a name such as __proto__ is a key like any other.
+      projects: Object.assign(Object.create(null), parsed.projects ?? {}),
+      fallbackPort: isPort(parsed.fallbackPort) ? parsed.fallbackPort : undefined,
+      peerPorts: Object.assign(Object.create(null), Object.fromEntries(peerPorts)),
+    };
   } catch (err) {
     if ((err as { code?: string }).code !== "ENOENT") {
       console.error(
         `devsite node: ${file} is unreadable (${(err as Error).message}); starting empty`,
       );
     }
-    return { projects: Object.create(null) };
+    return { projects: Object.create(null), peerPorts: Object.create(null) };
   }
 }
 
@@ -187,7 +201,7 @@ function parseRegistration(body: unknown): Registration | null {
   if (typeof body !== "object" || body === null) return null;
   const b = body as Record<string, unknown>;
   const { port, folder } = b;
-  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (!isPort(port)) return null;
   if (typeof folder !== "string") return null;
   return {
     port,
@@ -230,8 +244,8 @@ export type NodeOptions = {
 // How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP. DEVSITE_TAILNET_REFRESH_MS shortens it in tests.
 export const TAILNET_REFRESH_MS = 10_000;
 
-// The states askPeer names (src/node/tailnet.ts), with same-protocol for a node that answered, and blocked for a node that gave no answer on a Mac that is up (#126). ip is absent from an older node.
-export type PeerState = { mac: string; ip?: string } & (
+// The states askPeer names (src/node/tailnet.ts), with same-protocol for a node that answered, and blocked for a node that gave no answer on a Mac that is up (#126). ip and port, the port the call went to, are absent from an older node.
+export type PeerState = { mac: string; ip?: string; port?: number } & (
   | { state: "same-protocol" | "denied" | "refused" | "timeout" | "not-a-node" | "blocked" }
   | { state: "other-protocol"; protocol: number | null }
 );
@@ -271,7 +285,7 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
   let tailnet: Tailnet | null = null;
   // port: peersAt, or a fallback port while another program holds peersAt.
   const peerServers = new Map<string, { server: Server; port: number }>();
-  const caller = makePeerCaller(() => peersAt);
+  const caller = makePeerCaller(() => peersAt, { ports: state.peerPorts, save });
   const mainMac = makeMainMac({ env, tailnet: () => tailnet, caller });
   // A bind that fails is logged once per IP, as each refresh tries it again; the code stays for `GET /status`.
   const failedIps = new Map<string, string>();
@@ -493,17 +507,12 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
     const list = await Promise.all(
       (tailnet?.peers ?? []).map(async (peer: Peer): Promise<PeerState> => {
         const { answer, silence } = await reachPeer(peer, "/hello", caller, env);
-        if (silence === "blocked") {
-          return { mac: peer.mac, ip: peer.ip, state: "blocked" };
-        }
+        const listed = { mac: peer.mac, ip: peer.ip, port: caller.portOf(peer) };
+        if (silence === "blocked") return { ...listed, state: "blocked" };
         if (answer.state === "other-protocol") {
-          return { mac: peer.mac, ip: peer.ip, state: "other-protocol", protocol: answer.protocol };
+          return { ...listed, state: "other-protocol", protocol: answer.protocol };
         }
-        return {
-          mac: peer.mac,
-          ip: peer.ip,
-          state: answer.state === "answer" ? "same-protocol" : answer.state,
-        };
+        return { ...listed, state: answer.state === "answer" ? "same-protocol" : answer.state };
       }),
     );
     sendJson(res, 200, list);
@@ -622,6 +631,20 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
     if (req.method === "GET" && url.pathname === "/hello") {
       return sendJson(res, 200, { routeWriter: await mainMac.canWrite() });
     }
+    // The port the calling node listens on for other Macs; its peer port deletes the saved one.
+    if (req.method === "POST" && url.pathname === "/port") {
+      const port = ((await readBody(req)) as { port?: unknown } | null)?.port;
+      const ip = peerIpOf(caller.ips);
+      if (!isPort(port) || ip === undefined) {
+        return sendJson(res, 400, { error: "the body needs a port (1-65535)" });
+      }
+      if (state.peerPorts[ip] !== (port === peersAt ? undefined : port)) {
+        if (port === peersAt) delete state.peerPorts[ip];
+        else state.peerPorts[ip] = port;
+        save();
+      }
+      return sendJson(res, 200, {});
+    }
     if (req.method === "GET" && url.pathname === "/heartbeats") {
       res.on("close", () => relay.gone(caller.ips));
       return mainMac.serveHeartbeats(req, res);
@@ -649,6 +672,25 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
   };
 
   let refreshing = false;
+  // Whether another Mac may hold a port other than peersAt for this node: true at the start, as an earlier run may have told one.
+  let away = true;
+
+  const sendPort = (port: number) =>
+    Promise.all((tailnet?.peers ?? []).map((peer) => caller.ask(peer, "/port", { port })));
+
+  // Every refresh while the node is away from peersAt, as a Mac that was off or asleep missed the last one; once back, one call with peersAt, which no refresh waits on.
+  const tellPortAtRefresh = async () => {
+    const ip = tailnet === null ? undefined : selfIp(tailnet);
+    const port = ip === undefined ? undefined : peerServers.get(ip)?.port;
+    if (port === undefined) return;
+    if (port !== peersAt) {
+      away = true;
+      await sendPort(port);
+    } else if (away) {
+      away = false;
+      void sendPort(peersAt);
+    }
+  };
 
   const peerServer = () =>
     createServer((req, res) => {
@@ -690,17 +732,26 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
           failedIps.set(ip, String((err as NodeJS.ErrnoException).code ?? "error"));
         }
         if (held !== undefined) continue;
-        for (const port of fallbackPorts(peersAt)) {
+        const fromOs = state.fallbackPort === undefined ? [0] : [state.fallbackPort, 0];
+        for (const port of [...fallbackPorts(peersAt), ...fromOs]) {
           try {
             await listen(s, port, ip);
-            peerServers.set(ip, { server: s, port });
-            console.error(`devsite node: the other Macs reach this node on ${addressOf(ip, port)}`);
+            const bound = (s.address() as AddressInfo).port;
+            peerServers.set(ip, { server: s, port: bound });
+            if (fromOs.includes(port) && state.fallbackPort !== bound) {
+              state.fallbackPort = bound;
+              save();
+            }
+            console.error(
+              `devsite node: the other Macs reach this node on ${addressOf(ip, bound)}`,
+            );
             break;
           } catch {}
         }
       }
       // After the listen, so another node's vote reaches this one.
       mainMac.tick();
+      await tellPortAtRefresh();
     } finally {
       refreshing = false;
     }

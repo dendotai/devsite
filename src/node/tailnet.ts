@@ -44,6 +44,9 @@ type Device = {
   Online?: unknown;
 };
 
+// The one Tailscale IP of a Mac that other nodes call and key it by.
+export const peerIpOf = (ips: string[]) => ips.find((a) => IPV4.test(a)) ?? ips[0];
+
 const ipsOf = (d: Device) =>
   Array.isArray(d.TailscaleIPs)
     ? d.TailscaleIPs.filter((a): a is string => typeof a === "string")
@@ -63,8 +66,7 @@ export async function readTailnet(env: TailnetEnv): Promise<Tailnet | null> {
   if (s.BackendState !== "Running" || s.Self === undefined || typeof user !== "number") return null;
   const peerOf = (d: Device): Peer[] => {
     if (d.OS !== "macOS" || d.UserID !== user) return [];
-    const ips = ipsOf(d);
-    const ip = ips.find((a) => IPV4.test(a)) ?? ips[0];
+    const ip = peerIpOf(ipsOf(d));
     return ip !== undefined && typeof d.HostName === "string" ? [{ mac: d.HostName, ip }] : [];
   };
   const devices = Object.values(s.Peer ?? {});
@@ -156,11 +158,17 @@ const NO_ROUTE = new Set(["EHOSTUNREACH", "ENETUNREACH", "EHOSTDOWN", "ETIMEDOUT
 export const addressOf = (ip: string, port: number) =>
   `${ip.includes(":") ? `[${ip}]` : ip}:${port}`;
 
-export async function askPeer(peer: Peer, port: number, path: string): Promise<PeerAnswer> {
+export async function askPeer(
+  peer: Peer,
+  port: number,
+  path: string,
+  body?: unknown,
+): Promise<PeerAnswer> {
   try {
     const res = await fetch(`http://${addressOf(peer.ip, port)}${path}`, {
       headers: { [PROTOCOL_HEADER]: String(PROTOCOL) },
       signal: AbortSignal.timeout(PEER_MS),
+      ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
     });
     const theirs = res.headers.get(PROTOCOL_HEADER);
     if (theirs === null) {
@@ -185,7 +193,7 @@ export async function askPeer(peer: Peer, port: number, path: string): Promise<P
   }
 }
 
-// A node whose peer port another program holds on its Tailscale IP listens on the first free port of these instead, so every node can find it with no lookup service.
+// A node whose peer port another program holds on its Tailscale IP listens on the first free port of these instead, so every node can find it with no lookup service; with these taken too, on a port the OS gives, which it tells the other nodes (#127).
 export const fallbackPorts = (port: number) => [1, 2, 3, 4].map((i) => port + i);
 
 // Nothing, or another program, at the port: the Mac's node may listen on a fallback port. A timeout is not one: the Mac sleeps or drops the call, and its fallback ports would wait as long.
@@ -194,31 +202,50 @@ const nodeMayBeElsewhere = (a: PeerAnswer) => a.state === "refused" || a.state =
 export const fromNode = (a: PeerAnswer) => !nodeMayBeElsewhere(a) && a.state !== "timeout";
 
 export type PeerCaller = {
-  // askPeer at the peer port; after a refusal or another program's answer there, at the fallback ports, all at once.
-  ask: (peer: Peer, path: string) => Promise<PeerAnswer>;
-  // The fallback port the peer's node last answered on, else the peer port.
+  // askPeer at the port the peer's node told, then at the peer port; after a refusal or another program's answer there, at the fallback ports, all at once.
+  ask: (peer: Peer, path: string, body?: unknown) => Promise<PeerAnswer>;
+  // The port the peer's node told, else the fallback port it last answered on, else the peer port.
   portOf: (peer: Peer) => number;
 };
 
-export function makePeerCaller(peersAt: () => number): PeerCaller {
+// Peer IP → the port its node told this one, and the call that keeps them after a restart.
+export type PeerPorts = { ports: Record<string, number>; save: () => void };
+
+export function makePeerCaller(peersAt: () => number, peerPorts: PeerPorts): PeerCaller {
   // Peer IP → the fallback port its node answered on.
   const found = new Map<string, number>();
-  const ask = async (peer: Peer, path: string): Promise<PeerAnswer> => {
+  const ask = async (peer: Peer, path: string, body?: unknown): Promise<PeerAnswer> => {
+    const saved = peerPorts.ports[peer.ip];
+    if (saved !== undefined) {
+      const a = await askPeer(peer, saved, path, body);
+      if (!nodeMayBeElsewhere(a)) return a;
+      // The node may have told another port during the call.
+      if (peerPorts.ports[peer.ip] === saved) {
+        delete peerPorts.ports[peer.ip];
+        peerPorts.save();
+      }
+    }
     const known = found.get(peer.ip);
     if (known !== undefined) {
-      const a = await askPeer(peer, known, path);
+      const a = await askPeer(peer, known, path, body);
       if (!nodeMayBeElsewhere(a)) return a;
       found.delete(peer.ip);
     }
-    const first = await askPeer(peer, peersAt(), path);
+    const first = await askPeer(peer, peersAt(), path, body);
     if (!nodeMayBeElsewhere(first)) return first;
     const tries = await Promise.all(
-      fallbackPorts(peersAt()).map(async (port) => ({ port, a: await askPeer(peer, port, path) })),
+      fallbackPorts(peersAt()).map(async (port) => ({
+        port,
+        a: await askPeer(peer, port, path, body),
+      })),
     );
     const hit = tries.find((t) => fromNode(t.a));
     if (hit === undefined) return first;
     found.set(peer.ip, hit.port);
     return hit.a;
   };
-  return { ask, portOf: (peer) => found.get(peer.ip) ?? peersAt() };
+  return {
+    ask,
+    portOf: (peer) => peerPorts.ports[peer.ip] ?? found.get(peer.ip) ?? peersAt(),
+  };
 }

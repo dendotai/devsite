@@ -18,7 +18,7 @@ The node on another Mac of your Tailscale user.
 The port, 47380, on which each node listens for the other nodes on its Mac's Tailscale IPs.
 
 **Fallback port**:
-One of 47381–47384, where a node listens while another program holds the peer port on its Tailscale IP.
+A port where a node listens while another program holds the peer port on its Tailscale IP: one of 47381–47384, or a free port the OS gives when those are taken too.
 
 **Protocol number**:
 The number each call between nodes carries; a node on another number shows in `doctor` and does not count as gone.

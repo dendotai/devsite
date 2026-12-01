@@ -392,16 +392,17 @@ function firewallChecks(runtime: string, ctx: CliContext): Result[] {
   ];
 }
 
-// A Mac whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. port: the peer port every Mac shares.
-export function peerChecks(peers: PeerState[], port: number): Result[] {
+// A Mac whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. peerPort: the peer port every Mac shares; an older node names no port for a Mac.
+export function peerChecks(peers: PeerState[], peerPort: number): Result[] {
   return peers.flatMap((p): Result[] => {
     const label = `the node on ${p.mac} speaks this node's protocol`;
+    const port = p.port ?? peerPort;
     switch (p.state) {
       case "refused":
       case "timeout":
         return [];
       case "same-protocol":
-        return [{ state: "green", label }];
+        return [{ state: "green", label, detail: `reached on port ${port}` }];
       case "not-a-node":
         return [
           {
@@ -417,7 +418,7 @@ export function peerChecks(peers: PeerState[], port: number): Result[] {
             state: "red",
             label: `the node on ${p.mac} answers on port ${port}`,
             detail: `${p.mac} is up, but no call reaches its node`,
-            fix: `a firewall or a Tailscale access rule blocks the port: run \`bunx devsite doctor\` on ${p.mac}, which names a macOS firewall block, or allow TCP ports ${port}-${port + 4} between your machines in Tailscale's access rules`,
+            fix: `a firewall or a Tailscale access rule blocks the port: run \`bunx devsite doctor\` on ${p.mac}, which names a macOS firewall block, or allow TCP ports ${peerPort}-${peerPort + 4}${port > peerPort + 4 || port < peerPort ? ` and ${port}` : ""} between your machines in Tailscale's access rules`,
           },
         ];
       case "denied":

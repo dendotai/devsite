@@ -332,8 +332,10 @@ async function nodeBesideMain(env: Record<string, string> = {}) {
   const open = new Set<ServerResponse>();
   let opened = 0;
   let closedAt = 0;
-  const answer = (_req: IncomingMessage, res: ServerResponse) => {
+  const answer = (req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { "devsite-protocol": "1" });
+    // The node tells its port at its start (#127); that call is no connection for heartbeats.
+    if (req.method === "POST" && req.url === "/port") return res.end("{}");
     res.write("heartbeat\n");
     opened += 1;
     open.add(res);

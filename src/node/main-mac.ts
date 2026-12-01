@@ -1,7 +1,6 @@
 // Which Mac is the main Mac (#110): the one the `internal` split DNS route names. Its node writes the route; every other node follows it over one open connection that carries a heartbeat each interval, and takes over when the main Mac says it is going or misses 3 heartbeats.
 import { type IncomingMessage, request, type ServerResponse } from "node:http";
 import { readSecret } from "../keychain";
-import { IPV4 } from "../tailscale";
 import { type ServesEnv, servesNames } from "./serves";
 import { type ApiEnv, makeSplitDnsApi, type SplitDnsApi } from "./split-dns-api";
 import {
@@ -9,6 +8,7 @@ import {
   type PeerCaller,
   PROTOCOL,
   PROTOCOL_HEADER,
+  peerIpOf,
   reachPeer,
   type Tailnet,
   type TailnetEnv,
@@ -63,7 +63,7 @@ const byName = (a: Peer, b: Peer) => {
   return a.ip > b.ip ? -1 : 1;
 };
 
-export const selfIp = (t: Tailnet) => t.ips.find((a) => IPV4.test(a)) ?? t.ips[0];
+export const selfIp = (t: Tailnet) => peerIpOf(t.ips);
 
 export function makeMainMac({ env, tailnet, caller }: Deps): MainMac {
   const heartbeatMs = Number(env.DEVSITE_HEARTBEAT_MS) || HEARTBEAT_MS;
