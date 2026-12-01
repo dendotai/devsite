@@ -1,7 +1,11 @@
 // Nodes on two Macs of one tailnet (#66), as two real nodes on loopback: this Mac's Tailscale IP is 127.0.0.1 and the other Mac's is ::1, both on one peer port, as every Mac uses one fixed port. The fake tailscale gives each node its own `status --json` and `whois --json` answers.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fallbackPorts } from "../src/node/tailnet";
+import { stateFile } from "../src/paths";
 import { startTestNode } from "./node-helpers";
 
 export const ME = 1001;
@@ -66,6 +70,30 @@ export async function holdPort(port: number, ip: string) {
     });
 }
 
+// Other programs on a port and every fallback port of it at ip, so the node there gets a port from the OS. Resolves to the call that stops them.
+export async function holdAllPorts(port: number, ip: string) {
+  const releases = await Promise.all([port, ...fallbackPorts(port)].map((p) => holdPort(p, ip)));
+  return () => Promise.all(releases.map((release) => release()));
+}
+
+// The state file of the node with this home; empty before the node writes one.
+export function savedState(home: string): {
+  fallbackPort?: number;
+  peerPorts?: Record<string, number>;
+} {
+  const file = stateFile({ DEVSITE_USER_HOME: home });
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+}
+
+// A home whose state file holds the ports other Macs' nodes told, as an earlier node left them.
+export function homeWithPeerPorts(peerPorts: Record<string, number>): string {
+  const home = mkdtempSync(join(tmpdir(), "devsite-home-"));
+  const file = stateFile({ DEVSITE_USER_HOME: home });
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ projects: {}, peerPorts }));
+  return home;
+}
+
 // A firewall at a port and its fallback ports at ip, as the macOS firewall blocks a program: it accepts each connection and closes it with no answer. Resolves to the call that stops it.
 export async function blockPorts(port: number, ip: string) {
   const servers = [port, ...fallbackPorts(port)].map(() =>
@@ -86,7 +114,7 @@ export const refused = (port: number, ip: string) =>
     () => true,
   );
 
-// This Mac's node and the other Mac's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other Mac's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two Macs that are up.
+// This Mac's node and the other Mac's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other Mac's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this Mac's node's home, for a state file the test wrote. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two Macs that are up.
 export async function twoMacs(
   opts: {
     otherSeesCaller?: number;
@@ -94,10 +122,11 @@ export async function twoMacs(
     thereEnv?: Record<string, string>;
     peerPort?: number;
     up?: boolean;
+    hereHome?: string;
   } = {},
 ) {
   const peerPort = opts.peerPort ?? (await freePort());
-  const here = await startTestNode(undefined, {
+  const here = await startTestNode(opts.hereHome, {
     peerPort,
     env: opts.hereEnv,
     tailnet: {

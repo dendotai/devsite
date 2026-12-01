@@ -6,13 +6,17 @@ import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fallbackPorts } from "../src/node/tailnet";
 import { register, startDevServer, startTestNode, status, useNodes } from "./node-helpers";
 import {
   freePort,
+  holdAllPorts,
   holdPort,
+  homeWithPeerPorts,
   OTHER_MAC,
   refused,
   SOMEONE_ELSE,
+  savedState,
   statusJson,
   THIS_MAC,
   twoMacs,
@@ -89,37 +93,39 @@ async function listedAs(serve?: (server: ReturnType<typeof createServer>) => voi
   const list = await (await fetch(`${here.url}/peers`)).json();
   other.closeAllConnections();
   other.close();
-  return list;
+  return { list, peerPort };
 }
 
 test("a Mac whose node speaks another protocol is listed with that protocol", async () => {
-  const list = await listedAs((s) =>
+  const { list, peerPort } = await listedAs((s) =>
     s.on("request", (_req, res) => {
       res.writeHead(400, { "devsite-protocol": "2" });
       res.end();
     }),
   );
-  expect(list).toEqual([{ mac: "Mac mini", ip: "::1", state: "other-protocol", protocol: 2 }]);
+  expect(list).toEqual([
+    { mac: "Mac mini", ip: "::1", state: "other-protocol", protocol: 2, port: peerPort },
+  ]);
 });
 
 test("a Mac with nothing on the peer port is listed as refused: no devsite, or its node stopped", async () => {
-  expect(await listedAs()).toEqual([{ mac: "Mac mini", ip: "::1", state: "refused" }]);
+  const { list, peerPort } = await listedAs();
+  expect(list).toEqual([{ mac: "Mac mini", ip: "::1", state: "refused", port: peerPort }]);
 });
 
 test("a Mac that never replies is listed as timeout: it sleeps, is off, or drops the call", async () => {
   // Accepts the connection and sends nothing, as a dropped packet gives no reply.
-  expect(await listedAs((s) => s.on("request", () => {}))).toEqual([
-    { mac: "Mac mini", ip: "::1", state: "timeout" },
-  ]);
+  const { list, peerPort } = await listedAs((s) => s.on("request", () => {}));
+  expect(list).toEqual([{ mac: "Mac mini", ip: "::1", state: "timeout", port: peerPort }]);
 });
 
 test("a Mac where another program holds the peer port is listed as not-a-node", async () => {
-  const list = await listedAs((s) =>
+  const { list, peerPort } = await listedAs((s) =>
     s.on("request", (_req, res) => {
       res.end("hello");
     }),
   );
-  expect(list).toEqual([{ mac: "Mac mini", ip: "::1", state: "not-a-node" }]);
+  expect(list).toEqual([{ mac: "Mac mini", ip: "::1", state: "not-a-node", port: peerPort }]);
 });
 
 // DEVSITE_TAILNET_REFRESH_MS is short in tests, so the next refresh comes within a few polls.
@@ -183,7 +189,7 @@ test("with the peer port taken on the other Mac's Tailscale IP, a start of a nam
     error: "web.internal runs on Mac mini from ~/Projects/acme-web",
   });
   expect(await (await fetch(`${here.url}/peers`)).json()).toEqual([
-    { mac: "Mac mini", ip: "::1", state: "same-protocol" },
+    { mac: "Mac mini", ip: "::1", state: "same-protocol", port: peerPort + 1 },
   ]);
 });
 
@@ -269,4 +275,117 @@ test("a node takes its first request only once it has read the tailnet, so it kn
   } finally {
     child.kill();
   }
+});
+
+// --- a node with no free port of the peer port and its fallback ports (#127) ---
+
+test("with the peer port and every fallback port taken on the other Mac's Tailscale IP, a start of a name live there is still refused", async () => {
+  const peerPort = await freePort();
+  const release = await holdAllPorts(peerPort, OTHER_MAC.ip);
+  const { here, there } = await twoMacs({ peerPort });
+  const dev = await startDevServer();
+  await register(there, "web", {
+    port: dev.port,
+    folder: join(there.home, "Projects", "acme-web"),
+  });
+  const res = await register(here, "web", { port: dev.port });
+  const peers = await (await fetch(`${here.url}/peers`)).json();
+  await release();
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({
+    error: "web.internal runs on Mac mini from ~/Projects/acme-web",
+  });
+  const given = savedState(there.home).fallbackPort;
+  expect(given).toBeNumber();
+  expect([peerPort, ...fallbackPorts(peerPort)]).not.toContain(given as number);
+  expect(savedState(here.home).peerPorts).toEqual({ [OTHER_MAC.ip]: given as number });
+  expect(peers).toEqual([{ mac: "Mac mini", ip: "::1", state: "same-protocol", port: given }]);
+});
+
+test("a node listens on the port the OS gave it again after a restart", async () => {
+  const peerPort = await freePort();
+  const release = await holdAllPorts(peerPort, "::1");
+  const options = { peerPort, tailnet: { status: statusJson(OTHER_MAC, []) } };
+  const fallbackOf = async (node: { url: string }) => {
+    const s = (await (await fetch(`${node.url}/status`)).json()) as {
+      tailnetListeners: { fallback?: string }[];
+    };
+    return s.tailnetListeners[0]?.fallback;
+  };
+  const first = await startTestNode(undefined, options);
+  const given = savedState(first.home).fallbackPort;
+  expect(await fallbackOf(first)).toBe(`[::1]:${given}`);
+  await first.stop();
+  const again = await startTestNode(first.home, options);
+  const after = await fallbackOf(again);
+  await release();
+  expect(after).toBe(`[::1]:${given}`);
+});
+
+test("a port told by a device of another Tailscale user is not saved", async () => {
+  const peerPort = await freePort();
+  const release = await holdAllPorts(peerPort, THIS_MAC.ip);
+  const { here, there } = await twoMacs({ peerPort, otherSeesCaller: SOMEONE_ELSE });
+  await release();
+  expect(savedState(here.home).fallbackPort).toBeNumber();
+  expect(savedState(there.home).peerPorts ?? {}).toEqual({});
+});
+
+test("a saved port that nothing listens on is deleted, and the call goes to the peer port", async () => {
+  const peerPort = await freePort();
+  const stale = await freePort();
+  const { here, there } = await twoMacs({
+    peerPort,
+    hereHome: homeWithPeerPorts({ [OTHER_MAC.ip]: stale }),
+  });
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  expect((await register(here, "web", { port: dev.port })).status).toBe(409);
+  expect(savedState(here.home).peerPorts).toEqual({});
+});
+
+test("a saved port where another program answers is deleted, and the call goes to the peer port", async () => {
+  const peerPort = await freePort();
+  const taken = await freePort();
+  const release = await holdPort(taken, OTHER_MAC.ip);
+  const { here, there } = await twoMacs({
+    peerPort,
+    hereHome: homeWithPeerPorts({ [OTHER_MAC.ip]: taken }),
+  });
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  const res = await register(here, "web", { port: dev.port });
+  await release();
+  expect(res.status).toBe(409);
+  expect(savedState(here.home).peerPorts).toEqual({});
+});
+
+// A port that accepts each call and never answers, as a Mac that drops it: a call there alone would never clear the saved port.
+test("a node that starts on the peer port tells the other Macs, so a saved port of an earlier run is deleted", async () => {
+  const peerPort = await freePort();
+  const silent = await freePort();
+  const holder = createNetServer(() => {});
+  await new Promise<void>((r) => holder.listen(silent, OTHER_MAC.ip, r));
+  const { here } = await twoMacs({
+    peerPort,
+    hereHome: homeWithPeerPorts({ [OTHER_MAC.ip]: silent }),
+  });
+  await eventually(async () => Object.keys(savedState(here.home).peerPorts ?? {}).length === 0);
+  holder.close();
+  expect(savedState(here.home).peerPorts).toEqual({});
+});
+
+test("a node that gets the peer port back closes the port the OS gave and tells the other Macs", async () => {
+  const peerPort = await freePort();
+  const release = await holdAllPorts(peerPort, OTHER_MAC.ip);
+  const { here, there } = await twoMacs({ peerPort });
+  const given = savedState(there.home).fallbackPort as number;
+  expect(savedState(here.home).peerPorts).toEqual({ [OTHER_MAC.ip]: given });
+  await release();
+  await eventually(async () => Object.keys(savedState(here.home).peerPorts ?? {}).length === 0);
+  expect(savedState(here.home).peerPorts).toEqual({});
+  expect(await refused(given, OTHER_MAC.ip)).toBe(true);
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  expect((await register(here, "web", { port: dev.port })).status).toBe(409);
 });

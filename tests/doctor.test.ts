@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import pkg from "../package.json";
-import { SOCKETFILTERFW } from "../src/checks";
+import { peerChecks, SOCKETFILTERFW } from "../src/checks";
 import {
   type CommandCall,
   cli,
@@ -29,7 +29,7 @@ import {
   useNodeWith,
 } from "./machine";
 import { register, startTestNode, useNodes } from "./node-helpers";
-import { blockPorts, freePort } from "./two-macs";
+import { blockPorts, freePort, holdAllPorts, savedState } from "./two-macs";
 
 useMachine();
 useNodes();
@@ -530,7 +530,7 @@ async function doctorWithOtherMac(
   process.env.DEVSITE_NODE = node.url;
   const r = await doctor(m, { cwd, node: false });
   await new Promise((done) => otherMac.close(done));
-  return r;
+  return { ...r, peerPort };
 }
 
 test("a Mac whose node runs an older protocol is red, with update devsite on that Mac", async () => {
@@ -556,7 +556,9 @@ test("a Mac whose node speaks this node's protocol is green", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctorWithOtherMac(setUpMachine(), 1);
   expect(r.stdout).toContain("Other Macs");
-  expect(r.stdout).toContain("✓ the node on Mac mini speaks this node's protocol");
+  expect(r.stdout).toContain(
+    `✓ the node on Mac mini speaks this node's protocol — reached on port ${r.peerPort}`,
+  );
   expect(r.status).toBe(0);
 });
 
@@ -604,6 +606,16 @@ test("a machine that is up while its firewall closes every call to its node is r
   }
   expect(r.stdout).toMatch(
     /✗ the node on Mac mini answers on port \d+ — Mac mini is up, but no call reaches its node/,
+  );
+});
+
+test("a machine no call reaches on the port its node told names that port in the access rules fix", () => {
+  const [result] = peerChecks(
+    [{ mac: "Mac mini", ip: "100.64.0.2", port: 52011, state: "blocked" }],
+    47380,
+  );
+  expect(result?.state === "red" && result.fix).toContain(
+    "allow TCP ports 47380-47384 and 52011 between your machines",
   );
 });
 
@@ -683,6 +695,34 @@ test("a peer port another program holds on this Mac is red, naming that program"
   const lsof = r.calls.find((c) => c.cmd === "lsof");
   expect(lsof?.args).toEqual(["-nP", `-iTCP:${peerPort}`, "-sTCP:LISTEN", "-Fpc"]);
   expect(r.status).toBe(1);
+});
+
+test("with the peer port and every fallback port taken on this Mac, the program on the peer port is named with the port the OS gave the node", async () => {
+  await mockAdmin([nodeRoute()]);
+  const peerPort = await freePort();
+  const release = await holdAllPorts(peerPort, "::1");
+  const cwd = makeRepo();
+  const node = await startTestNode(undefined, {
+    peerPort,
+    tailnet: {
+      status: {
+        BackendState: "Running",
+        Self: { HostName: "MacBook Pro", OS: "macOS", UserID: 1, TailscaleIPs: ["::1"] },
+      },
+    },
+  });
+  await register(node, "web", { port: 1, folder: join(cwd, "apps", "web") });
+  process.env.DEVSITE_NODE = node.url;
+  const r = await doctor(setUpMachine(), {
+    cwd,
+    node: false,
+    answers: { lsof: "p4242\ncsyncthing\n" },
+  });
+  await release();
+  const given = savedState(node.home).fallbackPort;
+  expect(r.stdout).toContain(
+    `✗ the node listens for other Macs on [::1]:${peerPort} — syncthing (pid 4242) holds the port; the other Macs reach the node on [::1]:${given} meanwhile`,
+  );
 });
 
 test("a peer port this Mac's node holds is green", async () => {
