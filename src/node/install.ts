@@ -77,6 +77,27 @@ export async function readPeers(): Promise<PeerState[]> {
   }
 }
 
+// The node reads `tailscale status` for the Mac's IP, which can take 3 s. Null once the node saved the port, else why it did not.
+// check: the node only answers whether it would save the port.
+export async function savePeerPort(
+  mac: string,
+  port: number,
+  check = false,
+): Promise<string | null> {
+  try {
+    const res = await callNode("/peer-ports", {
+      method: "POST",
+      body: JSON.stringify({ mac, port, check }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) return null;
+    const { error } = (await res.json().catch(() => ({}))) as { error?: unknown };
+    return typeof error === "string" ? error : `the node answered HTTP ${res.status}`;
+  } catch {
+    return `the node does not answer on ${nodeAddress()}`;
+  }
+}
+
 const NODE_WAIT_MS = 5000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

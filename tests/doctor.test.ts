@@ -29,7 +29,16 @@ import {
   useNodeWith,
 } from "./machine";
 import { register, startTestNode, useNodes } from "./node-helpers";
-import { blockPorts, freePort, holdAllPorts, savedState } from "./two-macs";
+import {
+  blockPorts,
+  freePort,
+  holdAllPorts,
+  OTHER_MAC,
+  savedState,
+  statusJson,
+  THIS_MAC,
+  twoMacs,
+} from "./two-macs";
 
 useMachine();
 useNodes();
@@ -729,4 +738,52 @@ test("a peer port this Mac's node holds is green", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctorWithOtherMac(setUpMachine(), 1);
   expect(r.stdout).toMatch(/✓ the node listens for other Macs on 127\.0\.0\.1:\d+/);
+});
+
+// Both Macs have every port of the peer port and its fallback ports taken on their Tailscale IPs, so neither node can tell the other the port the OS gave it (#171).
+test("with every port taken on this Mac and another program at the other Mac's ports, the fix is the init that carries this node's port there", async () => {
+  await mockAdmin([nodeRoute()]);
+  const peerPort = await freePort();
+  const releaseHere = await holdAllPorts(peerPort, THIS_MAC.ip);
+  const releaseThere = await holdAllPorts(peerPort, OTHER_MAC.ip);
+  const { here } = await twoMacs({ peerPort, up: true });
+  process.env.DEVSITE_NODE = here.url;
+  const r = await doctor(setUpMachine(), { cwd: makeRepo(), node: false });
+  await Promise.all([releaseHere(), releaseThere()]);
+  const given = savedState(here.home).fallbackPort;
+  expect(r.stdout).toMatch(
+    /✗ the node on Mac mini answers on port \d+ — another program answers there/,
+  );
+  expect(r.stdout).toContain(
+    `fix: another program holds ports ${peerPort}-${peerPort + 4} on this Mac too, so the node listens on port ${given}: run \`bunx devsite init --peer-port 'MacBook Pro=${given}'\` on Mac mini`,
+  );
+});
+
+// Mac mini is up and another program answers at its ports, with no node there to tell this one a port.
+test("with a free peer port on this Mac, another program at an up Mac's ports keeps the doctor run there as the fix", async () => {
+  await mockAdmin([nodeRoute()]);
+  const peerPort = await freePort();
+  const releaseThere = await holdAllPorts(peerPort, OTHER_MAC.ip);
+  const here = await startTestNode(undefined, {
+    peerPort,
+    tailnet: { status: statusJson(THIS_MAC, [OTHER_MAC]), pongs: [OTHER_MAC.ip] },
+  });
+  process.env.DEVSITE_NODE = here.url;
+  const r = await doctor(setUpMachine(), { cwd: makeRepo(), node: false });
+  await releaseThere();
+  expect(r.stdout).toContain("fix: run `bunx devsite doctor` on Mac mini: it names the program");
+  expect(r.stdout).not.toContain("--peer-port");
+});
+
+test("with every port taken on this Mac, a Mac that gives no pong keeps the doctor run there as the fix", async () => {
+  await mockAdmin([nodeRoute()]);
+  const peerPort = await freePort();
+  const releaseHere = await holdAllPorts(peerPort, THIS_MAC.ip);
+  const releaseThere = await holdAllPorts(peerPort, OTHER_MAC.ip);
+  const { here } = await twoMacs({ peerPort });
+  process.env.DEVSITE_NODE = here.url;
+  const r = await doctor(setUpMachine(), { cwd: makeRepo(), node: false });
+  await Promise.all([releaseHere(), releaseThere()]);
+  expect(r.stdout).toContain("fix: run `bunx devsite doctor` on Mac mini: it names the program");
+  expect(r.stdout).not.toContain("--peer-port");
 });

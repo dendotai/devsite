@@ -2,11 +2,13 @@
 
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SOCKETFILTERFW } from "../src/checks";
 import { type CliContext, processRunner } from "../src/context";
 import { installNode } from "../src/node/install";
+import { PROTOCOL, PROTOCOL_HEADER } from "../src/node/tailnet";
 import {
   type CommandCall,
   cli,
@@ -29,8 +31,11 @@ import {
   useMachine,
   useNodeWith,
 } from "./machine";
+import { startTestNode, useNodes } from "./node-helpers";
+import { freePort, OTHER_MAC, savedState, statusJson, THIS_MAC } from "./two-macs";
 
 useMachine();
+useNodes();
 
 const SET_UP_CADDYFILE = USER_CADDYFILE;
 
@@ -555,4 +560,79 @@ test("a runtime route with a match set that has no host matcher: named as a rout
     "drops a route that matches every host, added at runtime by another tool",
   );
   expect(r.status).toBe(0);
+});
+
+// --- a port carried by hand to another Mac's node (#171) ---
+
+test("init --peer-port with a value that is not a port stops before any step, naming the value", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  const r = await init(m.caddyfile, { argv: ["init", "--peer-port", "Mac mini=52o11"] });
+  expect(r.stderr).toContain(
+    "--peer-port takes <mac>=<port>, as `--peer-port 'Mac mini=52011'`; 52o11 is not a port (1-65535)",
+  );
+  expect(r.ran).toEqual([]);
+  expect(r.status).toBe(1);
+});
+
+test("init --peer-port with a Mac Tailscale does not list stops before any step, naming the Mac", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  const before = snapshot(m.dir);
+  const r = await init(m.caddyfile, { argv: ["init", "--peer-port", "Mac Studio=52011"] });
+  expect(r.stderr).toContain(
+    "Tailscale lists no Mac of your user named Mac Studio; nothing changed.",
+  );
+  expect(r.acted).toEqual([]);
+  expect(snapshot(m.dir)).toEqual(before);
+  expect(r.status).toBe(1);
+});
+
+test("init --peer-port saves the port for that Mac in the node's state file, as a port that Mac's node tells", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  // Mac mini's node on the port it got from the OS, as its other ports are taken.
+  const there = createServer((_req, res) => {
+    res.writeHead(200, { [PROTOCOL_HEADER]: String(PROTOCOL) });
+    res.end("{}");
+  });
+  const port = await freePort();
+  await new Promise<void>((r) => there.listen(port, OTHER_MAC.ip, r));
+  const node = await startTestNode(undefined, {
+    tailnet: { status: statusJson(THIS_MAC, [OTHER_MAC]) },
+  });
+  process.env.DEVSITE_NODE = node.url;
+  const r = await init(m.caddyfile, {
+    argv: ["init", "--peer-port", `Mac mini=${port}`],
+    node: false,
+    stdin: fakeStdin("", false),
+  });
+  there.close();
+  expect(r.stdout).toContain(`Saved port ${port} for Mac mini: this Mac's node calls it there.`);
+  expect(savedState(node.home).peerPorts).toEqual({ [OTHER_MAC.ip]: port });
+});
+
+test("init --dry-run --peer-port with a Mac Tailscale does not list stops, naming the Mac", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  const r = await init(m.caddyfile, {
+    argv: ["init", "--dry-run", "--peer-port", "Mac Studio=52011"],
+  });
+  expect(r.stderr).toContain("Tailscale lists no Mac of your user named Mac Studio");
+  expect(r.status).toBe(1);
+});
+
+test("init --dry-run --peer-port with a listed Mac saves nothing", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  const node = await startTestNode(undefined, {
+    tailnet: { status: statusJson(THIS_MAC, [OTHER_MAC]) },
+  });
+  process.env.DEVSITE_NODE = node.url;
+  const r = await init(m.caddyfile, {
+    argv: ["init", "--dry-run", "--peer-port", "Mac mini=52011"],
+    node: false,
+  });
+  expect(r.stdout).toContain("--dry-run: would save port 52011 for Mac mini.");
+  expect(savedState(node.home).peerPorts ?? {}).toEqual({});
 });
