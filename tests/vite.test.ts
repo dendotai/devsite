@@ -123,6 +123,40 @@ test("a node that answers an error: the warning names the status", async () => {
   );
 });
 
+test("the registration carries the dev server's pid and the npm values only its process can read", async () => {
+  let sent: unknown;
+  const server = createServer((req, res) => {
+    let text = "";
+    req.on("data", (c) => {
+      text += c;
+    });
+    req.on("end", () => {
+      sent = JSON.parse(text);
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  process.env.DEVSITE_NODE = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const npm = {
+    INIT_CWD: "/Users/me/Projects/shop",
+    npm_package_json: "/Users/me/Projects/shop/apps/web/package.json",
+    npm_package_name: "web",
+    npm_lifecycle_event: "dev",
+  };
+  const saved = { ...process.env };
+  Object.assign(process.env, npm);
+  try {
+    await start({ name: "web", devSite: { name: "web" } }, 54321);
+  } finally {
+    for (const key of Object.keys(npm)) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    server.close();
+  }
+  expect(sent).toMatchObject({ pid: process.pid, env: npm });
+});
+
 test("a name live on another Mac stops the dev server with the node's error, and exits 1", async () => {
   const server = createServer((_req, res) => {
     res.writeHead(409, { "content-type": "application/json" });

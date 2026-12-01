@@ -27,6 +27,9 @@ The number each call between nodes carries; a node on another number shows in `d
 A project is live on a Mac when its dev server there answers; a Mac that gives no answer, or serves only the offline page, does not count.
 _Avoid_: running, up
 
+**Start command**:
+The command that last started a project's dev server, with the folder it was started in; the offline page shows it as one line to copy.
+
 **Unused**:
 A project is unused on a Mac when it is not live there and has not started there for 90 days.
 

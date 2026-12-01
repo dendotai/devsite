@@ -19,6 +19,13 @@ import { type MainMacEnv, makeMainMac, type RouteState, selfIp } from "./main-ma
 import { makeRelay, RELAYED_HEADER, type RelayEnv, requestHead } from "./relay";
 import { listenForSleep, type SleepEnv } from "./sleep";
 import {
+  findStartCommand,
+  type NpmEnv,
+  npmEnvOf,
+  type StartCommand,
+  startLineOf,
+} from "./start-command";
+import {
   addressOf,
   askPeer,
   fallbackPorts,
@@ -45,6 +52,8 @@ export type Project = {
   // UTC date of the last start, YYYY-MM-DD.
   lastUsed: string;
   devsiteVersion: string;
+  // Absent when the node could not find it, and from an older devsite.
+  startCommand?: StartCommand;
 };
 
 // One per Tailscale IP of this Mac: the address the node listens on for other Macs, with the error code while another program holds the port, and the fallback address it listens on meanwhile.
@@ -124,7 +133,9 @@ const offlineStatus = (p: LastRun | undefined, noList: boolean) =>
   p === undefined && !noList ? 404 : 503;
 
 // What the offline page shows of a project, from this Mac's state or another Mac's node.
-type LastRun = Pick<Project, "project" | "folder" | "mac" | "live" | "lastUsed">;
+type LastRun = Pick<Project, "project" | "folder" | "mac" | "live" | "lastUsed"> & {
+  startLine?: string;
+};
 
 // noList: the node has no list of the other machines yet, so a name live on one of them cannot be found.
 export function renderOfflinePage(host: string, p: LastRun | undefined, noList = false): string {
@@ -138,6 +149,9 @@ export function renderOfflinePage(host: string, p: LastRun | undefined, noList =
       : [
           "<dl>",
           `<dt>last ran in</dt><dd>${html(p.folder)}</dd>`,
+          ...(p.startLine === undefined
+            ? []
+            : [`<dt>started with</dt><dd>${html(p.startLine)}</dd>`]),
           `<dt>on</dt><dd>${html(p.mac)}</dd>`,
           `<dt>last used</dt><dd>${html(p.lastUsed)}</dd>`,
           `<dt>live</dt><dd>${p.live ? "yes" : "no"}</dd>`,
@@ -196,8 +210,9 @@ function isApi(req: IncomingMessage, port: number): boolean {
   );
 }
 
+// pid and env: the dev server's process and the values only it can read, from which the node finds the start command.
 type Registration = Pick<Project, "port" | "folder"> &
-  Partial<Pick<Project, "project" | "devsiteVersion">>;
+  Partial<Pick<Project, "project" | "devsiteVersion">> & { pid?: number; env: NpmEnv };
 
 function parseRegistration(body: unknown): Registration | null {
   if (typeof body !== "object" || body === null) return null;
@@ -210,6 +225,8 @@ function parseRegistration(body: unknown): Registration | null {
     folder,
     project: typeof b.project === "string" ? b.project : undefined,
     devsiteVersion: typeof b.devsiteVersion === "string" ? b.devsiteVersion : undefined,
+    pid: typeof b.pid === "number" && Number.isInteger(b.pid) && b.pid > 0 ? b.pid : undefined,
+    env: npmEnvOf(b.env),
   };
 }
 
@@ -253,13 +270,25 @@ export type PeerState = { mac: string; ip?: string; port?: number } & (
   | { state: "other-protocol"; protocol: number | null }
 );
 
-// What a node tells another node about one of its projects; folder starts with `~` for a path in its home. project and lastUsed are absent from an older node.
-type PeerProject = { folder: string; live: boolean; project?: string; lastUsed?: string };
+// What a node tells another node about one of its projects; folder, and the folder in startLine, start with `~` for a path in its home. project, lastUsed and startLine are absent from an older node.
+type PeerProject = {
+  folder: string;
+  live: boolean;
+  project?: string;
+  lastUsed?: string;
+  startLine?: string;
+};
 
 type PeerRecord = { peer: Peer; project: PeerProject };
 
 function peerProjectOf(body: unknown): PeerProject | null {
-  type Sent = { folder?: unknown; live?: unknown; project?: unknown; lastUsed?: unknown };
+  type Sent = {
+    folder?: unknown;
+    live?: unknown;
+    project?: unknown;
+    lastUsed?: unknown;
+    startLine?: unknown;
+  };
   const p = (body as { project?: Sent | null } | null)?.project;
   if (typeof p !== "object" || p === null) return null;
   if (typeof p.folder !== "string" || typeof p.live !== "boolean") return null;
@@ -268,6 +297,7 @@ function peerProjectOf(body: unknown): PeerProject | null {
     live: p.live,
     project: typeof p.project === "string" ? p.project : undefined,
     lastUsed: typeof p.lastUsed === "string" ? p.lastUsed : undefined,
+    startLine: typeof p.startLine === "string" ? p.startLine : undefined,
   };
 }
 
@@ -339,7 +369,9 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
   };
 
   const lastRun = (name: string, others: PeerRecord[]): LastRun | undefined => {
-    let newest: LastRun | undefined = state.projects[name];
+    const here = state.projects[name];
+    let newest: LastRun | undefined =
+      here === undefined ? undefined : { ...here, startLine: startLineHere(here) };
     for (const { peer, project: p } of others) {
       const lastUsed = p.lastUsed ?? "";
       if (newest !== undefined && newest.lastUsed >= lastUsed) continue;
@@ -349,6 +381,7 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
         mac: peer.mac,
         live: p.live,
         lastUsed,
+        startLine: p.startLine,
       };
     }
     return newest;
@@ -430,6 +463,8 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
   const home = userHome(env);
   const shownFolder = (folder: string) =>
     folder === home || folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
+  const startLineHere = (p: Project) =>
+    p.startCommand === undefined ? undefined : startLineOf(p.startCommand, shownFolder);
 
   // The name alone decides, so two repos with one devSite name meet the same refusal as one repo on two Macs.
   const liveElsewhere = async (name: string): Promise<string | null> => {
@@ -449,6 +484,8 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
     const elsewhere = await liveElsewhere(name);
     if (elsewhere !== null) return sendJson(res, 409, { error: elsewhere });
     const { port } = body;
+    // Before the state changes, so another request's change made during the wait is not lost.
+    const startCommand = body.pid === undefined ? null : await findStartCommand(body.pid, body.env);
     // A port the OS gave a dead dev server can go to the next one: the project that held it is no longer live.
     for (const other of Object.values(state.projects)) {
       if (other.port === port) other.live = false;
@@ -461,6 +498,7 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
       live: true,
       lastUsed: today(),
       devsiteVersion: body.devsiteVersion ?? "",
+      ...(startCommand === null ? {} : { startCommand }),
     };
     removeUnused(state);
     save();
@@ -699,6 +737,7 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
               live: await isLive(p),
               project: p.project,
               lastUsed: p.lastUsed,
+              startLine: startLineHere(p),
             };
       return sendJson(res, 200, { project });
     }
