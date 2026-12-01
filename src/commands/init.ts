@@ -66,15 +66,7 @@ import type { RouteState } from "../node/main-mac";
 import { RELAYED_HEADER } from "../node/relay";
 import { nodeLog, supportDir } from "../paths";
 import { readSettings, type Settings, settingsPath } from "../settings";
-import {
-  CTRL_C,
-  confirm,
-  printSteps,
-  runInTerminal,
-  runSteps,
-  type Step,
-  sortSteps,
-} from "../steps";
+import { confirm, printSteps, runInTerminal, runSteps, type Step, sortSteps } from "../steps";
 import { caRootFile, findStorage, rootCrtIn } from "../storage";
 import { readSplitDns, TRUST_CREDENTIALS_URL, tailscaleChecks } from "../tailscale";
 
@@ -833,6 +825,8 @@ async function reportRoute(ctx: CliContext) {
   }
 }
 
+const CTRL_C = "\x03";
+
 // A line typed with nothing shown, as a password prompt reads it; null for Ctrl-C or the end of the input.
 async function readHidden(question: string, ctx: CliContext): Promise<string | null> {
   ctx.stdout.write(question);
@@ -1482,7 +1476,7 @@ async function runInit(
     );
     return 1;
   }
-  if (!manualOnly && !(await confirm(`\n${paint(BOLD, "Apply these changes? [Y/n]")} `, ctx))) {
+  if (!manualOnly && !(await confirm(`\n${paint(BOLD, "Apply these changes?")}`, ctx))) {
     ctx.stderr.write("Stopped — nothing changed.\n");
     return 1;
   }

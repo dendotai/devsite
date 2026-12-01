@@ -212,7 +212,7 @@ function printCaddyPlan(caddy: CaddyPlan, paint: Paint, ctx: CliContext) {
 
 const DNS_ADMIN_URL = "https://login.tailscale.com/admin/dns";
 
-// One question about a thing the user or other Macs also use. The question carries no [Y/n]: askShared adds it from defaultYes.
+// One question about a thing the user or other Macs also use. The question carries no [Y/n]: the prompt adds it from defaultYes.
 type SharedItem = {
   heading: string;
   details: string[];
@@ -351,8 +351,7 @@ async function askShared(plan: SharedPlan, paint: Paint, ctx: CliContext): Promi
   for (const item of plan.items) {
     ctx.stdout.write(`\n${paint(BOLD, item.heading)}\n`);
     for (const d of item.details) ctx.stdout.write(`  ${paint(DIM, d)}\n`);
-    const keys = item.defaultYes ? "[Y/n]" : "[y/N]";
-    if (!(await confirm(`${paint(BOLD, `${item.question} ${keys}`)} `, ctx, item.defaultYes))) {
+    if (!(await confirm(paint(BOLD, item.question), ctx, item.defaultYes))) {
       ctx.stdout.write(`${item.kept}\n`);
       continue;
     }
@@ -406,7 +405,7 @@ async function runUninstall(ctx: CliContext): Promise<number> {
   const shared = await planShared(ctx);
   if (steps.length > 0) {
     printSteps("Plan", steps, paint, ctx);
-    if (!(await confirm(`\n${paint(BOLD, "Remove devsite from this Mac? [Y/n]")} `, ctx))) {
+    if (!(await confirm(`\n${paint(BOLD, "Remove devsite from this Mac?")}`, ctx))) {
       ctx.stderr.write("Stopped — nothing changed.\n");
       return 1;
     }
@@ -417,9 +416,7 @@ async function runUninstall(ctx: CliContext): Promise<number> {
     ctx.stderr.write(`\n${caddy}\nuninstall leaves your Caddy config as it is.\n`);
   } else if (caddy !== null) {
     printCaddyPlan(caddy, paint, ctx);
-    if (
-      await confirm(`\n${paint(BOLD, "Remove devsite's part of your Caddy config? [Y/n]")} `, ctx)
-    ) {
+    if (await confirm(`\n${paint(BOLD, "Remove devsite's part of your Caddy config?")}`, ctx)) {
       await runSteps(caddy.steps, paint, ctx);
       ctx.stdout.write(`\n${paint(GREEN, "devsite's part of your Caddy config is removed.")}\n`);
     } else {
