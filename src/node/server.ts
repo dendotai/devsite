@@ -60,6 +60,8 @@ export type Status = {
   // The program the node runs on, and whether a call from this Mac to the node on its Tailscale IP gets the node's answer: the macOS firewall check reads both. Absent from an older node; answersOnTailnet is also absent with no Tailscale IP.
   runtime?: string;
   answersOnTailnet?: boolean;
+  // The name Tailscale gives this Mac, which the other Macs list it by. Absent from an older node and with no tailnet.
+  tailnetName?: string;
 };
 
 // fallbackPort: the port the OS last gave this node's listener for other Macs, which it asks for again first. peerPorts: the port each other Mac's node told, by that Mac's Tailscale IP.
@@ -244,9 +246,10 @@ export type NodeOptions = {
 // How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP. DEVSITE_TAILNET_REFRESH_MS shortens it in tests.
 export const TAILNET_REFRESH_MS = 10_000;
 
-// The states askPeer names (src/node/tailnet.ts), with same-protocol for a node that answered, and blocked for a node that gave no answer on a Mac that is up (#126). ip and port, the port the call went to, are absent from an older node.
+// The states askPeer names (src/node/tailnet.ts), with same-protocol for a node that answered, and blocked for a node that gave no answer on a Mac that is up (#126). ip and port, the port the call went to, are absent from an older node. programOnUpMac: another program gave an HTTP answer on a Mac that answers `tailscale ping` (#171).
 export type PeerState = { mac: string; ip?: string; port?: number } & (
-  | { state: "same-protocol" | "denied" | "refused" | "timeout" | "not-a-node" | "blocked" }
+  | { state: "same-protocol" | "denied" | "refused" | "timeout" | "blocked" }
+  | { state: "not-a-node"; programOnUpMac?: true }
   | { state: "other-protocol"; protocol: number | null }
 );
 
@@ -488,6 +491,7 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
           : { address, error, fallback: addressOf(ip, fallbackPort) };
       }),
       route: mainMac.state(),
+      tailnetName: tailnet?.name || undefined,
     };
     sendJson(res, 200, body);
   };
@@ -508,7 +512,13 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
       (tailnet?.peers ?? []).map(async (peer: Peer): Promise<PeerState> => {
         const { answer, silence } = await reachPeer(peer, "/hello", caller, env);
         const listed = { mac: peer.mac, ip: peer.ip, port: caller.portOf(peer) };
-        if (silence === "blocked") return { ...listed, state: "blocked" };
+        // An HTTP answer comes from another program, never from a firewall, which closes the connection.
+        const program = answer.state === "not-a-node" && answer.http === true;
+        if (silence === "blocked") {
+          return program
+            ? { ...listed, state: "not-a-node", programOnUpMac: true }
+            : { ...listed, state: "blocked" };
+        }
         if (answer.state === "other-protocol") {
           return { ...listed, state: "other-protocol", protocol: answer.protocol };
         }
@@ -518,11 +528,39 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
     sendJson(res, 200, list);
   };
 
+  // A port another Mac's node listens on, by that Mac's IP; that Mac's peer port deletes the saved one.
+  const keepPeerPort = (ip: string, port: number) => {
+    if (state.peerPorts[ip] === (port === peersAt ? undefined : port)) return;
+    if (port === peersAt) delete state.peerPorts[ip];
+    else state.peerPorts[ip] = port;
+    save();
+  };
+
+  // From `init --peer-port`, for a Mac whose node cannot tell this one its port, as every port it could tell from is taken on this Mac's Tailscale IP (#171).
+  const savePeerPort = async (req: IncomingMessage, res: ServerResponse) => {
+    // check: only the answer, for `init --dry-run`.
+    const body = (await readBody(req)) as { mac?: unknown; port?: unknown; check?: unknown } | null;
+    const port = body?.port;
+    if (!isPort(port)) {
+      return sendJson(res, 400, { error: `${String(port)} is not a port (1-65535)` });
+    }
+    const mac = body?.mac;
+    const peer = (await readTailnet(env))?.macs.find((p) => p.mac === mac);
+    if (peer === undefined) {
+      return sendJson(res, 400, {
+        error: `Tailscale lists no Mac of your user named ${String(mac)}`,
+      });
+    }
+    if (body?.check !== true) keepPeerPort(peer.ip, port);
+    sendJson(res, 200, {});
+  };
+
   const api = async (req: IncomingMessage, res: ServerResponse) => {
     const { url, parts } = routeOf(req);
     const name = parts[1]?.toLowerCase();
     if (req.method === "GET" && url.pathname === "/status") return status(res);
     if (req.method === "GET" && url.pathname === "/peers") return peers(res);
+    if (req.method === "POST" && url.pathname === "/peer-ports") return savePeerPort(req, res);
     // init calls it once it stored the OAuth client secret, so the node reads the route at once.
     if (req.method === "POST" && url.pathname === "/route") {
       return sendJson(res, 200, await mainMac.settleNow());
@@ -638,11 +676,7 @@ export async function startNode({ port, peerPort, env }: NodeOptions): Promise<R
       if (!isPort(port) || ip === undefined) {
         return sendJson(res, 400, { error: "the body needs a port (1-65535)" });
       }
-      if (state.peerPorts[ip] !== (port === peersAt ? undefined : port)) {
-        if (port === peersAt) delete state.peerPorts[ip];
-        else state.peerPorts[ip] = port;
-        save();
-      }
+      keepPeerPort(ip, port);
       return sendJson(res, 200, {});
     }
     if (req.method === "GET" && url.pathname === "/heartbeats") {

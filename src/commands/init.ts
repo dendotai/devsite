@@ -61,7 +61,7 @@ import { ALLOWED_SOURCES, guardCaddyfileLines } from "../guard.mjs";
 import { findCaddy, type KnownInstall, unknownFix } from "../install";
 import { BOLD, CYAN, exec, GREEN, type Paint, painter, plural, RED, type RootCommand } from "../io";
 import { SECRET_RE, storeSecret } from "../keychain";
-import { installNode, readNode, readPeers, userId } from "../node/install";
+import { installNode, readNode, readPeers, savePeerPort, userId } from "../node/install";
 import type { RouteState } from "../node/main-mac";
 import { RELAYED_HEADER } from "../node/relay";
 import { nodeLog, supportDir } from "../paths";
@@ -1167,7 +1167,34 @@ function installAfter(settings: Settings, before: KnownInstall, ctx: CliContext)
   return after.kind === "unknown" ? before : after;
 }
 
-type InitOptions = { dryRun: boolean; ca?: string; tailscaleSecret?: string };
+type InitOptions = { dryRun: boolean; ca?: string; tailscaleSecret?: string; peerPort?: string };
+
+type PeerPort = { mac: string; port: number };
+
+// `--peer-port <mac>=<port>`: the Mac's name may hold any character, so the port follows the last =.
+export function parsePeerPort(value: string): PeerPort | string {
+  const usage = "--peer-port takes <mac>=<port>, as `--peer-port 'Mac mini=52011'`";
+  const at = value.lastIndexOf("=");
+  if (at === -1) return `${usage}; ${value} names no port`;
+  if (at === 0) return `${usage}; ${value} names no Mac`;
+  const port = value.slice(at + 1);
+  const n = Number(port);
+  if (!/^\d+$/.test(port) || n < 1 || n > 65535) {
+    return `${usage}; ${port || "nothing"} is not a port (1-65535)`;
+  }
+  return { mac: value.slice(0, at), port: n };
+}
+
+// The node saves the port in its state file, as for a port that Mac's node tells (#171).
+async function saveAndReportPeerPort(peer: PeerPort, ctx: CliContext): Promise<boolean> {
+  const why = await savePeerPort(peer.mac, peer.port);
+  if (why !== null) {
+    ctx.stderr.write(`${why}; nothing changed.\n`);
+    return false;
+  }
+  ctx.stdout.write(`Saved port ${peer.port} for ${peer.mac}: this Mac's node calls it there.\n`);
+  return true;
+}
 
 // No argv knowledge here — run.ts parses flags and passes options plus the io context. Fatal conditions return 1 (after explaining themselves); unexpected errors throw and run.ts turns them into an exit code.
 export function init(opts: InitOptions, given: CliContext = processContext()): Promise<number> {
@@ -1175,11 +1202,21 @@ export function init(opts: InitOptions, given: CliContext = processContext()): P
 }
 
 async function runInit(
-  { dryRun, ca, tailscaleSecret }: InitOptions,
+  { dryRun, ca, tailscaleSecret, peerPort }: InitOptions,
   given: CliContext,
 ): Promise<number> {
   let ctx = given;
   if (refuseRoot("init", ctx)) return 1;
+  // Saved once the node answers: before the plan when it runs, else after the steps start it.
+  let peer: PeerPort | null = null;
+  if (peerPort !== undefined) {
+    const parsed = parsePeerPort(peerPort);
+    if (typeof parsed === "string") {
+      ctx.stderr.write(`${parsed}\n`);
+      return 1;
+    }
+    peer = parsed;
+  }
   removeDeadRunsTmpFiles();
   let imported: CaRoot | null = null;
   let pipedSecret: string | null = null;
@@ -1234,6 +1271,18 @@ async function runInit(
     imported = parsed;
     // stdin was the pipe, so the questions go to the terminal.
     ctx = { ...ctx, stdin: ctx.terminal() ?? Object.assign(Readable.from([]), { isTTY: false }) };
+  }
+
+  if (peer !== null && dryRun) {
+    const why = (await readNode()).ok ? await savePeerPort(peer.mac, peer.port, true) : null;
+    if (why !== null) {
+      ctx.stderr.write(`${why}\n`);
+      return 1;
+    }
+    ctx.stdout.write(`--dry-run: would save port ${peer.port} for ${peer.mac}.\n`);
+  } else if (peer !== null && (await readNode()).ok) {
+    if (!(await saveAndReportPeerPort(peer, ctx))) return 1;
+    peer = null;
   }
 
   const read = readSettings(ctx);
@@ -1444,7 +1493,7 @@ async function runInit(
   if (steps.length === 0) {
     ctx.stdout.write(`\n${paint(GREEN, "Nothing to do: init changed nothing.")}\n`);
     ctx.stdout.write(jsonHelp);
-    return 0;
+    return peer !== null && !(await saveAndReportPeerPort(peer, ctx)) ? 1 : 0;
   }
   printSteps("Plan", steps, paint, ctx);
   // A file devsite writes whole holds nothing of the user's, so init names it in one line; --dry-run prints its diff.
@@ -1464,7 +1513,7 @@ async function runInit(
   if (!ctx.stdin.isTTY) {
     if (manualOnly) {
       ctx.stdout.write("\nRun `bunx devsite init` in a terminal to be guided through it.\n");
-      return 0;
+      return peer !== null && !(await saveAndReportPeerPort(peer, ctx)) ? 1 : 0;
     }
     const piped = imported !== null ? "--ca" : pipedSecret !== null ? "--tailscale-secret" : null;
     ctx.stderr.write(
@@ -1485,6 +1534,7 @@ async function runInit(
     if (dnsPlan !== null && dns.dnsmasq !== null) await waitForDnsmasq(dns.dnsmasq.ip, ctx);
     if (pipedSecret !== null) await reportRoute(ctx);
   });
+  if (peer !== null && !(await saveAndReportPeerPort(peer, ctx))) return 1;
   const after = installAfter(settings, install, ctx);
   const storageAfter = await findStorage(after, ctx);
   const nodeAfter = await readNode();

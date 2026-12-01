@@ -29,6 +29,8 @@ import {
   readNode,
   readPeers,
 } from "../node/install";
+import type { Status } from "../node/server";
+import { peerIpOf } from "../node/tailnet";
 import { nodeLog, settingsFile, supportDir } from "../paths";
 import { discoverProjects, type RepoProject } from "../repo";
 import { readSettings } from "../settings";
@@ -116,6 +118,21 @@ function repoChecks(projects: RepoProject[], node: NodeAnswer, repoRoot: string)
   });
 }
 
+// The port the OS gave the node on the Tailscale IP the other Macs call, which the node tells them, with this Mac's Tailscale name; undefined while the node listens on the peer port or a fallback port.
+function osFallbackPortOf(
+  status: Status,
+  peerPort: number,
+): { mac: string; port: number } | undefined {
+  const listeners = status.tailnetListeners ?? [];
+  const ipOf = (address: string) =>
+    address.slice(0, address.lastIndexOf(":")).replace(/^\[|\]$/g, "");
+  const told = peerIpOf(listeners.map((l) => ipOf(l.address)));
+  const fallback = listeners.find((l) => ipOf(l.address) === told)?.fallback;
+  if (fallback === undefined || status.tailnetName === undefined) return undefined;
+  const port = portOf(fallback);
+  return port >= peerPort && port <= peerPort + 4 ? undefined : { mac: status.tailnetName, port };
+}
+
 export async function doctor(ctx: CliContext = processContext()): Promise<number> {
   if (refuseRoot("doctor", ctx)) return 1;
   const read = readSettings(ctx);
@@ -165,7 +182,9 @@ export async function doctor(ctx: CliContext = processContext()): Promise<number
   }
   const listener = node.ok ? node.status.tailnetListeners?.[0]?.address : undefined;
   const peerPort = listener === undefined ? NODE_PORT : portOf(listener);
-  const peers = node.ok ? peerChecks(peerStates, peerPort) : [];
+  const peers = node.ok
+    ? peerChecks(peerStates, peerPort, osFallbackPortOf(node.status, peerPort))
+    : [];
   if (peers.length > 0) {
     printSection("Other Macs", peers, paint, ctx);
     results.push(...peers);

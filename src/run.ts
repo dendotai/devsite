@@ -67,6 +67,10 @@ const COMMANDS: Record<string, Command> = {
         type: "string",
         help: "- reads a Tailscale OAuth client secret (dns scope) from stdin into the login Keychain.",
       },
+      "peer-port": {
+        type: "string",
+        help: "<mac>=<port>: the port that Mac's node listens on, as doctor there prints it.",
+      },
     },
     run: (values, ctx) =>
       init(
@@ -75,6 +79,7 @@ const COMMANDS: Record<string, Command> = {
           ca: typeof values.ca === "string" ? values.ca : undefined,
           tailscaleSecret:
             typeof values["tailscale-secret"] === "string" ? values["tailscale-secret"] : undefined,
+          peerPort: typeof values["peer-port"] === "string" ? values["peer-port"] : undefined,
         },
         ctx,
       ),

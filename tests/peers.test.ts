@@ -389,3 +389,60 @@ test("a node that gets the peer port back closes the port the OS gave and tells 
   await register(there, "web", { port: dev.port });
   expect((await register(here, "web", { port: dev.port })).status).toBe(409);
 });
+
+// --- a port carried by hand between two Macs whose ports are all taken (#171) ---
+
+const savePeerPort = (node: { url: string }, mac: string, port: unknown) =>
+  fetch(`${node.url}/peer-ports`, { method: "POST", body: JSON.stringify({ mac, port }) });
+
+test("with every port taken on both Macs, a port saved by hand on each Mac lets a start of a name live on the other be refused", async () => {
+  const peerPort = await freePort();
+  const releaseHere = await holdAllPorts(peerPort, THIS_MAC.ip);
+  const releaseThere = await holdAllPorts(peerPort, OTHER_MAC.ip);
+  const { here, there } = await twoMacs({ peerPort });
+  const hereGiven = savedState(here.home).fallbackPort as number;
+  const thereGiven = savedState(there.home).fallbackPort as number;
+  expect((await savePeerPort(here, OTHER_MAC.name, thereGiven)).status).toBe(200);
+  expect((await savePeerPort(there, THIS_MAC.name, hereGiven)).status).toBe(200);
+  const dev = await startDevServer();
+  await register(there, "web", {
+    port: dev.port,
+    folder: join(there.home, "Projects", "acme-web"),
+  });
+  const res = await register(here, "web", { port: dev.port });
+  await Promise.all([releaseHere(), releaseThere()]);
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({
+    error: "web.internal runs on Mac mini from ~/Projects/acme-web",
+  });
+  expect(savedState(here.home).peerPorts).toEqual({ [OTHER_MAC.ip]: thereGiven });
+});
+
+test("a port saved by hand that nothing listens on is deleted, and the call goes to the peer port", async () => {
+  const { here, there, peerPort } = await twoMacs();
+  const stale = await freePort();
+  expect(stale).not.toBe(peerPort);
+  expect((await savePeerPort(here, OTHER_MAC.name, stale)).status).toBe(200);
+  expect(savedState(here.home).peerPorts).toEqual({ [OTHER_MAC.ip]: stale });
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  expect((await register(here, "web", { port: dev.port })).status).toBe(409);
+  expect(savedState(here.home).peerPorts).toEqual({});
+});
+
+test("a port saved by hand for a Mac Tailscale does not list as a Mac of this user is refused, naming the Mac", async () => {
+  const { here } = await twoMacs();
+  const res = await savePeerPort(here, "Mac Studio", 52011);
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({
+    error: "Tailscale lists no Mac of your user named Mac Studio",
+  });
+  expect(savedState(here.home).peerPorts ?? {}).toEqual({});
+});
+
+test("a port saved by hand that is no port is refused, naming the value", async () => {
+  const { here } = await twoMacs();
+  const res = await savePeerPort(here, OTHER_MAC.name, 70000);
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ error: "70000 is not a port (1-65535)" });
+});

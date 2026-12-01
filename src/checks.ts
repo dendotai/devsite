@@ -392,8 +392,15 @@ function firewallChecks(runtime: string, ctx: CliContext): Result[] {
   ];
 }
 
-// A Mac whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. peerPort: the peer port every Mac shares; an older node names no port for a Mac.
-export function peerChecks(peers: PeerState[], peerPort: number): Result[] {
+// A string the shell passes as one argument, as it prints in a command to copy.
+const shellArg = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+// A Mac whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. peerPort: the peer port every Mac shares; an older node names no port for a Mac. osFallbackPort: this Mac's Tailscale name and the fallback port the OS gave its node, which a Mac with another program at its ports cannot be told (#171).
+export function peerChecks(
+  peers: PeerState[],
+  peerPort: number,
+  osFallbackPort?: { mac: string; port: number },
+): Result[] {
   return peers.flatMap((p): Result[] => {
     const label = `the node on ${p.mac} speaks this node's protocol`;
     const port = p.port ?? peerPort;
@@ -409,7 +416,10 @@ export function peerChecks(peers: PeerState[], peerPort: number): Result[] {
             state: "red",
             label: `the node on ${p.mac} answers on port ${port}`,
             detail: "another program answers there",
-            fix: `run \`bunx devsite doctor\` on ${p.mac}: it names the program`,
+            fix:
+              osFallbackPort === undefined || !p.programOnUpMac
+                ? `run \`bunx devsite doctor\` on ${p.mac}: it names the program`
+                : `another program holds ports ${peerPort}-${peerPort + 4} on this Mac too, so the node listens on port ${osFallbackPort.port}: run \`bunx devsite init --peer-port ${shellArg(`${osFallbackPort.mac}=${osFallbackPort.port}`)}\` on ${p.mac}`,
           },
         ];
       case "blocked":

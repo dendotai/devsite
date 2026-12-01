@@ -139,11 +139,12 @@ export async function whois(
   }
 }
 
-// denied: a node on this protocol refused the call (its whois named another user). refused: the Mac is reachable and nothing listens on the port (no devsite, or its node stopped). timeout: no reply (the Mac sleeps, is off, or its firewall drops the call). not-a-node: another program on the port: an answer with no protocol header, one that is no HTTP, or a connection it closes.
+// denied: a node on this protocol refused the call (its whois named another user). refused: the Mac is reachable and nothing listens on the port (no devsite, or its node stopped). timeout: no reply (the Mac sleeps, is off, or its firewall drops the call). not-a-node: another program on the port: an HTTP answer with no protocol header (http), one that is no HTTP, or a connection it closes.
 export type PeerAnswer =
   | { state: "answer"; body: unknown }
   | { state: "other-protocol"; protocol: number | null }
-  | { state: "refused" | "timeout" | "not-a-node" | "denied" };
+  | { state: "not-a-node"; http?: true }
+  | { state: "refused" | "timeout" | "denied" };
 
 // bun puts the code on the error, Node on its cause.
 const codeOf = (err: unknown) => {
@@ -173,7 +174,7 @@ export async function askPeer(
     const theirs = res.headers.get(PROTOCOL_HEADER);
     if (theirs === null) {
       await res.body?.cancel();
-      return { state: "not-a-node" };
+      return { state: "not-a-node", http: true };
     }
     if (theirs !== String(PROTOCOL)) {
       await res.body?.cancel();
