@@ -13,7 +13,7 @@
   "prConcurrentLimit": 0,
   "packageRules": [
     {
-      "description": "Projects that install devsite choose their own koffi and vite inside these ranges, so a release inside a range changes only the lock file.",
+      "description": "Projects that install devsite choose their own vite inside its range, so a release inside that range changes only the lock file.",
       "matchDepTypes": ["dependencies", "peerDependencies"],
       "rangeStrategy": "auto"
     },

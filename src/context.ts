@@ -2,7 +2,6 @@
 import { spawnSync } from "node:child_process";
 import { openSync } from "node:fs";
 import { ReadStream } from "node:tty";
-import { latinLettersOfThisMac } from "./keyboard-layout";
 
 export type Writer = { write(chunk: string): unknown };
 
@@ -17,7 +16,7 @@ export type CommandRunner = (cmd: string, args: string[], opts: CommandOptions) 
 export type CliContext = {
   stdout: Writer;
   stderr: Writer;
-  // confirm() reads the answer here; isTTY decides whether asking is possible.
+  // A y/n prompt reads the answer here; isTTY decides whether asking is possible.
   stdin: NodeJS.ReadableStream & { isTTY?: boolean };
   // The terminal, opened apart from stdin: `init --ca -` reads the CA root from stdin and asks its questions here. null with no terminal (a CI run, a launchd job).
   terminal: () => (NodeJS.ReadableStream & { isTTY?: boolean }) | null;
@@ -36,8 +35,6 @@ export type CliContext = {
   };
   // Every external command the CLI runs goes through here, so a test scripts each answer and reads which commands ran.
   runCommand: CommandRunner;
-  // Each letter the current keyboard layout types, to the Latin letter of the same key (`н` → `y` on Russian); a one-key prompt reads it.
-  latinLetters: () => Promise<Map<string, string>>;
 };
 
 export const processRunner: CommandRunner = (cmd, args, { capture, timeoutMs, input }) => {
@@ -59,7 +56,6 @@ export function processContext(): CliContext {
     cwd: process.cwd(),
     env: process.env,
     runCommand: processRunner,
-    latinLetters: latinLettersOfThisMac,
   };
 }
 

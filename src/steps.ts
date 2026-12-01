@@ -1,58 +1,17 @@
 // The plan and run that init and uninstall share: the plan's steps, one y for all of them, and every root step in one sudo call.
+import { confirm as yesNo } from "@den-ai/yeah-no";
 import type { Repair } from "./checks";
 import type { CliContext } from "./context";
 import { BOLD, CYAN, DIM, exec, type Paint, type RootCommand, YELLOW } from "./io";
 
-export const CTRL_C = "\x03";
-
-// One key answers, with no Enter: raw mode hands over each key press as it comes. Ctrl-C arrives as a plain byte in raw mode.
-async function readKey(question: string, ctx: CliContext): Promise<string> {
-  ctx.stdout.write(question);
-  const stdin = ctx.stdin as CliContext["stdin"] & { setRawMode?: (on: boolean) => unknown };
-  stdin.setRawMode?.(true);
-  stdin.resume();
-  // Paused inside the listener: a key typed ahead stays buffered for the next prompt instead of flowing out unheard.
-  const key = await new Promise<string>((resolve) => {
-    stdin.once("data", (d) => {
-      stdin.pause();
-      resolve(String(d));
-    });
+// Enter takes the default, as in apt.
+export function confirm(question: string, ctx: CliContext, defaultYes = true): Promise<boolean> {
+  return yesNo(question, {
+    default: defaultYes,
+    input: ctx.stdin,
+    output: ctx.stdout as NodeJS.WritableStream,
+    brackets: "square",
   });
-  stdin.setRawMode?.(false);
-  return key;
-}
-
-const LAYOUT_HINT =
-  "Press y or n. A non-Latin layout types another letter, so switch to a Latin layout.";
-
-// y or n, read through the layout map, so the Y key answers on any layout. Any other key asks again.
-async function readAnswer(
-  question: string,
-  ctx: CliContext,
-): Promise<"y" | "n" | "enter" | "stop"> {
-  // The lookup runs while the question waits for a key: its cold start is about a second.
-  const letters = ctx.latinLetters();
-  for (;;) {
-    const key = await readKey(question, ctx);
-    if (key.startsWith(CTRL_C)) return "stop";
-    if (/^[\r\n]/.test(key)) return "enter";
-    const typed = ([...key][0] ?? "").toLowerCase();
-    const letter = (await letters).get(typed) ?? typed;
-    if (letter === "y" || letter === "n") return letter;
-    ctx.stdout.write(`\n${LAYOUT_HINT}\n`);
-  }
-}
-
-// Ctrl-C reads as "stop". Enter takes the default, as in apt: yes unless defaultYes is false, for a question shown as [y/N].
-export async function confirm(
-  question: string,
-  ctx: CliContext,
-  defaultYes = true,
-): Promise<boolean> {
-  const answer = await readAnswer(question, ctx);
-  const yes = answer === "y" || (answer === "enter" && defaultYes);
-  ctx.stdout.write(`${yes ? "y" : "n"}\n`);
-  return yes;
 }
 
 // Runs the command where the user sees it, sharing the terminal (a sudo password prompt needs it); a failure stops init.
