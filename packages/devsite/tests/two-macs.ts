@@ -48,10 +48,17 @@ const isFree = (port: number, host: string) =>
   });
 
 // Under `bun test --parallel`, each worker (BUN_TEST_WORKER_ID, from 1) picks from its own slice of the range, so two workers never pick one port between the check and the listen. A Mac with more than 16 workers shares slices.
+const RANGE_START = 20_000;
+const RANGE_SIZE = 12_000;
 const WORKER_SLICES = 16;
-const worker = Number(process.env.BUN_TEST_WORKER_ID) || 0;
-const sliceSize = worker === 0 ? 12_000 : 12_000 / WORKER_SLICES;
-const sliceStart = 20_000 + (worker === 0 ? 0 : ((worker - 1) % WORKER_SLICES) * sliceSize);
+const workerId = Number(process.env.BUN_TEST_WORKER_ID) || 0;
+const [sliceStart, sliceSize] =
+  workerId === 0
+    ? [RANGE_START, RANGE_SIZE]
+    : [
+        RANGE_START + ((workerId - 1) % WORKER_SLICES) * (RANGE_SIZE / WORKER_SLICES),
+        RANGE_SIZE / WORKER_SLICES,
+      ];
 
 // A port free on both loopback addresses, for a port every Mac shares, with its fallback ports free too. It lies below the ephemeral range of macOS (49152 up) and of Linux (32768 up), as the node's peer port (NODE_PORT) does: the OS gives a port 0 server or an outgoing connection a port from that range, so a port there can be taken between this check and the listen.
 export async function freePort(): Promise<number> {
