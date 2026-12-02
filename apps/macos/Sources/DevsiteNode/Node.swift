@@ -154,8 +154,7 @@ public func startNode(port: Int, env: [String: String]) throws -> RunningNode {
                 try ops.addHandler(
                     ByteToMessageHandler(HTTPRequestDecoder(leftOverBytesStrategy: .forwardBytes)), name: "decoder",
                 )
-                // A pipelined request waits for the answer before it, and a request that does not parse gets a 400, as from the TypeScript node.
-                try ops.addHandler(HTTPServerPipelineHandler(), name: "pipelining")
+                // A request that does not parse gets a 400, as from the TypeScript node.
                 try ops.addHandler(HTTPServerProtocolErrorHandler(), name: "errors")
                 try ops.addHandler(RequestHandler(core: core), name: "requests")
             }

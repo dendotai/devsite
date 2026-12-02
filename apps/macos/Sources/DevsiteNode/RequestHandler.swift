@@ -63,8 +63,26 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         context.fireChannelWritabilityChanged()
     }
 
+    /// Parts of a pipelined request, which wait for the answer before it. The connection keeps reading meanwhile, so a browser that leaves is seen at once.
+    private var queued: [HTTPServerRequestPart] = []
+
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        switch unwrapInboundIn(data) {
+        let part = unwrapInboundIn(data)
+        if requestEnded, !isIdle {
+            return queued.append(part)
+        }
+        take(part, context: context)
+    }
+
+    private var isIdle: Bool {
+        if case .idle = mode {
+            return true
+        }
+        return false
+    }
+
+    private func take(_ part: HTTPServerRequestPart, context: ChannelHandlerContext) {
+        switch part {
         case let .head(head):
             requestEnded = false
             onHead(context: context, head: head)
@@ -190,8 +208,9 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
     private func finish(context: ChannelHandlerContext, keepAlive: Bool) {
         mode = .idle
-        if !keepAlive {
-            context.close(promise: nil)
+        guard keepAlive else { return context.close(promise: nil) }
+        while isIdle || !requestEnded, !queued.isEmpty {
+            take(queued.removeFirst(), context: context)
         }
     }
 
@@ -266,7 +285,6 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
             try upstream.pipeline.syncOperations.addHandler(devServerEnd)
             pipeline.removeHandler(context: context, promise: nil)
             pipeline.removeHandler(name: "errors", promise: nil)
-            pipeline.removeHandler(name: "pipelining", promise: nil)
             pipeline.removeHandler(name: "decoder", promise: nil)
             pipeline.removeHandler(name: "encoder", promise: nil)
         } catch {
