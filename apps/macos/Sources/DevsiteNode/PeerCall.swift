@@ -110,9 +110,12 @@ func httpCall(
         channel.writeAndFlush(HTTPClientRequestPart.end(nil), promise: nil)
         promise.futureResult.whenComplete { _ in channel.close(promise: nil) }
     }
-    let result = await Result { try await promise.futureResult.get() }
-    limit.cancel()
-    return result
+    defer { limit.cancel() }
+    do {
+        return try await .success(promise.futureResult.get())
+    } catch {
+        return .failure(error)
+    }
 }
 
 /// The Mac is out of reach, as a Mac that sleeps or is off.
