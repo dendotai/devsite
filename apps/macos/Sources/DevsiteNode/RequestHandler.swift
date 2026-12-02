@@ -294,8 +294,9 @@ extension RequestHandler {
             wrapOutboundOut(.head(HTTPResponseHead(version: .http1_1, status: .serviceUnavailable, headers: headers))),
             promise: nil,
         )
+        // Only this side closes, as the TypeScript node's socket.end() does: bytes the browser sends after the head are read and dropped, so its next write gets no reset.
         context.writeAndFlush(wrapOutboundOut(.end(nil))).assumeIsolated()
-            .whenComplete { _ in context.close(promise: nil) }
+            .whenComplete { _ in context.close(mode: .output, promise: nil) }
     }
 
     /// Joins this connection to the upstream's, which may run on another loop: the upstream's end joins first, then the HTTP handlers leave this connection, and from there on bytes pass both ways untouched. The decoder hands on the bytes it read past the upgrade request, after `first`, the request as the upstream reads it.
