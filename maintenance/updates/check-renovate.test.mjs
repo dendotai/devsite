@@ -142,8 +142,11 @@ test("renovate-pins.json lists every place the regex rules in renovate.json matc
     const patterns = rule.managerFilePatterns.map((p) => new RegExp(p.slice(1, -1)));
     for (const file of tracked.filter((f) => patterns.some((p) => p.test(f)))) {
       const content = readFileSync(join(root, file), "utf8");
-      if (rule.matchStrings.some((s) => new RegExp(s, "g").test(content))) {
-        matched.add(`${rule.depNameTemplate} in ${file}`);
+      // A rule names its dependency with depNameTemplate, or per match with a depName group, as one lock file holds several.
+      for (const s of rule.matchStrings) {
+        for (const m of content.matchAll(new RegExp(s, "g"))) {
+          matched.add(`${m.groups?.depName ?? rule.depNameTemplate} in ${file}`);
+        }
       }
     }
   }

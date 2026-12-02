@@ -28,14 +28,15 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun run lint
+      # The Swift app's checks need macOS, so this Linux job names the npm package; the Swift jobs below run the rest.
+      - run: bun run lint devsite
       # The reload test adapts devsite's Caddyfile with a real caddy binary.
       - run: gh release download "$(cat packages/devsite/tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_linux_amd64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_linux_amd64.tar.gz -C /usr/local/bin caddy
         env:
           GH_TOKEN: ${{ github.token }}
       # The dnsmasq watcher tests run devsite's zsh script, and Ubuntu's runner image has no zsh.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
-      - run: bun run test
+      - run: bun run test devsite
       # The published CLI must run under plain Node 22 (engines.node is >=22), not just under bun — build it and smoke-run the artifact.
       # One node version on purpose: only fs.glob is version-sensitive today. If the CLI grows more node-API surface, promote this to a small matrix (floor + current, e.g. [22, 24]).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -57,6 +58,57 @@ jobs:
         working-directory: packages/devsite
         env:
           DEVSITE_TEST_NODE: ${{ github.workspace }}/dist/devsite.app/Contents/MacOS/devsite
+
+  # `format-swift` and `lint-swift` run the scripts `bun run format` and `bun run lint` run in apps/macos, with the tool versions in tools.toml, never the runner's preinstalled SwiftFormat (maintenance/code-style/README.md).
+  format-swift:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - run: maintenance/tools/install-tools.sh
+      - run: apps/macos/scripts/format --check
+
+  lint-swift:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - run: maintenance/tools/install-tools.sh
+      - run: apps/macos/scripts/lint
+
+  # The Swift node's own logic, in Swift Testing: the `test` that `bun run test` runs in apps/macos.
+  test-swift:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: apps/macos/scripts/test
+
+  # Builds the Swift node, runs SwiftLint's analyzer rules on that build's log, and runs the node and Vite tests on it (`bun run test:swift-node`) until it replaces the TypeScript node in the app (#191).
+  swift-node:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - run: maintenance/tools/install-tools.sh
+      # -v logs each compiler call, which the analyzer runs again; a first build in a fresh checkout compiles every file.
+      - run: swift build --package-path apps/macos -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/swift-build.log"; exit 1; }
+      - run: maintenance/code-style/analyze-swift.sh "$RUNNER_TEMP/swift-build.log"
+      - run: bun run test:swift-node
 
   # Runs publish.yml's semantic-release version in dry-run mode, so a version that cannot load the release config or its plugins fails its own PR instead of the next release on main.
   semantic-release-dry-run:

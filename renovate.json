@@ -50,6 +50,25 @@
       "matchStrings": ["\\bsemantic-release@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
       "depNameTemplate": "semantic-release",
       "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Renovate's Swift manager reads only Package.swift, and leaves apps/macos/Package.resolved, the lock file SwiftPM builds from, as it was. One match edits revision and version together; the name comes from the URL, so any GitHub-hosted package matches.",
+      "managerFilePatterns": ["/(^|/)Package\\.resolved$/"],
+      "matchStrings": [
+        "\"location\"\\s*:\\s*\"https://github\\.com/(?<depName>[^\"]+?)(?:\\.git)?\",\\s*\"state\"\\s*:\\s*\\{\\s*\"revision\"\\s*:\\s*\"(?<currentDigest>[0-9a-f]{40})\",\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Each table in tools.toml is a tool downloaded from a GitHub release; maintenance/tools/install-tools.sh builds the download URL from repo and version, so the version is the release tag.",
+      "managerFilePatterns": ["/(^|/)tools\\.toml$/"],
+      "matchStrings": [
+        "repo\\s*=\\s*\"(?<depName>[^\"]+)\"\\s*\\nversion\\s*=\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-releases"
     }
   ]
 }

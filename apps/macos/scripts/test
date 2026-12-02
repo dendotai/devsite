@@ -1,0 +1,3 @@
+#!/bin/sh
+# The Swift node's Swift Testing tests, for the root `bun run test`.
+exec swift test --package-path "$(dirname "$0")/.."

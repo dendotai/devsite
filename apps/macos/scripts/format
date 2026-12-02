@@ -1,0 +1,3 @@
+#!/bin/sh
+# SwiftFormat over this app, for the root `bun run format`; --check lists the files it would change.
+exec "$(dirname "$0")/../../../maintenance/code-style/format-swift.sh" "$@"
