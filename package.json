@@ -68,6 +68,7 @@
   "scripts": {
     "build": "bun build src/cli.ts --outdir dist --target=node --banner '#!/usr/bin/env node'",
     "prepack": "bun run build",
+    "build:app": "app/build.sh",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",

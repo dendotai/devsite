@@ -79,7 +79,11 @@ export async function startTestNode(
     }
     for (const ip of tailnet.pongs ?? []) writeFileSync(join(answers, `pong-${ip}`), "");
   }
-  const child = spawn(process.execPath, [CLI, "node", "--port", "0"], {
+  // DEVSITE_TEST_NODE names a compiled node to test in place of the source: the release runs these tests on the node in the built app.
+  const [program, args] = process.env.DEVSITE_TEST_NODE
+    ? [process.env.DEVSITE_TEST_NODE, []]
+    : [process.execPath, [CLI]];
+  const child = spawn(program, [...args, "node", "--port", "0"], {
     env: {
       ...process.env,
       DEVSITE_USER_HOME: home,

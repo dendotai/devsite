@@ -22,5 +22,5 @@
     "lib": ["es2022"],
     "types": ["bun"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "app"]
 }
