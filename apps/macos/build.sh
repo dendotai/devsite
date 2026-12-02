@@ -14,8 +14,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchAgents"
 
 # The firewall prompt names the node's file, so the node is the one named devsite.
-bun build --compile --target=bun-darwin-arm64 "$pkg/src/cli.ts" --outfile "$app/Contents/MacOS/devsite"
-bun "$src/node-uuid.ts" "$app/Contents/MacOS/devsite"
+swift build --package-path "$src" -c release --arch arm64
+cp "$(swift build --package-path "$src" -c release --arch arm64 --show-bin-path)/devsite" "$app/Contents/MacOS/devsite"
 
 swiftc -O -target arm64-apple-macos13 "$src/launcher.swift" -o "$app/Contents/MacOS/devsite-app"
 
@@ -33,8 +33,6 @@ rm -rf "$(dirname "$iconset")"
 sign=(codesign --force --options runtime --sign "$identity")
 [ "$identity" = - ] || sign+=(--timestamp)
 [ -z "${SIGNING_KEYCHAIN:-}" ] || sign+=(--keychain "$SIGNING_KEYCHAIN")
-# node.entitlements is the set Bun's code-signing guide lists for a compiled executable under the hardened runtime.
-"${sign[@]}" --identifier ai.den.devsite.node --entitlements "$src/node.entitlements" \
-  "$app/Contents/MacOS/devsite"
+"${sign[@]}" --identifier ai.den.devsite.node "$app/Contents/MacOS/devsite"
 "${sign[@]}" "$app"
 codesign --verify --strict --deep "$app"

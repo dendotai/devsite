@@ -36,7 +36,6 @@
     "typecheck": "bun scripts/run-in-every-app.mjs typecheck && tsc --noEmit",
     "test": "bun run test:root && bun scripts/run-in-every-app.mjs test",
     "test:root": "bun test ./tests/ ./maintenance/",
-    "test:swift-node": "swift build --package-path apps/macos && cd packages/devsite && DEVSITE_TEST_NODE=\"$(swift build --package-path ../../apps/macos --show-bin-path)/devsite\" bun test tests/node.test.ts tests/vite.test.ts tests/peers.test.ts tests/relay.test.ts tests/takeover.test.ts tests/init.test.ts tests/doctor.test.ts tests/uninstall.test.ts",
     "lint": "biome check . && bun scripts/run-in-every-app.mjs lint",
     "format": "biome format --write . && bun scripts/run-in-every-app.mjs format",
     "scenarios": "bun --filter @den-ai/devsite scenarios",

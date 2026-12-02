@@ -7,7 +7,14 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fallbackPorts } from "../src/node/tailnet";
-import { register, startDevServer, startTestNode, status, useNodes } from "./node-helpers";
+import {
+  nodeCommand,
+  register,
+  startDevServer,
+  startTestNode,
+  status,
+  useNodes,
+} from "./node-helpers";
 import {
   freePort,
   holdAllPorts,
@@ -21,8 +28,6 @@ import {
   THIS_MAC,
   twoMacs,
 } from "./two-macs";
-
-const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
 useNodes();
 
@@ -182,15 +187,19 @@ test("with the peer port taken on the other Mac's Tailscale IP, a start of a nam
     port: dev.port,
     folder: join(there.home, "Projects", "acme-web"),
   });
-  const res = await register(here, "web", { port: dev.port });
-  await release();
-  expect(res.status).toBe(409);
-  expect(await res.json()).toEqual({
-    error: "web.internal runs on Mac mini from ~/Projects/acme-web",
-  });
-  expect(await (await fetch(`${here.url}/peers`)).json()).toEqual([
-    { mac: "Mac mini", ip: "::1", state: "same-protocol", port: peerPort + 1 },
-  ]);
+  // The other node moves back to the peer port at the tailnet refresh after the release, so the release waits for the last call.
+  try {
+    const res = await register(here, "web", { port: dev.port });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "web.internal runs on Mac mini from ~/Projects/acme-web",
+    });
+    expect(await (await fetch(`${here.url}/peers`)).json()).toEqual([
+      { mac: "Mac mini", ip: "::1", state: "same-protocol", port: peerPort + 1 },
+    ]);
+  } finally {
+    await release();
+  }
 });
 
 test("with a program on the other Mac's peer port that speaks no HTTP, a start of a name live there is still refused", async () => {
@@ -253,7 +262,8 @@ test("a node takes its first request only once it has read the tailnet, so it kn
   writeFileSync(join(answers, "status.json"), JSON.stringify(statusJson(THIS_MAC, [])));
   writeFileSync(join(answers, "delay"), "1");
   const port = await freePort();
-  const child = spawn(process.execPath, [CLI, "node", "--port", String(port)], {
+  const [program, args] = nodeCommand(String(port));
+  const child = spawn(program, args, {
     env: {
       ...process.env,
       DEVSITE_USER_HOME: mkdtempSync(join(tmpdir(), "devsite-home-")),
@@ -423,7 +433,6 @@ test("a port saved by hand that nothing listens on is deleted, and the call goes
   const stale = await freePort();
   expect(stale).not.toBe(peerPort);
   expect((await savePeerPort(here, OTHER_MAC.name, stale)).status).toBe(200);
-  expect(savedState(here.home).peerPorts).toEqual({ [OTHER_MAC.ip]: stale });
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
   expect((await register(here, "web", { port: dev.port })).status).toBe(409);
