@@ -2,5 +2,11 @@
   { "file": "packages/devsite/tests/CADDY_VERSION", "depName": "caddy" },
   { "file": ".github/workflows/ci.yml", "depName": "semantic-release" },
   { "file": ".github/workflows/publish.yml", "depName": "semantic-release" },
-  { "file": "RELEASING.md", "depName": "semantic-release" }
+  { "file": "RELEASING.md", "depName": "semantic-release" },
+  { "file": "apps/macos/Package.resolved", "depName": "apple/swift-atomics" },
+  { "file": "apps/macos/Package.resolved", "depName": "apple/swift-collections" },
+  { "file": "apps/macos/Package.resolved", "depName": "apple/swift-nio" },
+  { "file": "apps/macos/Package.resolved", "depName": "apple/swift-system" },
+  { "file": "tools.toml", "depName": "nicklockwood/SwiftFormat" },
+  { "file": "tools.toml", "depName": "realm/SwiftLint" }
 ]

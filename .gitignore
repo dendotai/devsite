@@ -4,3 +4,7 @@ scenarios.md
 # Copied from the repo root by the package's prepack, so the published package carries them.
 packages/devsite/README.md
 packages/devsite/LICENSE
+.build/
+.swiftpm/
+.tools/
+.scratch/

@@ -1,0 +1,3 @@
+#!/bin/sh
+# SwiftLint over this app, for the root `bun run lint` (maintenance/code-style/README.md).
+exec "$(dirname "$0")/../../../maintenance/code-style/lint-swift.sh"

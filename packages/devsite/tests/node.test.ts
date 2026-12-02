@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json";
@@ -351,4 +351,48 @@ test("a second node on a taken port exits 1 with a devsite message, not a stack"
   expect(r.stderr).toBe(
     `devsite node: another process listens on 127.0.0.1:${node.port}; \`lsof -i :${node.port}\` names it\n`,
   );
+});
+
+test("an upgrade request for a host that is no project gets a 503 and no API answer", async () => {
+  const node = await startTestNode();
+  const got = await upgrade(node, `127.0.0.1:${node.port}`, "ping");
+  expect(got).toStartWith("HTTP/1.1 503");
+});
+
+test("a project entry the node cannot read leaves the other projects in place", async () => {
+  const dev = await startDevServer();
+  const { home, file } = homeWithState({
+    web: { live: true, lastUsed: daysAgo(1), port: dev.port },
+  });
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  saved.projects.broken = { live: false };
+  writeFileSync(file, JSON.stringify(saved));
+  const node = await startTestNode(home);
+  expect((await viaNode(node, "web.internal")).body).toStartWith("web ");
+  await register(node, "api", { port: dev.port + 1 });
+  expect(JSON.parse(readFileSync(file, "utf8")).projects.web).toBeDefined();
+});
+
+test("two requests sent at once on one connection get their answers in order", async () => {
+  const node = await startTestNode();
+  const dev = await startDevServer();
+  await register(node, "web", { port: dev.port });
+  const got = await new Promise<string>((resolve, reject) => {
+    const s = connect({ host: "127.0.0.1", port: node.port }, () => {
+      s.write(
+        "GET /a HTTP/1.1\r\nHost: web.internal\r\n\r\nGET /b HTTP/1.1\r\nHost: web.internal\r\n\r\n",
+      );
+    });
+    let text = "";
+    s.on("data", (d) => {
+      text += d;
+      if (text.includes("web /b")) {
+        s.destroy();
+        resolve(text);
+      }
+    });
+    s.on("error", reject);
+  });
+  expect(got.indexOf("web /a")).toBeGreaterThan(-1);
+  expect(got.indexOf("web /a")).toBeLessThan(got.indexOf("web /b"));
 });
