@@ -37,7 +37,7 @@
     {
       "customType": "regex",
       "description": "The Caddy release that the `check` job downloads.",
-      "managerFilePatterns": ["/^tests/CADDY_VERSION$/"],
+      "managerFilePatterns": ["/^packages/devsite/tests/CADDY_VERSION$/"],
       "matchStrings": ["^(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s*$"],
       "depNameTemplate": "caddy",
       "packageNameTemplate": "caddyserver/caddy",

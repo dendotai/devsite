@@ -1,29 +1,12 @@
 {
-  "name": "@den-ai/devsite",
+  "name": "devsite",
   "version": "0.0.0",
+  "private": true,
   "type": "module",
-  "description": "Port-less dev URLs: one stable https://<name>.internal and https://<name>.localhost per project, with self-registered Caddy routes and phone access over Tailscale.",
-  "license": "MIT",
-  "author": "Den Kasyanov",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/dendotai/devsite.git"
-  },
-  "homepage": "https://github.com/dendotai/devsite#readme",
-  "bugs": "https://github.com/dendotai/devsite/issues",
-  "keywords": [
-    "bun",
-    "vite",
-    "vite-plugin",
-    "caddy",
-    "https",
-    "dev-server",
-    "local-development",
-    "tailscale"
+  "workspaces": [
+    "apps/*",
+    "packages/*"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "release": {
     "branches": [
       "main"
@@ -32,7 +15,12 @@
     "plugins": [
       "@semantic-release/commit-analyzer",
       "@semantic-release/release-notes-generator",
-      "@semantic-release/npm",
+      [
+        "@semantic-release/npm",
+        {
+          "pkgRoot": "packages/devsite"
+        }
+      ],
       [
         "@semantic-release/github",
         {
@@ -42,54 +30,24 @@
       ]
     ]
   },
-  "bin": {
-    "devsite": "dist/cli.js"
-  },
-  "engines": {
-    "node": ">=22"
-  },
-  "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "26.13.1",
-      "onFail": "warn"
-    }
-  },
-  "exports": {
-    "./vite": {
-      "types": "./src/vite.types.d.mts",
-      "default": "./src/vite.mjs"
-    }
-  },
-  "files": [
-    "dist",
-    "src"
-  ],
   "scripts": {
-    "build": "bun build src/cli.ts --outdir dist --target=node --banner '#!/usr/bin/env node'",
-    "prepack": "bun run build",
-    "typecheck": "tsc --noEmit",
-    "lint": "biome check .",
+    "build": "bun --filter '*' build",
+    "typecheck": "bun --filter '*' typecheck",
+    "test": "bun --filter '*' test && bun run test:root",
+    "test:root": "bun test ./tests/ ./maintenance/",
+    "lint": "biome check . && bun --filter '*' --if-present lint",
     "format": "biome format --write .",
-    "test": "bun test",
+    "scenarios": "bun --filter @den-ai/devsite scenarios",
     "prepare": "[ -n \"$CI\" ] || ! git rev-parse --git-dir >/dev/null 2>&1 || git config core.hooksPath .githooks",
     "check:commit-msg": "commitlint --edit",
     "check:pre-commit": "bun run lint",
-    "check:pre-push": "bun run typecheck && bun run test",
-    "scenarios": "rm -f scenarios.md && DEVSITE_SCENARIOS_FILE=$PWD/scenarios.md bun test tests/init.test.ts tests/ca.test.ts tests/doctor.test.ts tests/dnsmasq.test.ts tests/install.test.ts tests/keep-settings.test.ts tests/uninstall.test.ts"
-  },
-  "peerDependencies": {
-    "vite": "^8.0.0"
+    "check:pre-push": "bun run typecheck && bun run test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
-    "@den-ai/yeah-no": "1.1.1",
-    "@types/bun": "1.4.5",
-    "conventional-changelog-conventionalcommits": "10.4.1",
-    "typescript": "7.0.2",
-    "vite": "8.4.0"
+    "conventional-changelog-conventionalcommits": "10.4.1"
   },
   "packageManager": "bun@1.4.5"
 }
