@@ -33,6 +33,7 @@ rm -rf "$(dirname "$iconset")"
 sign=(codesign --force --options runtime --sign "$identity")
 [ "$identity" = - ] || sign+=(--timestamp)
 [ -z "${SIGNING_KEYCHAIN:-}" ] || sign+=(--keychain "$SIGNING_KEYCHAIN")
+# node.entitlements is the set Bun's code-signing guide lists for a compiled executable under the hardened runtime.
 "${sign[@]}" --identifier ai.den.devsite.node --entitlements "$src/node.entitlements" \
   "$app/Contents/MacOS/devsite"
 "${sign[@]}" "$app"

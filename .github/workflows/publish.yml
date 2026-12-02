@@ -99,6 +99,7 @@ jobs:
         run: |
           keychain=$RUNNER_TEMP/signing.keychain-db
           password=$(uuidgen)
+          trap 'rm -f "$RUNNER_TEMP/certificate.p12"' EXIT
           echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
@@ -106,7 +107,6 @@ jobs:
           security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
-          rm "$RUNNER_TEMP/certificate.p12"
         env:
           CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_PASSWORD }}
@@ -129,16 +129,16 @@ jobs:
           kill "$node"
       - name: Notarize
         run: |
+          trap 'rm -f "$RUNNER_TEMP/asc.p8"' EXIT
           echo "$ASC_KEY" > "$RUNNER_TEMP/asc.p8"
           ditto -c -k --keepParent dist/devsite.app "$RUNNER_TEMP/notarize.zip"
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 20m
-          rm "$RUNNER_TEMP/asc.p8"
           xcrun stapler staple dist/devsite.app
           spctl --assess --type execute --verbose dist/devsite.app
         env:
           ASC_KEY: ${{ secrets.ASC_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      - run: ditto -c -k --keepParent dist/devsite.app devsite.app.zip && gh release upload "$TAG" devsite.app.zip
+      - run: ditto -c -k --keepParent dist/devsite.app devsite.app.zip && gh release upload --clobber "$TAG" devsite.app.zip
         env:
           GH_TOKEN: ${{ github.token }}
