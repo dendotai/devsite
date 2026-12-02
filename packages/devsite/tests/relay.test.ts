@@ -50,7 +50,11 @@ function makeCa(cn: string): Ca {
       "leaf.csr",
     ]),
   );
-  writeFileSync(join(dir, "san.ext"), "subjectAltName=DNS:web.internal\n");
+  // Every leaf Caddy issues carries the server-auth key usage, which macOS requires of a TLS server certificate.
+  writeFileSync(
+    join(dir, "san.ext"),
+    "subjectAltName=DNS:web.internal\nextendedKeyUsage=serverAuth\n",
+  );
   openssl(
     ["x509", "-req", "-in", "leaf.csr", "-CA", "root.crt", "-CAkey", "root.key"].concat([
       "-CAcreateserial",

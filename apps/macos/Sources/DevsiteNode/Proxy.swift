@@ -1,44 +1,58 @@
-// One request passed to a project's dev server on a connection of its own, and its answer streamed back as it comes.
+// One request passed to a project's dev server, or relayed to another Mac's Caddy, on a connection of its own, and its answer streamed back as it comes.
 import NIOCore
 import NIOHTTP1
-import NIOPosix
 
 /// Headers that describe one connection, never the request or the answer.
 private let hopByHop = ["connection", "keep-alive", "proxy-connection"]
 
-final class Exchange {
+/// The upstream may run on another event loop (the relay's TLS connection), so each call from one side to the other runs on that side's own loop; the browser's side is the node's loop.
+final class Exchange: @unchecked Sendable {
     enum Outcome {
-        /// The dev server's whole answer went to the browser.
+        /// The upstream's whole answer went to the browser.
         case done
-        /// No answer came, as the dev server is gone: the browser gets the offline page.
-        case unreachable
-        /// The dev server stopped mid-answer: the browser's connection closes.
+        /// No answer came: the dev server is gone (the browser gets the offline page), or the relay failed with the error.
+        case unreachable(Error?)
+        /// The upstream stopped mid-answer: the browser's connection closes.
         case broken
     }
 
     private let core: NodeCore
-    private let port: Int
+    /// Opens the connection to the upstream, its HTTP client handlers in place.
+    private let open: () -> EventLoopFuture<Channel>
     private let downstream: ChannelHandlerContext
+    /// The browser's connection, which the upstream's loop may read; its context is for the node's loop alone.
+    private let browser: Channel
     private let onOutcome: (Outcome) -> Void
     private let version: HTTPVersion
     private let keepAlive: Bool
-    /// Called once the dev server takes bytes again, so the browser's connection reads on.
-    var onDevServerWritable: (() -> Void)?
+    /// Called once the upstream takes bytes again, so the browser's connection reads on.
+    var onUpstreamWritable: (() -> Void)?
+    /// Called once the answer's head arrives or the exchange ends, so the relay stops tracking it.
+    var onSettled: (() -> Void)?
+    /// Takes the upstream's connection once its answer ends, for the next request; nil closes it.
+    var reuse: (@Sendable (Channel) -> Void)?
     private weak var answerHandler: AnswerHandler?
     private var upstream: Channel?
-    /// Parts of the request that came before the connection to the dev server.
+    /// Parts of the request that came before the connection to the upstream.
     private var pending: [HTTPClientRequestPart]
     private var answered = false
     private var over = false
     private var left = false
+    /// Why the relay cut the exchange, given before the close it causes.
+    private var abortError: Error?
+    /// Whether the upstream keeps its connection open after its answer.
+    private var upstreamKeepsOpen = false
 
     init(
-        core: NodeCore, port: Int, request: HTTPRequestHead, downstream: ChannelHandlerContext,
+        core: NodeCore, request: HTTPRequestHead, downstream: ChannelHandlerContext,
+        extraHeaders: HTTPHeaders,
+        open: @escaping () -> EventLoopFuture<Channel>,
         onOutcome: @escaping (Outcome) -> Void,
     ) {
         self.core = core
-        self.port = port
+        self.open = open
         self.downstream = downstream
+        browser = downstream.channel
         self.onOutcome = onOutcome
         version = request.version
         keepAlive = request.isKeepAlive
@@ -46,37 +60,42 @@ final class Exchange {
         for name in hopByHop {
             head.headers.remove(name: name)
         }
-        // One request per connection, so the dev server's answer ends with its body or its close.
-        head.headers.add(name: "connection", value: "close")
+        head.headers.add(contentsOf: extraHeaders)
         pending = [.head(head)]
     }
 
+    func onNodeLoop(_ body: @escaping @Sendable () -> Void) {
+        if core.loop.inEventLoop {
+            body()
+        } else {
+            core.loop.execute(body)
+        }
+    }
+
     func start() {
-        ClientBootstrap(group: core.loop)
-            .channelInitializer { channel in
-                channel.eventLoop.makeCompletedFuture { try channel.pipeline.syncOperations.addHTTPClientHandlers() }
-            }
-            .connect(host: "127.0.0.1", port: port)
-            .assumeIsolated()
-            .whenComplete { result in
-                switch result {
-                case .failure:
-                    // A browser that left says nothing about the dev server.
-                    if !self.left {
-                        self.end(.unreachable)
-                    }
-                case let .success(channel):
-                    if self.left {
-                        return channel.close(promise: nil)
-                    }
-                    self.upstream = channel
-                    let handler = AnswerHandler(exchange: self)
-                    self.answerHandler = handler
-                    do {
-                        try channel.pipeline.syncOperations.addHandler(handler)
-                    } catch {
+        // With no reuse, one request per connection, so the upstream's answer ends with its body or its close.
+        if reuse == nil, case var .head(head) = pending.first {
+            head.headers.add(name: "connection", value: "close")
+            pending[0] = .head(head)
+        }
+        open().hop(to: core.loop).assumeIsolated().whenComplete { result in
+            switch result {
+            case let .failure(error):
+                // A browser that left says nothing about the upstream.
+                if !self.left {
+                    self.end(.unreachable(error))
+                }
+            case let .success(channel):
+                if self.left {
+                    return channel.close(promise: nil)
+                }
+                self.upstream = channel
+                let handler = AnswerHandler(exchange: self, loop: channel.eventLoop)
+                self.answerHandler = handler
+                channel.pipeline.addHandler(handler).hop(to: self.core.loop).assumeIsolated().whenComplete { added in
+                    guard case .success = added else {
                         channel.close(promise: nil)
-                        return self.end(.unreachable)
+                        return self.end(.unreachable(nil))
                     }
                     for part in self.pending {
                         channel.write(part, promise: nil)
@@ -85,35 +104,45 @@ final class Exchange {
                     channel.flush()
                 }
             }
+        }
     }
 
     func sendUp(_ part: HTTPClientRequestPart) {
-        guard let upstream else { return pending.append(part) }
+        guard let upstream, pending.isEmpty else { return pending.append(part) }
         upstream.writeAndFlush(part, promise: nil)
     }
 
-    /// Whether the browser's connection may read more of the request: the dev server takes bytes. Before the connection to it, the parts wait in `pending`.
-    var devServerIsWritable: Bool {
+    /// Whether the browser's connection may read more of the request: the upstream takes bytes. Before the connection to it, the parts wait in `pending`.
+    var upstreamIsWritable: Bool {
         upstream?.isWritable ?? true
     }
 
     fileprivate var browserIsWritable: Bool {
-        downstream.channel.isWritable
+        browser.isWritable
     }
 
-    /// The browser takes bytes again, so the dev server's connection reads on.
+    /// The browser takes bytes again, so the upstream's connection reads on.
     func browserWritable() {
         answerHandler?.resumeRead()
     }
 
-    fileprivate func devServerWritable() {
-        onDevServerWritable?()
+    fileprivate func upstreamWritable() {
+        onUpstreamWritable?()
     }
 
-    /// A browser that leaves mid-answer: the dev server's request ends with it.
+    /// A browser that leaves mid-answer: the upstream's request ends with it.
     func browserLeft() {
         left = true
         over = true
+        onSettled?()
+        upstream?.close(promise: nil)
+    }
+
+    /// The relay ends an exchange that waits on a Mac that went to sleep.
+    func abort(_ error: Error) {
+        guard !answered else { return }
+        abortError = error
+        end(.unreachable(error))
         upstream?.close(promise: nil)
     }
 
@@ -122,6 +151,8 @@ final class Exchange {
         switch part {
         case var .head(head):
             answered = true
+            upstreamKeepsOpen = head.isKeepAlive
+            onSettled?()
             for name in hopByHop {
                 head.headers.remove(name: name)
             }
@@ -136,34 +167,50 @@ final class Exchange {
             downstream.writeAndFlush(NIOAny(HTTPServerResponsePart.end(nil)), promise: nil)
             // The outcome first: a close on this loop reports the closed connection at once.
             end(.done)
-            upstream?.close(promise: nil)
+            keepOrClose()
         }
     }
 
-    /// The dev server's connection closed or failed: before an answer, the dev server is gone; during one, the answer is cut.
+    private func keepOrClose() {
+        guard let upstream else { return }
+        guard let reuse, upstreamKeepsOpen, let answerHandler else { return upstream.close(promise: nil) }
+        upstream.pipeline.removeHandler(answerHandler).whenComplete { removed in
+            if case .success = removed {
+                reuse(upstream)
+            } else {
+                upstream.close(promise: nil)
+            }
+        }
+    }
+
+    /// The upstream's connection closed or failed: before an answer, the upstream is gone; during one, the answer is cut.
     fileprivate func upstreamClosed() {
         guard !over else { return }
-        end(answered ? .broken : .unreachable)
+        end(answered ? .broken : .unreachable(abortError))
     }
 
     private func end(_ outcome: Outcome) {
         guard !over else { return }
         over = true
+        onSettled?()
         onOutcome(outcome)
     }
 }
 
-/// The dev server's side of an exchange. It reads only while the browser takes bytes, so a slow browser holds the answer in the dev server, not in the node.
-private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler {
+/// The upstream's side of an exchange. It reads only while the browser takes bytes, so a slow browser holds the answer in the upstream, not in the node.
+private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler, @unchecked Sendable {
     typealias InboundIn = HTTPClientResponsePart
     typealias OutboundIn = HTTPClientRequestPart
 
     private let exchange: Exchange
+    /// The upstream's loop, where this handler runs.
+    private let loop: EventLoop
     private var context: ChannelHandlerContext?
     private var readPending = false
 
-    init(exchange: Exchange) {
+    init(exchange: Exchange, loop: EventLoop) {
         self.exchange = exchange
+        self.loop = loop
     }
 
     func handlerAdded(context: ChannelHandlerContext) {
@@ -179,6 +226,7 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
     }
 
     func resumeRead() {
+        guard loop.inEventLoop else { return loop.execute { self.resumeRead() } }
         guard readPending else { return }
         readPending = false
         context?.read()
@@ -186,17 +234,21 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
 
     func channelWritabilityChanged(context: ChannelHandlerContext) {
         if context.channel.isWritable {
-            exchange.devServerWritable()
+            let target = exchange
+            target.onNodeLoop { target.upstreamWritable() }
         }
         context.fireChannelWritabilityChanged()
     }
 
     func channelRead(context _: ChannelHandlerContext, data: NIOAny) {
-        exchange.answer(unwrapInboundIn(data))
+        let part = unwrapInboundIn(data)
+        let target = exchange
+        target.onNodeLoop { target.answer(part) }
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        exchange.upstreamClosed()
+        let target = exchange
+        target.onNodeLoop { target.upstreamClosed() }
         context.fireChannelInactive()
     }
 
@@ -205,16 +257,21 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
     }
 }
 
-/// One end of a byte tunnel: what one connection reads, the other writes. Each end reads only while the other end takes bytes.
-final class TunnelEnd: ChannelDuplexHandler, RemovableChannelHandler {
+/// One end of a byte tunnel: what one connection reads, the other writes. Each end reads only while the other end takes bytes. The two connections may run on two event loops, so an end reaches its partner only through the partner's channel, whose calls are safe from any thread.
+final class TunnelEnd: ChannelDuplexHandler, RemovableChannelHandler, @unchecked Sendable {
     typealias InboundIn = ByteBuffer
     typealias OutboundIn = ByteBuffer
     typealias OutboundOut = ByteBuffer
 
+    let channel: Channel
+    /// Set before either end joins its pipeline.
     weak var partner: TunnelEnd?
-    /// Both ends join before the HTTP decoder hands on its bytes, so a read always finds the other end.
     private var context: ChannelHandlerContext?
     private var readPending = false
+
+    init(channel: Channel) {
+        self.channel = channel
+    }
 
     func handlerAdded(context: ChannelHandlerContext) {
         self.context = context
@@ -225,7 +282,7 @@ final class TunnelEnd: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     func read(context: ChannelHandlerContext) {
-        if partner?.context?.channel.isWritable ?? true {
+        if partner?.channel.isWritable ?? true {
             context.read()
         } else {
             readPending = true
@@ -240,29 +297,22 @@ final class TunnelEnd: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     private func resumeRead() {
+        guard channel.eventLoop.inEventLoop else { return channel.eventLoop.execute { self.resumeRead() } }
         guard readPending else { return }
         readPending = false
         context?.read()
     }
 
     func channelRead(context _: ChannelHandlerContext, data: NIOAny) {
-        partner?.send(unwrapInboundIn(data))
-    }
-
-    func channelReadComplete(context _: ChannelHandlerContext) {
-        partner?.context?.flush()
+        partner?.channel.writeAndFlush(unwrapInboundIn(data), promise: nil)
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        partner?.context?.close(promise: nil)
+        partner?.channel.close(promise: nil)
         context.fireChannelInactive()
     }
 
     func errorCaught(context: ChannelHandlerContext, error _: Error) {
         context.close(promise: nil)
-    }
-
-    private func send(_ bytes: ByteBuffer) {
-        context?.writeAndFlush(wrapOutboundOut(bytes), promise: nil)
     }
 }

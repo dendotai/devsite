@@ -1,4 +1,4 @@
-// The API on the node's own address: `GET /status`, `PUT /projects/<name>`, `POST /projects/<name>/stop`, and Caddy's certificate ask. The peer routes come with #190.
+// The API on the node's own address: `GET /status`, `GET /peers`, `POST /peer-ports`, `POST /route`, `PUT /projects/<name>`, `POST /projects/<name>/stop`, and Caddy's certificate ask.
 import Foundation
 import NIOCore
 import NIOHTTP1
@@ -10,9 +10,7 @@ extension RequestHandler {
         status: HTTPResponseStatus,
         _ body: some Encodable,
     ) {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
-        let text = (try? encoder.encode(body)).flatMap { String(bytes: $0, encoding: .utf8) } ?? "null"
+        let text = jsonText(body)
         respond(context: context, head: head, status: status, headers: ["content-type": "application/json"], body: text)
     }
 
@@ -34,17 +32,19 @@ extension RequestHandler {
         if head.method == .GET, path == "/status" {
             return status(context: context, head: head)
         }
-        // Caddy asks here before it signs a certificate for a name at its first TLS handshake, so a LAN host cannot make it sign one per name it sends.
+        if head.method == .GET, path == "/peers" {
+            return respondAfter(context: context, head: head) { core in await (.ok, core.peerStates()) }
+        }
+        if head.method == .POST, path == "/peer-ports" {
+            let sent = body.map { Data($0.readableBytesView) }
+            return respondAfter(context: context, head: head) { core in try await core.savePeerPort(sent) }
+        }
+        // init calls it once it stored the OAuth client secret, so the node reads the route at once.
+        if head.method == .POST, path == "/route" {
+            return respondAfter(context: context, head: head) { core in await (.ok, core.mainMac.settleNow()) }
+        }
         if head.method == .GET, path == "/tls-allowed" {
-            let asked = projectName(ofHost: query["domain"] ?? "")
-            let known = asked.map { core.state.projects[$0] != nil } ?? false
-            return respond(
-                context: context,
-                head: head,
-                status: known ? .ok : .forbidden,
-                headers: [:],
-                body: "",
-            )
+            return tlsAllowed(context: context, head: head, domain: query["domain"] ?? "")
         }
         if parts.first == "projects", parts.count >= 2, isName(parts[1]) {
             let name = parts[1].lowercased()
@@ -66,17 +66,60 @@ extension RequestHandler {
         respondError(context: context, head: head, status: .notFound, "no \(head.method.rawValue) \(path)")
     }
 
+    /// Caddy asks here before it signs a certificate for a name at its first TLS handshake, so a LAN host cannot make it sign one per name it sends. A name another Mac knows passes too: the phone reaches every Mac's projects through the main Mac.
+    private func tlsAllowed(context: ChannelHandlerContext, head: HTTPRequestHead, domain: String) {
+        guard let asked = projectName(ofHost: domain) else {
+            return respond(context: context, head: head, status: .forbidden, headers: [:], body: "")
+        }
+        if core.state.projects[asked] != nil {
+            return respond(context: context, head: head, status: .ok, headers: [:], body: "")
+        }
+        let node = core
+        let peers = node.tailnet?.peers ?? []
+        let promise = node.loop.makePromise(of: Bool.self)
+        promise.completeWithTask { await !node.askPeersUntilLive(asked, peers).records.isEmpty }
+        promise.futureResult.assumeIsolated().whenSuccess { known in
+            self.respond(context: context, head: head, status: known ? .ok : .forbidden, headers: [:], body: "")
+        }
+    }
+
+    /// An answer that waits on async work: the work runs in a task, and the answer goes out on the loop.
+    private func respondAfter(
+        context: ChannelHandlerContext, head: HTTPRequestHead,
+        _ work: @escaping @Sendable (NodeCore) async throws -> (HTTPResponseStatus, any Encodable & Sendable),
+    ) {
+        let core = core
+        let promise = core.loop.makePromise(of: (HTTPResponseStatus, any Encodable & Sendable).self)
+        promise.completeWithTask { try await work(core) }
+        promise.futureResult.assumeIsolated().whenComplete { result in
+            switch result {
+            case let .success((status, body)):
+                self.respondJson(context: context, head: head, status: status, body)
+            case let .failure(error):
+                logError("\(head.method.rawValue) \(head.uri): \(error)")
+                self.respondError(context: context, head: head, status: .internalServerError, "internal error")
+            }
+        }
+    }
+
     private func status(context: ChannelHandlerContext, head: HTTPRequestHead) {
         let checks = core.state.projects.keys.map { core.checkLive($0) }
-        EventLoopFuture.andAllComplete(checks, on: core.loop).assumeIsolated().whenComplete { _ in
-            let body = Status(
-                version: devsiteVersion, pid: Int(getpid()),
-                runtime: Bundle.main.executablePath ?? CommandLine.arguments[0],
-                projects: self.core.state.projects, tailnetListeners: [],
-                route: Route(role: "unknown", why: "the route is not read yet"),
-            )
-            self.respondJson(context: context, head: head, status: .ok, body)
-        }
+        let core = core
+        let promise = core.loop.makePromise(of: (RouteState, Bool?).self)
+        promise.completeWithTask { await (core.mainMac.current, core.answersOnTailnet()) }
+        EventLoopFuture.andAllComplete(checks, on: core.loop).and(promise.futureResult).assumeIsolated()
+            .whenComplete { result in
+                let (route, answers) = (try? result.get().1) ?? (.unknown(why: "the route is not read yet"), nil)
+                let name = core.tailnet?.name ?? ""
+                let body = Status(
+                    version: devsiteVersion, pid: Int(getpid()),
+                    runtime: Bundle.main.executablePath ?? CommandLine.arguments[0],
+                    answersOnTailnet: answers, projects: core.state.projects,
+                    tailnetListeners: core.tailnetListeners(), route: route,
+                    tailnetName: name.isEmpty ? nil : name,
+                )
+                self.respondJson(context: context, head: head, status: .ok, body)
+            }
     }
 
     private func register(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, body: Any?) {
@@ -92,14 +135,27 @@ extension RequestHandler {
         }
         let pid = jsonInt(fields["pid"]).flatMap { $0 > 0 ? $0 : nil }
         let env = npmEnv(of: fields["env"])
-        let promise = core.loop.makePromise(of: StartCommand?.self)
-        if let pid {
-            DispatchQueue.global().async { promise.succeed(findStartCommand(pid: pid, env: env)) }
-        } else {
-            promise.succeed(nil)
+        let core = core
+        let promise = core.loop.makePromise(of: Registered.self)
+        promise.completeWithTask {
+            if let elsewhere = await core.liveElsewhere(name) {
+                return .elsewhere(elsewhere)
+            }
+            guard let pid else { return .found(nil) }
+            return await withCheckedContinuation { continuation in
+                DispatchQueue.global().async {
+                    continuation.resume(returning: .found(findStartCommand(pid: pid, env: env)))
+                }
+            }
         }
         // The state changes once the start command is found, so another request's change made during the wait is not lost.
-        promise.futureResult.assumeIsolated().whenSuccess { startCommand in
+        promise.futureResult.assumeIsolated().whenSuccess { registered in
+            guard case let .found(startCommand) = registered else {
+                if case let .elsewhere(text) = registered {
+                    self.respondError(context: context, head: head, status: .conflict, text)
+                }
+                return
+            }
             self.core.register(name, Project(
                 project: fields["project"] as? String ?? name, port: port, folder: folder, mac: self.core.mac,
                 live: true,
@@ -120,17 +176,119 @@ func splitUri(_ uri: String) -> (String, [String: String]) {
     return (components?.path ?? uri, query)
 }
 
-struct Route: Encodable {
-    let role: String
-    let why: String
+private enum Registered: Sendable {
+    /// The name is live on another Mac: the start is refused with this text.
+    case elsewhere(String)
+    case found(StartCommand?)
 }
 
-/// The answer to `GET /status`, in the shape `init` and `doctor` read.
+/// The answer to `GET /status`, in the shape `init` and `doctor` read. answersOnTailnet: whether a call from this Mac to the node on its Tailscale IP gets the node's answer, which the macOS firewall check reads; absent with no Tailscale IP. tailnetName: the name Tailscale gives this Mac, absent with no tailnet.
 struct Status: Encodable {
     let version: String
     let pid: Int
     let runtime: String
+    let answersOnTailnet: Bool?
     let projects: [String: Project]
-    let tailnetListeners: [String]
-    let route: Route
+    let tailnetListeners: [TailnetListener]
+    let route: RouteState
+    let tailnetName: String?
+}
+
+/// A Mac of `GET /peers`: the states askPeer names, with sameProtocol for a node that answered, and blocked for a node that gave no answer on a Mac that is up (#126). port: the port the call went to. programOnUpMac: another program gave an HTTP answer on a Mac that answers `tailscale ping` (#171).
+struct PeerState: Encodable, Sendable {
+    let mac: String
+    let ip: String
+    let port: Int
+    let state: String
+    /// For other-protocol: the number the node named, nil when it is no number.
+    let otherProtocol: Int??
+    let programOnUpMac: Bool?
+
+    private enum Keys: String, CodingKey {
+        case mac, ip, port, state, programOnUpMac
+        case otherProtocol = "protocol"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: Keys.self)
+        try fields.encode(mac, forKey: .mac)
+        try fields.encode(ip, forKey: .ip)
+        try fields.encode(port, forKey: .port)
+        try fields.encode(state, forKey: .state)
+        if let otherProtocol {
+            try fields.encode(otherProtocol, forKey: .otherProtocol)
+        }
+        try fields.encodeIfPresent(programOnUpMac, forKey: .programOnUpMac)
+    }
+}
+
+/// A JSON value as JavaScript's String() writes it, for an error that names what the client sent: the answer stays word for word the TypeScript node's while both nodes ship (#186).
+private func jsString(_ value: Any?) -> String {
+    switch value {
+    case nil: "undefined"
+    case is NSNull: "null"
+    case let text as String: text
+    case let number as NSNumber:
+        CFGetTypeID(number) == CFBooleanGetTypeID() ? (number.boolValue ? "true" : "false") : "\(number)"
+    case is [Any]: (value as? [Any] ?? []).map { jsString($0) }.joined(separator: ",")
+    default: "[object Object]"
+    }
+}
+
+extension NodeCore {
+    func peerStates() async -> [PeerState] {
+        let net = await readTailnet(env: env)
+        let caller = caller
+        let env = env
+        return await withTaskGroup(of: (Int, PeerState).self) { group in
+            for (index, peer) in (net?.peers ?? []).enumerated() {
+                group.addTask {
+                    let (answer, silence) = await reachPeer(peer, "/hello", caller: caller, env: env)
+                    let port = caller.portOf(peer)
+                    func listed(_ state: String, _ other: Int?? = nil, program: Bool? = nil) -> (Int, PeerState) {
+                        (index, PeerState(
+                            mac: peer.mac, ip: peer.ip, port: port, state: state, otherProtocol: other,
+                            programOnUpMac: program,
+                        ))
+                    }
+                    // An HTTP answer comes from another program, never from a firewall, which closes the connection.
+                    let program = if case .notANode(http: true) = answer {
+                        true
+                    } else {
+                        false
+                    }
+                    if silence == .blocked {
+                        return program ? listed("not-a-node", program: true) : listed("blocked")
+                    }
+                    switch answer {
+                    case let .otherProtocol(number): return listed("other-protocol", .some(number))
+                    case .answer: return listed("same-protocol")
+                    case .denied: return listed("denied")
+                    case .refused: return listed("refused")
+                    case .timeout: return listed("timeout")
+                    case .notANode: return listed("not-a-node")
+                    }
+                }
+            }
+            return await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+    }
+
+    /// From `init --peer-port`, for a Mac whose node cannot tell this one its port, as every port it could tell from is taken on this Mac's Tailscale IP (#171). check: only the answer, for `init --dry-run`.
+    func savePeerPort(_ body: Data?) async throws -> (HTTPResponseStatus, any Encodable & Sendable) {
+        let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        guard let port = jsonInt(fields?["port"]), isPort(port) else {
+            return (.badRequest, ["error": "\(jsString(fields?["port"])) is not a port (1-65535)"])
+        }
+        let mac = fields?["mac"]
+        let named = mac as? String
+        guard let peer = await readTailnet(env: env)?.macs.first(where: { $0.mac == named }) else {
+            return (.badRequest, ["error": "Tailscale lists no Mac of your user named \(jsString(mac))"])
+        }
+        let check = (fields?["check"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue }
+        if check != true {
+            try await loop.submit { self.keepPeerPort(peer.ip, port) }.get()
+        }
+        return (.ok, [String: String]())
+    }
 }

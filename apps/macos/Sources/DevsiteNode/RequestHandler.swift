@@ -1,4 +1,4 @@
-// One connection to the node on 127.0.0.1: requests for a project's host go to its dev server, requests to the node's own address go to the API, and any other host gets a 421.
+// One connection to the node on 127.0.0.1: requests for a project's host go to its dev server, or to the Mac where it is live, requests to the node's own address go to the API, and any other host gets a 421.
 import NIOCore
 import NIOHTTP1
 import NIOPosix
@@ -8,7 +8,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     typealias OutboundIn = HTTPServerResponsePart
     typealias OutboundOut = HTTPServerResponsePart
 
-    private enum Mode {
+    enum Mode {
         case idle
         /// An API request, its body read in full before the answer.
         case api(HTTPRequestHead, ByteBuffer, tooLarge: Bool)
@@ -17,10 +17,12 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         case draining(keepAlive: Bool)
         /// An answer waits on a lookup, or the connection becomes a tunnel: no part read now changes it.
         case waiting
+        /// The Mac where the name is live is looked for: the request's parts wait for the relay.
+        case finding([HTTPServerRequestPart])
     }
 
     let core: NodeCore
-    private var mode = Mode.idle {
+    var mode = Mode.idle {
         didSet {
             if case .proxy = mode {} else {
                 resumeRead()
@@ -43,14 +45,17 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     func read(context: ChannelHandlerContext) {
-        if case let .proxy(exchange) = mode, !exchange.devServerIsWritable {
+        if case let .proxy(exchange) = mode, !exchange.upstreamIsWritable {
+            readPending = true
+        } else if case .finding = mode {
+            // The request's body waits in the browser until the Mac where the name is live is found.
             readPending = true
         } else {
             context.read()
         }
     }
 
-    private func resumeRead() {
+    func resumeRead() {
         guard readPending else { return }
         readPending = false
         context?.read()
@@ -106,6 +111,9 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
             }
         case let .proxy(exchange):
             exchange.sendUp(.body(.byteBuffer(chunk)))
+        case var .finding(held):
+            held.append(.body(chunk))
+            mode = .finding(held)
         default:
             break
         }
@@ -120,6 +128,9 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
             exchange.sendUp(.end(nil))
         case let .draining(keepAlive):
             finish(context: context, keepAlive: keepAlive)
+        case var .finding(held):
+            held.append(.end(nil))
+            mode = .finding(held)
         default:
             break
         }
@@ -146,7 +157,10 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
             return upgrade(context: context, head: head, name: name)
         }
         if let name {
-            return proxy(context: context, head: head, name: name)
+            if let project = core.state.projects[name], project.live {
+                return proxy(context: context, head: head, name: name, port: project.port)
+            }
+            return relay(context: context, head: head, name: name)
         }
         if isApi(head) {
             mode = .api(head, context.channel.allocator.buffer(capacity: 0), tooLarge: false)
@@ -192,13 +206,16 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         answered(context: context, keepAlive: request.isKeepAlive)
     }
 
-    private func respondOffline(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
-        let (offline, page) = core.offlineResponse(host: head.headers.first(name: "host") ?? "", name: name)
+    func respondOffline(
+        context: ChannelHandlerContext, head: HTTPRequestHead, name: String, others: [PeerRecord],
+    ) {
+        let host = head.headers.first(name: "host") ?? ""
+        let (offline, page) = core.offlineResponse(host: host, name: name, others: others)
         respond(context: context, head: head, status: offline.status, headers: offline.headers, body: page)
     }
 
     /// The answer went out: the connection takes the next request once this one is read in full.
-    private func answered(context: ChannelHandlerContext, keepAlive: Bool) {
+    func answered(context: ChannelHandlerContext, keepAlive: Bool) {
         if requestEnded {
             finish(context: context, keepAlive: keepAlive)
         } else {
@@ -214,33 +231,42 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         }
     }
 
-    private func proxy(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
-        guard let project = core.state.projects[name], project.live else {
-            return respondOffline(context: context, head: head, name: name)
-        }
-        let exchange = Exchange(core: core, port: project.port, request: head,
-                                downstream: context)
-        { [weak self] outcome in
+    private func proxy(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, port: Int) {
+        let loop = core.loop
+        let exchange = Exchange(core: core, request: head, downstream: context, extraHeaders: [:]) {
+            ClientBootstrap(group: loop)
+                .channelInitializer { channel in
+                    channel.eventLoop
+                        .makeCompletedFuture { try channel.pipeline.syncOperations.addHTTPClientHandlers() }
+                }
+                .connect(host: "127.0.0.1", port: port)
+        } onOutcome: { [weak self] outcome in
             guard let self else { return }
             switch outcome {
             case .done:
                 answered(context: context, keepAlive: head.isKeepAlive)
             case .unreachable:
-                core.markNotLive(name, port: project.port)
-                respondOffline(context: context, head: head, name: name)
+                core.markNotLive(name, port: port)
+                respondOffline(context: context, head: head, name: name, others: [])
             case .broken:
                 context.close(promise: nil)
             }
         }
-        exchange.onDevServerWritable = { [weak self] in self?.resumeRead() }
+        start(exchange)
+    }
+
+    func start(_ exchange: Exchange) {
+        exchange.onUpstreamWritable = { [weak self] in self?.resumeRead() }
         mode = .proxy(exchange)
         exchange.start()
     }
+}
 
-    /// HMR: Vite's WebSocket goes through as raw bytes once the upgrade request reaches the dev server.
+extension RequestHandler {
+    /// HMR: Vite's WebSocket goes through as raw bytes once the upgrade request reaches the dev server, here or on the Mac where the name is live.
     private func upgrade(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
         guard let project = core.state.projects[name], project.live else {
-            return refuseUpgrade(context: context)
+            return relayUpgrade(context: context, head: head, name: name)
         }
         ClientBootstrap(group: core.loop).connect(host: "127.0.0.1", port: project.port).assumeIsolated()
             .whenComplete { result in
@@ -254,14 +280,13 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
                     context.close(promise: nil)
                 case let .success(upstream):
                     guard context.channel.isActive else { return upstream.close(promise: nil) }
-                    upstream.writeAndFlush(upstream.allocator.buffer(string: requestHead(head)), promise: nil)
-                    self.splice(context: context, upstream: upstream)
+                    self.splice(context: context, upstream: upstream, first: requestHead(head))
                 }
             }
     }
 
     /// A 503 with no body: a browser shows no text for a refused WebSocket.
-    private func refuseUpgrade(context: ChannelHandlerContext) {
+    func refuseUpgrade(context: ChannelHandlerContext) {
         var headers = HTTPHeaders()
         headers.add(name: "connection", value: "close")
         headers.add(name: "content-length", value: "0")
@@ -273,23 +298,26 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
             .whenComplete { _ in context.close(promise: nil) }
     }
 
-    /// Takes the HTTP handlers off this connection and joins it to the dev server's: from here on, bytes pass both ways untouched. The decoder hands on the bytes it read past the upgrade request.
-    private func splice(context: ChannelHandlerContext, upstream: Channel) {
-        let pipeline = context.pipeline.syncOperations
-        let browserEnd = TunnelEnd()
-        let devServerEnd = TunnelEnd()
-        browserEnd.partner = devServerEnd
-        devServerEnd.partner = browserEnd
-        do {
-            try pipeline.addHandler(browserEnd)
-            try upstream.pipeline.syncOperations.addHandler(devServerEnd)
-            pipeline.removeHandler(context: context, promise: nil)
-            pipeline.removeHandler(name: "errors", promise: nil)
-            pipeline.removeHandler(name: "decoder", promise: nil)
-            pipeline.removeHandler(name: "encoder", promise: nil)
-        } catch {
-            upstream.close(promise: nil)
-            context.close(promise: nil)
+    /// Joins this connection to the upstream's, which may run on another loop: the upstream's end joins first, then the HTTP handlers leave this connection, and from there on bytes pass both ways untouched. The decoder hands on the bytes it read past the upgrade request, after `first`, the request as the upstream reads it.
+    func splice(context: ChannelHandlerContext, upstream: Channel, first: String) {
+        let browserEnd = TunnelEnd(channel: context.channel)
+        let upstreamEnd = TunnelEnd(channel: upstream)
+        browserEnd.partner = upstreamEnd
+        upstreamEnd.partner = browserEnd
+        upstream.writeAndFlush(ByteBuffer(string: first), promise: nil)
+        upstream.pipeline.addHandler(upstreamEnd).hop(to: context.eventLoop).assumeIsolated().whenComplete { added in
+            let pipeline = context.pipeline.syncOperations
+            do {
+                try added.get()
+                try pipeline.addHandler(browserEnd)
+                pipeline.removeHandler(context: context, promise: nil)
+                pipeline.removeHandler(name: "errors", promise: nil)
+                pipeline.removeHandler(name: "decoder", promise: nil)
+                pipeline.removeHandler(name: "encoder", promise: nil)
+            } catch {
+                upstream.close(promise: nil)
+                context.close(promise: nil)
+            }
         }
     }
 }

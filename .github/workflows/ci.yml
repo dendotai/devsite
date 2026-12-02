@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: apps/macos/scripts/test
 
-  # Builds the Swift node, runs SwiftLint's analyzer rules on that build's log, and runs the node and Vite tests on it (`bun run test:swift-node`) until it replaces the TypeScript node in the app (#191).
+  # Builds the Swift node, runs SwiftLint's analyzer rules on that build's log, and runs every test file that starts a node on it (`bun run test:swift-node`) until it replaces the TypeScript node in the app (#191).
   swift-node:
     runs-on: macos-26
     timeout-minutes: 15

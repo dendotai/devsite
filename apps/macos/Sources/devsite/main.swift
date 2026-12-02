@@ -1,4 +1,4 @@
-// devsite node: runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave.
+// devsite node: runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one Mac their shared port for each other.
 import DevsiteNode
 import Foundation
 
@@ -39,12 +39,20 @@ if let portText {
     port = nodePort
 }
 
+let env = ProcessInfo.processInfo.environment
+var peerPort: Int?
+if let peerText = env["DEVSITE_PEER_PORT"] {
+    guard let number = Int(peerText), (1 ... 65535).contains(number) else {
+        fail("DEVSITE_PEER_PORT must be a port number, not \"\(peerText)\"")
+    }
+    peerPort = number
+}
+
 do {
-    let node = try startNode(port: port, env: ProcessInfo.processInfo.environment)
+    let node = try startNode(port: port, peerPort: peerPort, env: env)
     print("devsite node: listening on 127.0.0.1:\(node.port)")
     fflush(stdout)
-    // launchd and the tests stop the node with SIGTERM, whose default action ends it: the state is on disk after each change.
-    try node.wait()
+    node.run()
 } catch NodeError.portTaken {
     fail("devsite node: another process listens on 127.0.0.1:\(port); `lsof -i :\(port)` names it")
 } catch {

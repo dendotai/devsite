@@ -51,7 +51,7 @@ private struct Lenient<Value: Decodable>: Decodable {
     }
 }
 
-/// fallbackPort and peerPorts belong to the peer listeners (#190); the node keeps them as it read them.
+/// fallbackPort: the port the OS last gave this node's listener for other Macs, which it asks for again first. peerPorts: the port each other Mac's node told, by that Mac's Tailscale IP.
 struct NodeState: Codable {
     var projects: [String: Project] = [:]
     var fallbackPort: Int?
