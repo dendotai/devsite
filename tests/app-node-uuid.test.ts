@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { giveOwnUuid } from "../app/node-uuid";
+import { giveOwnUuid } from "../apps/macos/node-uuid";
 
 const LC_SEGMENT_64 = 0x19;
 const LC_UUID = 0x1b;

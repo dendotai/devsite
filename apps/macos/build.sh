@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Builds dist/devsite.app for Apple Silicon, at the version in package.json, in the layout the real-Mac check settled (#177).
-# Usage: app/build.sh [<signing identity>]. With no identity the app is signed ad hoc, which runs on this Mac only. SIGNING_KEYCHAIN names the keychain that holds the identity.
+# Builds dist/devsite.app for Apple Silicon, at the version in packages/devsite/package.json, in the layout the real-Mac check settled (#177).
+# Usage: apps/macos/build.sh [<signing identity>]. With no identity the app is signed ad hoc, which runs on this Mac only. SIGNING_KEYCHAIN names the keychain that holds the identity.
 set -euo pipefail
 
 identity=${1:--}
-root=$(cd "$(dirname "$0")/.." && pwd)
-src=$root/app
+root=$(cd "$(dirname "$0")/../.." && pwd)
+src=$root/apps/macos
+pkg=$root/packages/devsite
 app=$root/dist/devsite.app
-version=$(jq -r .version "$root/package.json")
+version=$(jq -r .version "$pkg/package.json")
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchAgents"
 
 # The firewall prompt names the node's file, so the node is the one named devsite.
-bun build --compile --target=bun-darwin-arm64 "$root/src/cli.ts" --outfile "$app/Contents/MacOS/devsite"
+bun build --compile --target=bun-darwin-arm64 "$pkg/src/cli.ts" --outfile "$app/Contents/MacOS/devsite"
 bun "$src/node-uuid.ts" "$app/Contents/MacOS/devsite"
 
 swiftc -O -target arm64-apple-macos13 "$src/launcher.swift" -o "$app/Contents/MacOS/devsite-app"

@@ -24,6 +24,6 @@ export function giveOwnUuid(file: Uint8Array): Uint8Array {
 
 if (import.meta.main) {
   const path = process.argv[2];
-  if (!path) throw new Error("usage: bun app/node-uuid.ts <compiled node>");
+  if (!path) throw new Error("usage: bun apps/macos/node-uuid.ts <compiled node>");
   writeFileSync(path, giveOwnUuid(readFileSync(path)));
 }

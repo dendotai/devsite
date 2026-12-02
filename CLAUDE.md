@@ -4,9 +4,13 @@
 
 Feature branches merge into `dev` via PR. `main` follows `dev`; keep them close.
 
+## Layout
+
+A bun workspace in Stack's layout. `packages/devsite` is the npm package `@den-ai/devsite` (`src/`, `tests/`, `assets/`, and the `package.json` with the publish fields). `apps/macos` holds devsite.app's sources and has no `package.json`; `build:app` builds the app into `dist/devsite.app`. The root `build`, `typecheck`, and `test` scripts run each workspace's script with `bun --filter '*'`, and the root `typecheck` then checks the root `tests/` and `apps/macos` (`tsconfig.json`, on the shared `tsconfig.base.json`); `lint` runs Biome over the whole repo and then any workspace `lint` script, `format` runs Biome, and `test:root` runs the root `tests/` and `maintenance/` tests.
+
 ## Releases
 
-The full process lives in `RELEASING.md`. Agent essentials: commit prefixes decide the published version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE:` footer or `!` → major; other prefixes release nothing). A release PR (`dev` → `main`) is titled `Release TBD` with a `## What's Changed` commit list; the publish run retitles it to the released version. Merge release PRs with a merge commit, never squash. `package.json` stays at `0.0.0` — never bump it by hand and never push a `v*` tag by hand.
+The full process lives in `RELEASING.md`. Agent essentials: commit prefixes decide the published version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE:` footer or `!` → major; other prefixes release nothing). A release PR (`dev` → `main`) is titled `Release TBD` with a `## What's Changed` commit list; the publish run retitles it to the released version. Merge release PRs with a merge commit, never squash. `packages/devsite/package.json` stays at `0.0.0` — never bump it by hand and never push a `v*` tag by hand.
 
 ## Git hooks
 

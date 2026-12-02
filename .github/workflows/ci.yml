@@ -30,19 +30,19 @@ jobs:
       - run: bun run typecheck
       - run: bun run lint
       # The reload test adapts devsite's Caddyfile with a real caddy binary.
-      - run: gh release download "$(cat tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_linux_amd64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_linux_amd64.tar.gz -C /usr/local/bin caddy
+      - run: gh release download "$(cat packages/devsite/tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_linux_amd64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_linux_amd64.tar.gz -C /usr/local/bin caddy
         env:
           GH_TOKEN: ${{ github.token }}
       # The dnsmasq watcher tests run devsite's zsh script, and Ubuntu's runner image has no zsh.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
-      - run: bun test
+      - run: bun run test
       # The published CLI must run under plain Node 22 (engines.node is >=22), not just under bun — build it and smoke-run the artifact.
       # One node version on purpose: only fs.glob is version-sensitive today. If the CLI grows more node-API surface, promote this to a small matrix (floor + current, e.g. [22, 24]).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.23.5
       - run: bun run build
-      - run: node dist/cli.js --help
+      - run: node packages/devsite/dist/cli.js --help
 
   # Builds devsite.app with an ad hoc signature and runs the node and relay tests on the node inside it, so a broken app build fails its own PR and not the release. The relay tests' HMR upgrade proves the bun that compiles the node answers WebSocket upgrades.
   app:
@@ -54,6 +54,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build:app
       - run: bun test tests/node.test.ts tests/relay.test.ts
+        working-directory: packages/devsite
         env:
           DEVSITE_TEST_NODE: ${{ github.workspace }}/dist/devsite.app/Contents/MacOS/devsite
 
@@ -71,7 +72,7 @@ jobs:
           fetch-depth: 0 # semantic-release reads every tag and commit since the last release
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: package.json # `devEngines.runtime`, the Node publish.yml runs
+          node-version-file: packages/devsite/package.json # `devEngines.runtime`, the Node publish.yml runs
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       # The release config's preset (conventional-changelog-conventionalcommits) loads from the repo's node_modules.
       - run: bun install --frozen-lockfile
