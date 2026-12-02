@@ -103,8 +103,8 @@ extension RequestHandler {
     }
 
     private func status(context: ChannelHandlerContext, head: HTTPRequestHead) {
-        let checks = core.state.projects.keys.map { core.checkLive($0) }
         let core = core
+        let checks = core.state.projects.keys.map { core.checkLive($0) }
         let promise = core.loop.makePromise(of: (RouteState, Bool?).self)
         promise.completeWithTask { await (core.mainMac.current, core.answersOnTailnet()) }
         EventLoopFuture.andAllComplete(checks, on: core.loop).and(promise.futureResult).assumeIsolated()
