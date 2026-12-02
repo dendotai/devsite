@@ -44,6 +44,20 @@ jobs:
       - run: bun run build
       - run: node packages/devsite/dist/cli.js --help
 
+  # Builds devsite.app with an ad hoc signature and runs the node and relay tests on the node inside it, so a broken app build fails its own PR and not the release. The relay tests' HMR upgrade proves the bun that compiles the node answers WebSocket upgrades.
+  app:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun run build:app
+      - run: bun test tests/node.test.ts tests/relay.test.ts
+        working-directory: packages/devsite
+        env:
+          DEVSITE_TEST_NODE: ${{ github.workspace }}/dist/devsite.app/Contents/MacOS/devsite
+
   # Runs publish.yml's semantic-release version in dry-run mode, so a version that cannot load the release config or its plugins fails its own PR instead of the next release on main.
   semantic-release-dry-run:
     if: github.event_name == 'pull_request'
