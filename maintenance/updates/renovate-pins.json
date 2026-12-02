@@ -1,5 +1,5 @@
 [
-  { "file": "tests/CADDY_VERSION", "depName": "caddy" },
+  { "file": "packages/devsite/tests/CADDY_VERSION", "depName": "caddy" },
   { "file": ".github/workflows/ci.yml", "depName": "semantic-release" },
   { "file": ".github/workflows/publish.yml", "depName": "semantic-release" },
   { "file": "RELEASING.md", "depName": "semantic-release" }
