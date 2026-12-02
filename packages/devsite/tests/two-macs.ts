@@ -1,7 +1,7 @@
 // Nodes on two Macs of one tailnet (#66), as two real nodes on loopback: this Mac's Tailscale IP is 127.0.0.1 and the other Mac's is ::1, both on one peer port, as every Mac uses one fixed port. The fake tailscale gives each node its own `status --json` and `whois --json` answers.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createNetServer } from "node:net";
+import { connect, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fallbackPorts } from "../src/node/tailnet";
@@ -47,10 +47,23 @@ const isFree = (port: number, host: string) =>
     s.listen(port, host, () => s.close(() => resolve(true)));
   });
 
+// Under `bun test --parallel`, each worker (BUN_TEST_WORKER_ID, from 1) picks from its own slice of the range, so two workers never pick one port between the check and the listen. A Mac with more than 16 workers shares slices.
+const RANGE_START = 20_000;
+const RANGE_SIZE = 12_000;
+const WORKER_SLICES = 16;
+const workerId = Number(process.env.BUN_TEST_WORKER_ID) || 0;
+const [sliceStart, sliceSize] =
+  workerId === 0
+    ? [RANGE_START, RANGE_SIZE]
+    : [
+        RANGE_START + ((workerId - 1) % WORKER_SLICES) * (RANGE_SIZE / WORKER_SLICES),
+        RANGE_SIZE / WORKER_SLICES,
+      ];
+
 // A port free on both loopback addresses, for a port every Mac shares, with its fallback ports free too. It lies below the ephemeral range of macOS (49152 up) and of Linux (32768 up), as the node's peer port (NODE_PORT) does: the OS gives a port 0 server or an outgoing connection a port from that range, so a port there can be taken between this check and the listen.
 export async function freePort(): Promise<number> {
   for (;;) {
-    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const port = sliceStart + Math.floor(Math.random() * (sliceSize - fallbackPorts(0).length));
     const ports = [port, ...fallbackPorts(port)];
     const free = await Promise.all(
       ports.flatMap((p) => [isFree(p, "127.0.0.1"), isFree(p, "::1")]),
@@ -107,12 +120,16 @@ export async function blockPorts(port: number, ip: string) {
   return () => Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
 }
 
-// Whether nothing listens on the port at ip.
+// Whether nothing listens on the port at ip. A TCP connect, as a fetch can reuse a connection the server kept after it stopped listening (#162).
 export const refused = (port: number, ip: string) =>
-  fetch(`http://${ip.includes(":") ? `[${ip}]` : ip}:${port}/hello`).then(
-    () => false,
-    () => true,
-  );
+  new Promise<boolean>((resolve) => {
+    const socket = connect(port, ip);
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(false);
+    });
+    socket.once("error", () => resolve(true));
+  });
 
 // This Mac's node and the other Mac's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other Mac's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this Mac's node's home, for a state file the test wrote. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two Macs that are up.
 export async function twoMacs(
