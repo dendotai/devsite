@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json";
 import {
+  nodeCommand,
   register,
   startDevServer,
   startedByAgent,
@@ -342,11 +343,11 @@ test("a dev server that resets mid-response leaves the node running", async () =
 
 test("a second node on a taken port exits 1 with a devsite message, not a stack", async () => {
   const node = await startTestNode();
-  const r = spawnSync(
-    process.execPath,
-    [join(import.meta.dir, "..", "src", "cli.ts"), "node", "--port", String(node.port)],
-    { encoding: "utf8", env: { ...process.env, DEVSITE_USER_HOME: node.home } },
-  );
+  const [program, args] = nodeCommand(String(node.port));
+  const r = spawnSync(program, args, {
+    encoding: "utf8",
+    env: { ...process.env, DEVSITE_USER_HOME: node.home },
+  });
   expect(r.status).toBe(1);
   expect(r.stderr).toBe(
     `devsite node: another process listens on 127.0.0.1:${node.port}; \`lsof -i :${node.port}\` names it\n`,

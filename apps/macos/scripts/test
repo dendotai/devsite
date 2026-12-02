@@ -1,3 +1,6 @@
 #!/bin/sh
-# The Swift node's Swift Testing tests, for the root `bun run test`.
-exec swift test --package-path "$(dirname "$0")/.."
+# The Swift node's Swift Testing tests, for the root `bun run test`. The build first, because the npm package's node tests that run next start the node it builds.
+set -e
+cd "$(dirname "$0")/.."
+swift build
+exec swift test

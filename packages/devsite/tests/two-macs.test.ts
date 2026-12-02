@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createServer, type Socket } from "node:net";
-import { refused } from "./two-macs";
+import { fallbackPorts } from "../src/node/tailnet";
+import { freePort, refused } from "./two-macs";
 
 // A net server keeps its open connections after close(), as the node's fallback listener does (#162).
 test("refused sees a closed listener, though a connection from an earlier check stays open", async () => {
@@ -20,5 +21,19 @@ test("refused sees a closed listener, though a connection from an earlier check 
   } finally {
     server.close();
     for (const s of sockets) s.destroy();
+  }
+});
+
+// Two picks never share a port or a fallback port (#191: the relay tests failed when they did).
+test("freePort never gives a port, or a fallback port, that it gave just before", async () => {
+  const draws = [0.5, 0.5, 0.2];
+  const random = spyOn(Math, "random").mockImplementation(() => draws.shift() ?? 0.8);
+  try {
+    const first = await freePort();
+    const second = await freePort();
+    expect([second, ...fallbackPorts(second)]).not.toContain(first);
+    expect([first, ...fallbackPorts(first)]).not.toContain(second);
+  } finally {
+    random.mockRestore();
   }
 });

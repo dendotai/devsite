@@ -60,15 +60,23 @@ const [sliceStart, sliceSize] =
         RANGE_SIZE / WORKER_SLICES,
       ];
 
+// A test picks its ports before anything listens on them (the relay tests pick the other Mac's Caddy port before the nodes start), so a port given out still looks free: the recent picks stay out of the next ones.
+const RECENT_PICKS_KEPT = 32;
+let recentPicks = new Set<number>();
+
 // A port free on both loopback addresses, for a port every Mac shares, with its fallback ports free too. It lies below the ephemeral range of macOS (49152 up) and of Linux (32768 up), as the node's peer port (NODE_PORT) does: the OS gives a port 0 server or an outgoing connection a port from that range, so a port there can be taken between this check and the listen.
 export async function freePort(): Promise<number> {
   for (;;) {
     const port = sliceStart + Math.floor(Math.random() * (sliceSize - fallbackPorts(0).length));
     const ports = [port, ...fallbackPorts(port)];
+    if (ports.some((p) => recentPicks.has(p))) continue;
     const free = await Promise.all(
       ports.flatMap((p) => [isFree(p, "127.0.0.1"), isFree(p, "::1")]),
     );
-    if (free.every(Boolean)) return port;
+    if (free.every(Boolean)) {
+      recentPicks = new Set([...recentPicks, ...ports].slice(-RECENT_PICKS_KEPT * ports.length));
+      return port;
+    }
   }
 }
 
@@ -131,7 +139,7 @@ export const refused = (port: number, ip: string) =>
     socket.once("error", () => resolve(true));
   });
 
-// This Mac's node and the other Mac's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other Mac's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this Mac's node's home, for a state file the test wrote. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two Macs that are up.
+// This Mac's node and the other Mac's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other Mac's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this Mac's node's home, for a state file the test wrote. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two Macs that are up. beforeThere: what the test waits for before the other Mac's node starts, for a Mac that starts later.
 export async function twoMacs(
   opts: {
     otherSeesCaller?: number;
@@ -140,6 +148,7 @@ export async function twoMacs(
     peerPort?: number;
     up?: boolean;
     hereHome?: string;
+    beforeThere?: () => Promise<unknown>;
   } = {},
 ) {
   const peerPort = opts.peerPort ?? (await freePort());
@@ -152,6 +161,7 @@ export async function twoMacs(
       pongs: opts.up ? [OTHER_MAC.ip] : [],
     },
   });
+  await opts.beforeThere?.();
   const there = await startTestNode(undefined, {
     peerPort,
     env: opts.thereEnv,

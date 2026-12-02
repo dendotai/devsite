@@ -1,13 +1,28 @@
 // A real node in its own process, on a scratch home and a free loopback port, plus small local HTTP servers that stand in for dev servers.
 import { afterEach } from "bun:test";
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+// apps/macos/scripts/test builds it, so the root `bun run test` starts the node it just built.
+const SWIFT_NODE = join(import.meta.dir, "../../../apps/macos/.build/debug/devsite");
+
+// The program and arguments that start a node on the port: DEVSITE_TEST_NODE when set (CI's `app` job names the node in the built app), the Swift node on a Mac, and the TypeScript node elsewhere, as the Swift node runs only on macOS.
+export function nodeCommand(port: string): [string, string[]] {
+  const node = ["node", "--port", port];
+  if (process.env.DEVSITE_TEST_NODE) return [process.env.DEVSITE_TEST_NODE, node];
+  if (process.platform !== "darwin") return [process.execPath, [CLI, ...node]];
+  if (!existsSync(SWIFT_NODE)) {
+    throw new Error(
+      `no Swift node at ${SWIFT_NODE}: run \`swift build --package-path apps/macos\``,
+    );
+  }
+  return [SWIFT_NODE, node];
+}
 
 // pause: SIGSTOP, as a Mac that hangs or loses its network: its sockets stay open and it sends nothing. resume: SIGCONT, as that Mac coming back.
 export type TestNode = {
@@ -79,11 +94,8 @@ export async function startTestNode(
     }
     for (const ip of tailnet.pongs ?? []) writeFileSync(join(answers, `pong-${ip}`), "");
   }
-  // DEVSITE_TEST_NODE names a compiled node to test in place of the source: the release runs these tests on the node in the built app.
-  const [program, args] = process.env.DEVSITE_TEST_NODE
-    ? [process.env.DEVSITE_TEST_NODE, []]
-    : [process.execPath, [CLI]];
-  const child = spawn(program, [...args, "node", "--port", "0"], {
+  const [program, args] = nodeCommand("0");
+  const child = spawn(program, args, {
     env: {
       ...process.env,
       DEVSITE_USER_HOME: home,
