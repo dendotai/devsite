@@ -27,6 +27,6 @@ The root commands reach these scripts through `apps/macos/scripts/lint` and `app
 - The style opt-in rules and the other idiomatic opt-in rules stay off: they repeat or contradict SwiftFormat and fix no bug.
 - `opening_brace` is off and `trailing_comma` takes `mandatory_comma: true`, so SwiftFormat owns braces and commas.
 - `line_length` ignores comments, because a comment paragraph is one line.
-- `identifier_name` allows `x`, `y`, `i` and `id`.
+- `identifier_name` allows `x`, `y`, `i`, `id`, and `ip`, the name the peer protocol's JSON gives a Tailscale IP.
 - `lint-swift.sh` runs SwiftLint with `--strict`, so a warning fails it.
 - A finding that is safe where it stands, as a force unwrap that cannot fail, carries `// swiftlint:disable:next <rule>` with its reason.

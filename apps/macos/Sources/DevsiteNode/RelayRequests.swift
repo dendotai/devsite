@@ -1,0 +1,97 @@
+// The requests for a name not live on this Mac: each goes to the Mac where the name is live, through that Mac's Caddy (the relay, src/node/relay.ts).
+import NIOCore
+import NIOHTTP1
+
+extension RequestHandler {
+    /// A name not live here: a relayed request is served from this Mac's projects only; any other goes to the Mac where the name is live, found before the request's body is read.
+    func relay(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
+        if head.headers.contains(name: relayedHeader) {
+            return respondOffline(context: context, head: head, name: name, others: [])
+        }
+        mode = .finding([])
+        let core = core
+        let promise = core.loop.makePromise(of: (live: Peer?, records: [PeerRecord]).self)
+        promise.completeWithTask { await core.findLive(name) }
+        promise.futureResult.assumeIsolated().whenSuccess { found in
+            guard context.channel.isActive else { return }
+            guard let peer = found.live else {
+                return self.respondOffline(context: context, head: head, name: name, others: found.records)
+            }
+            self.relay(context: context, head: head, name: name, to: peer)
+        }
+    }
+
+    func relay(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, to peer: Peer) {
+        let (core, relay) = (core, core.relay)
+        let host = head.headers.first(name: "host") ?? ""
+        let exchange = Exchange(
+            core: core, request: head, downstream: context, extraHeaders: [relayedHeader: "1"],
+        ) {
+            let promise = core.loop.makePromise(of: Channel.self)
+            promise.completeWithTask { try await relay.open(to: peer, host: host, http: true).get() }
+            return promise.futureResult
+        } onOutcome: { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .done:
+                answered(context: context, keepAlive: head.isKeepAlive)
+            case let .unreachable(error):
+                core.forgetLive(name)
+                let text = relay.explain(error as? RelayFailure ?? .unreachable, host: host, peer: peer)
+                respond(
+                    context: context, head: head, status: .badGateway,
+                    headers: ["content-type": "text/plain; charset=utf-8", "cache-control": "no-store"], body: text,
+                )
+            case .broken:
+                context.close(promise: nil)
+            }
+        }
+        relay.track(exchange, ip: peer.ip)
+        exchange.onSettled = { relay.settled(exchange, ip: peer.ip) }
+        exchange.reuse = { relay.keep($0, peer: peer, host: host) }
+        let held = if case let .finding(held) = mode {
+            held
+        } else {
+            [HTTPServerRequestPart]()
+        }
+        start(exchange)
+        resumeRead()
+        // Parts read while the Mac was looked for.
+        for part in held {
+            switch part {
+            case let .body(chunk): exchange.sendUp(.body(.byteBuffer(chunk)))
+            case .end: exchange.sendUp(.end(nil))
+            case .head: break
+            }
+        }
+    }
+
+    func relayUpgrade(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
+        if head.headers.contains(name: relayedHeader) {
+            return refuseUpgrade(context: context)
+        }
+        let core = core
+        let host = head.headers.first(name: "host") ?? ""
+        let promise = core.loop.makePromise(of: Result<(Channel, Peer), RelayFailure>?.self)
+        promise.completeWithTask {
+            guard let peer = await core.findLive(name).live else { return nil }
+            return await core.relay.open(to: peer, host: host, http: false).map { ($0, peer) }.mapError { failure in
+                // A browser shows no text for a refused WebSocket, so the reason goes to the log.
+                logError(core.relay.explain(failure, host: host, peer: peer).trimmingCharacters(in: .newlines))
+                return failure
+            }
+        }
+        promise.futureResult.assumeIsolated().whenSuccess { opened in
+            guard case let .success((upstream, _)) = opened else {
+                if case .failure = opened {
+                    core.forgetLive(name)
+                }
+                return self.refuseUpgrade(context: context)
+            }
+            guard context.channel.isActive else { return upstream.close(promise: nil) }
+            var relayed = head
+            relayed.headers.add(name: relayedHeader, value: "1")
+            self.splice(context: context, upstream: upstream, first: requestHead(relayed))
+        }
+    }
+}

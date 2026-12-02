@@ -92,7 +92,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: apps/macos/scripts/test
 
-  # Builds the Swift node, runs SwiftLint's analyzer rules on that build's log, and runs the node and Vite tests on it (`bun run test:swift-node`) until it replaces the TypeScript node in the app (#191).
+  # Builds the Swift node, runs SwiftLint's analyzer rules on that build's log, and runs every test file that starts a node on it (`bun run test:swift-node`) until it replaces the TypeScript node in the app (#191).
   swift-node:
     runs-on: macos-26
     timeout-minutes: 15
@@ -108,6 +108,10 @@ jobs:
       # -v logs each compiler call, which the analyzer runs again; a first build in a fresh checkout compiles every file.
       - run: swift build --package-path apps/macos -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/swift-build.log"; exit 1; }
       - run: maintenance/code-style/analyze-swift.sh "$RUNNER_TEMP/swift-build.log"
+      # The doctor tests adapt devsite's Caddyfile with a real caddy binary.
+      - run: gh release download "$(cat packages/devsite/tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_mac_arm64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_mac_arm64.tar.gz -C /usr/local/bin caddy
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: bun run test:swift-node
 
   # Runs publish.yml's semantic-release version in dry-run mode, so a version that cannot load the release config or its plugins fails its own PR instead of the next release on main.

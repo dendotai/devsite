@@ -1,0 +1,301 @@
+// The other Macs' nodes (#66, src/node/server.ts): the listeners on this Mac's Tailscale IPs, the routes other nodes call there, and the asks this node sends them.
+import Foundation
+import NIOConcurrencyHelpers
+import NIOCore
+import NIOHTTP1
+import NIOPosix
+
+/// What a node tells another node about one of its projects; folder, and the folder in startLine, start with `~` for a path in its home. project, lastUsed and startLine are absent from an older node.
+struct PeerProject: Codable, Sendable {
+    let folder: String
+    let live: Bool
+    let project: String?
+    let lastUsed: String?
+    let startLine: String?
+
+    init(folder: String, live: Bool, project: String?, lastUsed: String?, startLine: String?) {
+        self.folder = folder
+        self.live = live
+        self.project = project
+        self.lastUsed = lastUsed
+        self.startLine = startLine
+    }
+
+    init?(json: [String: Any]?) {
+        guard let sent = json?["project"] as? [String: Any], let sentFolder = sent["folder"] as? String,
+              let sentLive = sent["live"] as? NSNumber, CFGetTypeID(sentLive) == CFBooleanGetTypeID()
+        else { return nil }
+        self.init(
+            folder: sentFolder, live: sentLive.boolValue, project: sent["project"] as? String,
+            lastUsed: sent["lastUsed"] as? String,
+            startLine: sent["startLine"] as? String,
+        )
+    }
+}
+
+struct PeerRecord: Sendable {
+    let peer: Peer
+    let project: PeerProject
+}
+
+/// One per Tailscale IP of this Mac: the address the node listens on for other Macs, with the error code while another program holds the port, and the fallback address it listens on meanwhile.
+struct TailnetListener: Encodable {
+    let address: String
+    let error: String?
+    let fallback: String?
+}
+
+/// A listener for the other nodes on one Tailscale IP, and the connections it took, which a stop closes too.
+final class PeerListener: Sendable {
+    let channel: Channel
+    let port: Int
+    let children: NIOLockedValueBox<[ObjectIdentifier: Channel]>
+
+    init(channel: Channel, port: Int, children: NIOLockedValueBox<[ObjectIdentifier: Channel]>) {
+        self.channel = channel
+        self.port = port
+        self.children = children
+    }
+
+    func stop() {
+        channel.close(promise: nil)
+        for child in children.withLockedValue({ Array($0.values) }) {
+            child.close(promise: nil)
+        }
+    }
+}
+
+/// A live name found on another Mac is kept this long, so a page's many requests do not each ask every Mac; a name live on no Mac is asked again at the next request, so a dev server started on any Mac opens at once.
+private let livePeerSeconds = 5.0
+
+private func errorCode(_ error: Error) -> String {
+    switch (error as? IOError)?.errnoCode {
+    case EADDRINUSE: "EADDRINUSE"
+    case EADDRNOTAVAIL: "EADDRNOTAVAIL"
+    case EACCES: "EACCES"
+    case EPERM: "EPERM"
+    case EINVAL: "EINVAL"
+    default: "error"
+    }
+}
+
+extension NodeCore {
+    var tailnet: Tailnet? {
+        tailnetBox.withLockedValue { $0 }
+    }
+
+    /// Each other Mac's record of a name, until one says it is live: the relay needs no more, and a Mac that sleeps costs no wait then.
+    func askPeersUntilLive(_ name: String, _ peers: [Peer]) async -> (live: PeerRecord?, records: [PeerRecord]) {
+        guard !peers.isEmpty else { return (nil, []) }
+        let caller = caller
+        return await withCheckedContinuation { continuation in
+            let tally = NIOLockedValueBox((left: peers.count, records: [PeerRecord](), done: false))
+            for peer in peers {
+                Task {
+                    let answer = await caller.ask(peer, "/projects/\(name)")
+                    let record = PeerProject(json: answer.json).map { PeerRecord(peer: peer, project: $0) }
+                    let result: (PeerRecord?, [PeerRecord])? = tally.withLockedValue { tally in
+                        if let record {
+                            tally.records.append(record)
+                        }
+                        tally.left -= 1
+                        guard !tally.done else { return nil }
+                        if let record, record.project.live {
+                            tally.done = true
+                            return (record, tally.records)
+                        }
+                        guard tally.left == 0 else { return nil }
+                        tally.done = true
+                        return (nil, tally.records)
+                    }
+                    if let result {
+                        continuation.resume(returning: result)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The Mac a request for a name not live here goes to; the peer list is the last refresh's, as this runs for each request of a page.
+    func findLive(_ name: String) async -> (live: Peer?, records: [PeerRecord]) {
+        if let kept = livePeers.withLockedValue({ $0[name] }), kept.until > Date() {
+            return (kept.peer, [])
+        }
+        let (live, records) = await askPeersUntilLive(name, tailnet?.peers ?? [])
+        guard let live else { return (nil, records) }
+        livePeers.withLockedValue { $0[name] = (live.peer, Date().addingTimeInterval(livePeerSeconds)) }
+        return (live.peer, records)
+    }
+
+    func forgetLive(_ name: String) {
+        livePeers.withLockedValue { $0[name] = nil }
+    }
+
+    /// The name alone decides, so two repos with one devSite name meet the same refusal as one repo on two Macs.
+    func liveElsewhere(_ name: String) async -> String? {
+        guard let fresh = await readTailnet(env: env),
+              let live = await askPeersUntilLive(name, fresh.peers).live else { return nil }
+        return "\(name).internal runs on \(live.peer.mac) from \(live.project.folder)"
+    }
+
+    /// A port another Mac's node listens on, by that Mac's IP; that Mac's peer port deletes the saved one. On the loop.
+    func keepPeerPort(_ ip: String, _ port: Int) {
+        let kept: Int? = port == caller.peersAt ? nil : port
+        let changed = peerPorts.withLockedValue { ports in
+            guard ports[ip] != kept else { return false }
+            ports[ip] = kept
+            return true
+        }
+        if changed {
+            save()
+        }
+    }
+
+    // MARK: The listeners on the Tailscale IPs
+
+    private func bindPeer(_ ip: String, _ port: Int) async throws -> PeerListener {
+        let address = try SocketAddress(ipAddress: ip, port: port)
+        let children = NIOLockedValueBox<[ObjectIdentifier: Channel]>([:])
+        let channel = try await ServerBootstrap(group: loop)
+            .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
+            .childChannelInitializer { channel in
+                children.withLockedValue { $0[ObjectIdentifier(channel)] = channel }
+                channel.closeFuture.whenComplete { _ in
+                    children.withLockedValue { $0[ObjectIdentifier(channel)] = nil }
+                }
+                return channel.eventLoop.makeCompletedFuture {
+                    let ops = channel.pipeline.syncOperations
+                    try ops.addHandler(HTTPResponseEncoder())
+                    try ops.addHandler(ByteToMessageHandler(HTTPRequestDecoder()))
+                    try ops.addHandler(HTTPServerProtocolErrorHandler())
+                    try ops.addHandler(PeerHandler(core: self))
+                }
+            }
+            .bind(to: address).get()
+        return PeerListener(channel: channel, port: channel.localAddress?.port ?? port, children: children)
+    }
+
+    /// Reads the tailnet again and listens on each Tailscale IP of this Mac, at the peer port, or at a fallback port while another program holds it; Tailscale can start after the node or give it a new IP.
+    func refresh() async {
+        let started = refreshing.withLockedValue { busy in
+            guard !busy else { return false }
+            busy = true
+            return true
+        }
+        guard started else { return }
+        defer { refreshing.withLockedValue { $0 = false } }
+        let net = await readTailnet(env: env)
+        tailnetBox.withLockedValue { $0 = net }
+        let wanted = net?.ips ?? []
+        let peersAt = caller.peersAt
+        let gone = listeners.withLockedValue { held in
+            failedIps.withLockedValue { $0 = $0.filter { wanted.contains($0.key) } }
+            let gone = held.filter { !wanted.contains($0.key) }
+            held = held.filter { wanted.contains($0.key) }
+            return gone
+        }
+        for listener in gone.values {
+            listener.stop()
+        }
+        for ip in wanted {
+            let held = listeners.withLockedValue { $0[ip] }
+            if held?.port == peersAt {
+                continue
+            }
+            do {
+                let listener = try await bindPeer(ip, peersAt)
+                // The fallback port takes no new call; the heartbeat connections on it stay, so the nodes that follow this one miss no heartbeat.
+                held?.channel.close(promise: nil)
+                listeners.withLockedValue { $0[ip] = listener }
+                failedIps.withLockedValue { $0[ip] = nil }
+                continue
+            } catch {
+                let first = failedIps.withLockedValue { failed in
+                    defer { failed[ip] = errorCode(error) }
+                    return failed[ip] == nil
+                }
+                if first {
+                    logError("cannot listen on \(addressOf(ip, peersAt)): \(error)")
+                }
+            }
+            if held != nil {
+                continue
+            }
+            await listenOnFallback(ip, peersAt)
+        }
+        // After the listen, so another node's vote reaches this one.
+        await mainMac.tick()
+        await tellPortAtRefresh()
+    }
+
+    private func listenOnFallback(_ ip: String, _ peersAt: Int) async {
+        let saved = try? await loop.submit { self.state.fallbackPort }.get()
+        let fromOs = saved.map { [$0, 0] } ?? [0]
+        for port in fallbackPorts(peersAt) + fromOs {
+            guard let listener = try? await bindPeer(ip, port) else { continue }
+            listeners.withLockedValue { $0[ip] = listener }
+            let bound = listener.port
+            if fromOs.contains(port) {
+                try? await loop.submit {
+                    if self.state.fallbackPort != bound {
+                        self.state.fallbackPort = bound
+                        self.save()
+                    }
+                }.get()
+            }
+            logError("the other Macs reach this node on \(addressOf(ip, bound))")
+            return
+        }
+    }
+
+    /// Every refresh while the node is away from the peer port, as a Mac that was off or asleep missed the last one; once back, one call with the peer port, which no refresh waits on.
+    private func tellPortAtRefresh() async {
+        guard let ip = tailnet?.selfIp, let port = listeners.withLockedValue({ $0[ip]?.port }) else { return }
+        let peersAt = caller.peersAt
+        if port != peersAt {
+            away.withLockedValue { $0 = true }
+            await sendPort(port)
+        } else if away.withLockedValue({ let was = $0
+            $0 = false
+            return was
+        }) {
+            Task { await self.sendPort(peersAt) }
+        }
+    }
+
+    private func sendPort(_ port: Int) async {
+        let peers = tailnet?.peers ?? []
+        let body = Data(#"{"port":\#(port)}"#.utf8)
+        let caller = caller
+        await withTaskGroup(of: Void.self) { group in
+            for peer in peers {
+                group.addTask { _ = await caller.ask(peer, "/port", body: body) }
+            }
+        }
+    }
+
+    func tailnetListeners() -> [TailnetListener] {
+        let peersAt = caller.peersAt
+        return (tailnet?.ips ?? []).map { ip in
+            let error = failedIps.withLockedValue { $0[ip] }
+            let fallback = error == nil ? nil : listeners.withLockedValue { $0[ip]?.port }.map { addressOf(ip, $0) }
+            return TailnetListener(address: addressOf(ip, peersAt), error: error, fallback: fallback)
+        }
+    }
+
+    /// The macOS firewall closes every call to a program it blocks, from this Mac too, except on loopback (#126). DEVSITE_SELF_AT (host:port) names the address to call in tests, where every node listens on loopback.
+    func answersOnTailnet() async -> Bool? {
+        let ip: String
+        let port: Int
+        if let selfAt = env["DEVSITE_SELF_AT"], let colon = selfAt.lastIndex(of: ":") {
+            ip = String(selfAt[..<colon])
+            port = Int(selfAt[selfAt.index(after: colon)...]) ?? 0
+        } else {
+            let failed = failedIps.withLockedValue { $0 }
+            guard let found = tailnet?.ips.first(where: { failed[$0] == nil }) else { return nil }
+            ip = found
+            port = caller.peersAt
+        }
+        return await askPeer(on: loop, ip: ip, port: port, path: "/hello", body: nil).fromNode
+    }
+}
