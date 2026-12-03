@@ -1,4 +1,4 @@
-// The node's part of the tailnet (#66), as the TypeScript node has it (src/node/tailnet.ts): this Mac's Tailscale IPs and user, the other Macs' nodes, and the check on each call a node answers.
+// The node's part of the tailnet (#66): this Mac's Tailscale IPs and user, the other Macs' nodes, and the check on each call a node answers.
 import Foundation
 
 /// Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.

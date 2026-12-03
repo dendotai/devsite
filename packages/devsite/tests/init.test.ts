@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SOCKETFILTERFW } from "../src/checks";
 import { type CliContext, processRunner } from "../src/context";
-import { appVersion, installNode, TEAM_ID } from "../src/node/install";
-import { PROTOCOL, PROTOCOL_HEADER } from "../src/node/tailnet";
+import { appVersion, installNode, TEAM_ID } from "../src/devsite-app";
+import { PROTOCOL } from "../src/node-api";
 import {
   type CommandCall,
   cli,
@@ -35,7 +35,7 @@ import {
   useMachine,
   useNodeWith,
 } from "./machine";
-import { startTestNode, useNodes } from "./node-helpers";
+import { PROTOCOL_HEADER, startTestNode, testNodeProgram, useNodes } from "./node-helpers";
 import { freePort, OTHER_MAC, savedState, statusJson, THIS_MAC } from "./two-macs";
 
 useMachine();
@@ -161,7 +161,7 @@ test("a macOS firewall that blocks the node's runtime: one step unblocks it in t
     "Step 1 of 1: let other machines reach the node through the macOS firewall  [sudo]",
   );
   expect(r.ran.filter((c) => c.startsWith("sudo"))).toEqual([
-    `sudo -p \n  Password for sudo (%u):  sh -c ${SOCKETFILTERFW} --unblockapp ${process.execPath}`,
+    `sudo -p \n  Password for sudo (%u):  sh -c ${SOCKETFILTERFW} --unblockapp ${testNodeProgram()}`,
   ]);
   expect(r.status).toBe(0);
 });
@@ -423,11 +423,11 @@ test("a Mac with the old LaunchAgent: init stops that node, removes the LaunchAg
 
 test("a process that still holds the node's port after the stop: the install stops and names it", async () => {
   const release = await serveRelease("v9.9.9");
-  await useNodeWith();
+  const node = await useNodeWith();
   const r = await installApp({ release, app: "9.9.9", waitMs: "300" });
   expect(r.error?.message).toMatch(
     new RegExp(
-      `^process ${process.pid} \\(devsite 0\\.0\\.0\\) holds 127\\.0\\.0\\.1:47380, and devsite\\.app did not start it\\. Stop it, then run init again\\.$`,
+      `^process ${node.pid} \\(devsite 0\\.0\\.0\\) holds 127\\.0\\.0\\.1:47380, and devsite\\.app did not start it\\. Stop it, then run init again\\.$`,
     ),
   );
   expect(r.ran.some((c) => c.endsWith("--args register"))).toBe(false);
@@ -506,7 +506,8 @@ test("init deletes each temp file it writes: after a dry run, a no, a run, and a
   expect(failed.stderr).toContain("`brew install caddy` failed");
   expect(failed.status).toBe(1);
   expect(leftTempFiles()).toEqual([]);
-});
+  // Four init runs: past bun's 5 s default when the whole suite runs at once.
+}, 15_000);
 
 test("counts read as plain plurals", async () => {
   await mockAdmin([nodeRoute()]);

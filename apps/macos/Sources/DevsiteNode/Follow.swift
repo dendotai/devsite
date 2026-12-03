@@ -1,4 +1,4 @@
-// The connection a node that follows the main Mac keeps open to the main Mac's node, which carries a heartbeat each interval (#110, src/node/main-mac.ts).
+// The connection a node that follows the main Mac keeps open to the main Mac's node, which carries a heartbeat each interval (#110).
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore

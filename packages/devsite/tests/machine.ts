@@ -1,4 +1,4 @@
-// A Mac as init and doctor see it: a scratch Caddy dir, a test CA, a local mock of Caddy's admin API, and a real node in-process.
+// A Mac as init and doctor see it: a scratch Caddy dir, a test CA, a local mock of Caddy's admin API, and a real node in its own process.
 import { afterEach, beforeAll } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
@@ -15,8 +15,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type AdminOp, applyOp } from "../src/caddy-json";
 import { NODE_ROUTE_FILE, renderGuardFile, renderNodeRoute } from "../src/commands/init";
-import { type RunningNode, startNode } from "../src/node/server";
 import { scratchCaddyfile } from "./helpers";
+import { startTestNode, type TestNode } from "./node-helpers";
 
 export const HOST = "web.internal";
 
@@ -113,7 +113,7 @@ export function useMachine() {
     process.env.DEVSITE_CADDY_ADMIN = saved.admin;
     process.env.DEVSITE_NODE = saved.node;
     process.env.DEVSITE_USER_HOME = saved.home;
-    await Promise.all(nodes.splice(0).map((n) => n.close()));
+    await Promise.all(nodes.splice(0).map((n) => n.stop()));
     await Promise.all(
       servers.splice(0).map((s) => {
         s.closeAllConnections();
@@ -215,9 +215,8 @@ export function nodeRoute(): unknown {
 
 // --- the node ---
 
-const nodes: RunningNode[] = [];
+const nodes: TestNode[] = [];
 
-// A real node in this process, on a free port and the test's home, with each project registered as `bun dev` registers it. Its dev server ports answer nothing, so no project is live.
 // The node's call to itself on its Tailscale IP goes to a firewall that closes every connection, as the macOS firewall does for a runtime it blocks. Resolves to the call that stops it.
 export async function blockSelfCall() {
   const firewall = createNetServer((socket) => socket.destroy());
@@ -229,30 +228,20 @@ export async function blockSelfCall() {
   };
 }
 
+// A real node (tests/node-helpers.ts) on a free port, the test's home, and the stand-ins the test set, with each project registered as `bun dev` registers it. Its dev server ports answer nothing, so no project is live.
 export async function useNodeWith(
   projects: Record<string, { folder?: string; devsiteVersion?: string }> = {},
   { peerPort }: { peerPort?: number } = {},
 ) {
-  const home = process.env.DEVSITE_USER_HOME ?? "";
-  const node = await startNode({
-    port: 0,
+  const node = await startTestNode(process.env.DEVSITE_USER_HOME, {
     peerPort,
-    env: {
-      DEVSITE_USER_HOME: home,
-      DEVSITE_TAILSCALE: process.env.DEVSITE_TAILSCALE,
-      DEVSITE_SECURITY: process.env.DEVSITE_SECURITY,
-      DEVSITE_TAILSCALE_API: process.env.DEVSITE_TAILSCALE_API,
-      DEVSITE_SLEEP_LISTENER: process.env.DEVSITE_SLEEP_LISTENER,
-      DEVSITE_DNSMASQ_AT: process.env.DEVSITE_DNSMASQ_AT,
-      DEVSITE_CADDY_AT: process.env.DEVSITE_CADDY_AT,
-      DEVSITE_SELF_AT: process.env.DEVSITE_SELF_AT,
-    },
+    env: { DEVSITE_FAKE_TAILSCALE: process.env.DEVSITE_FAKE_TAILSCALE ?? "" },
   });
   nodes.push(node);
-  process.env.DEVSITE_NODE = `http://127.0.0.1:${node.port}`;
+  process.env.DEVSITE_NODE = node.url;
   let port = 1;
   for (const [name, p] of Object.entries(projects)) {
-    await fetch(`http://127.0.0.1:${node.port}/projects/${name}`, {
+    await fetch(`${node.url}/projects/${name}`, {
       method: "PUT",
       body: JSON.stringify({
         port: port++,

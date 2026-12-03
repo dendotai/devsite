@@ -11,12 +11,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { callNode, NODE_PORT } from "../client.mjs";
-import type { CliContext } from "../context";
-import { exec } from "../io";
-import { nodeLog, supportDir, systemPath, userHome } from "../paths";
-import { isOlder } from "../version";
-import type { PeerState, Status } from "./server";
+import { callNode, NODE_PORT } from "./client.mjs";
+import type { CliContext } from "./context";
+import { exec } from "./io";
+import type { PeerState, Status } from "./node-api";
+import { nodeLog, supportDir, systemPath, userHome } from "./paths";
+import { isOlder } from "./version";
 
 export const appPath = (ctx: CliContext) => systemPath(ctx.env, "Applications", "devsite.app");
 export const appNode = (ctx: CliContext) => join(appPath(ctx), "Contents", "MacOS", "devsite");

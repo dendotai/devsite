@@ -222,7 +222,7 @@ struct PeerState: Encodable, Sendable {
     }
 }
 
-/// A JSON value as JavaScript's String() writes it, for an error that names what the client sent: the answer stays word for word the TypeScript node's while both nodes ship (#186).
+/// A JSON value as JavaScript's String() writes it, for an error that names what the client sent: the answer stays word for word the one the TypeScript node gave, which the npm package's tests expect (#186).
 private func jsString(_ value: Any?) -> String {
     switch value {
     case nil: "undefined"

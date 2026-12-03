@@ -1,9 +1,8 @@
 // The Tailscale OAuth client secret (`dns` scope) that lets the node write the split DNS route (#110). The working copy is a generic password in the login Keychain, where the node reads it with no one present; the user keeps a copy in their secret store.
 // devsite.app's node binary stores it (#180), so the item trusts the node alone and any other program, `security` included, gets a prompt for it.
-import { execFile } from "node:child_process";
 import type { CliContext } from "./context";
+import { appNode } from "./devsite-app";
 import { exec } from "./io";
-import { appNode } from "./node/install";
 
 const KEYCHAIN_SERVICE = "devsite";
 const KEYCHAIN_ACCOUNT = "tailscale-oauth-client-secret";
@@ -55,24 +54,14 @@ function storeWithSecurity(secret: string, ctx: CliContext) {
 
 // Moves a secret stored before #180 to an item only devsite.app reads. `security` reads the old item with no prompt, because the item trusts it.
 export function limitSecret(ctx: CliContext): boolean {
-  const secret = readSecretForCli(ctx);
+  const secret = readSecret(ctx);
   return secret !== null && storeSecret(secret, ctx);
 }
 
 const READ_ARGS = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"];
 
-// The TypeScript node's read, which runs off macOS in tests only; devsite.app's node reads the Keychain itself. DEVSITE_SECURITY names a stand-in for `security`. null when the Keychain holds no secret or is locked.
-export function readSecret(env: { DEVSITE_SECURITY?: string }): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile(env.DEVSITE_SECURITY || SECURITY, READ_ARGS, { timeout: 3000 }, (err, stdout) => {
-      const secret = stdout.trim();
-      resolve(err || secret === "" ? null : secret);
-    });
-  });
-}
-
-// The CLI's read, through its runner. null when the Keychain holds no secret or is locked.
-export function readSecretForCli(ctx: CliContext): string | null {
+// null when the Keychain holds no secret or is locked.
+export function readSecret(ctx: CliContext): string | null {
   const r = exec(SECURITY, READ_ARGS, ctx, true);
   return r.status === 0 && r.out !== "" ? r.out : null;
 }

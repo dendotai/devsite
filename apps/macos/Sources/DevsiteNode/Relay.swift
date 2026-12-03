@@ -1,4 +1,4 @@
-// The relay (#109, src/node/relay.ts): a request for a name live on another Mac goes over HTTPS to that Mac's Caddy, never to its dev server, which stays on 127.0.0.1 behind the LAN guard (ADR 0002). Every Mac serves from one CA root (#104), so this Mac's root checks the other Mac's certificate. Network.framework makes the TLS connection (ADR 0006).
+// The relay (#109): a request for a name live on another Mac goes over HTTPS to that Mac's Caddy, never to its dev server, which stays on 127.0.0.1 behind the LAN guard (ADR 0002). Every Mac serves from one CA root (#104), so this Mac's root checks the other Mac's certificate. Network.framework makes the TLS connection (ADR 0006).
 import Foundation
 import Network
 import NIOConcurrencyHelpers

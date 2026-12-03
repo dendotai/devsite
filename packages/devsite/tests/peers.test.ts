@@ -6,8 +6,8 @@ import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fallbackPorts } from "../src/node/tailnet";
 import {
+  fallbackPorts,
   nodeCommand,
   register,
   startDevServer,

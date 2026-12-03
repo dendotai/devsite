@@ -56,14 +56,13 @@ import {
 } from "../checks";
 import { callNode, NODE_PORT } from "../client.mjs";
 import { type CliContext, processContext } from "../context";
+import { installNode, readNode, readPeers, savePeerPort, userId } from "../devsite-app";
 import { type DnsmasqPlan, digAnswer, planDnsmasq, probeDnsmasq } from "../dnsmasq";
 import { ALLOWED_SOURCES, guardCaddyfileLines } from "../guard.mjs";
 import { findCaddy, type KnownInstall, unknownFix } from "../install";
 import { BOLD, CYAN, exec, GREEN, type Paint, painter, plural, RED, type RootCommand } from "../io";
 import { limitSecret, SECRET_RE, storeSecret } from "../keychain";
-import { installNode, readNode, readPeers, savePeerPort, userId } from "../node/install";
-import type { RouteState } from "../node/main-mac";
-import { RELAYED_HEADER } from "../node/relay";
+import { RELAYED_HEADER, type RouteState } from "../node-api";
 import { nodeLog, supportDir } from "../paths";
 import { readSettings, type Settings, settingsPath } from "../settings";
 import { confirm, printSteps, runInTerminal, runSteps, type Step, sortSteps } from "../steps";

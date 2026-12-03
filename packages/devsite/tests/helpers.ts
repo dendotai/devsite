@@ -20,6 +20,7 @@ import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
 import { SECRET_COMMENT } from "../src/keychain";
 import { run } from "../src/run";
+import { testNodeProgram } from "./node-helpers";
 
 export function sink() {
   const chunks: string[] = [];
@@ -59,13 +60,13 @@ export type IoOpts = {
   signed?: (app: string) => boolean;
 };
 
-// A stand-in devsite.app at <root>/Applications whose node executable leads to the program this test's in-process node runs from, so the node reads as running from the app.
-// node: the program a test node runs from, when it is not this test's process.
-export function makeApp(root: string, version: string = pkg.version, node = process.execPath) {
+// A stand-in devsite.app at <root>/Applications whose node executable leads to the program the test nodes run from (tests/node-helpers.ts), so the node reads as running from the app.
+// node: another program for the app to lead to.
+export function makeApp(root: string, version: string = pkg.version, node = testNodeProgram()) {
   return writeApp(join(root, "Applications", "devsite.app"), version, node);
 }
 
-export function writeApp(app: string, version: string, node = process.execPath) {
+export function writeApp(app: string, version: string, node = testNodeProgram()) {
   const contents = join(app, "Contents");
   mkdirSync(join(contents, "MacOS"), { recursive: true });
   writeFileSync(

@@ -1,4 +1,4 @@
-// Which Mac is the main Mac (#110, src/node/main-mac.ts): the one the `internal` split DNS route names. Its node writes the route; every other node follows it over one open connection that carries a heartbeat each interval, and takes over when the main Mac says it is going or misses 3 heartbeats.
+// Which Mac is the main Mac (#110): the one the `internal` split DNS route names. Its node writes the route; every other node follows it over one open connection that carries a heartbeat each interval, and takes over when the main Mac says it is going or misses 3 heartbeats.
 import Foundation
 import NIOCore
 import NIOHTTP1

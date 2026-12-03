@@ -1,4 +1,4 @@
-// The requests for a name not live on this Mac: each goes to the Mac where the name is live, through that Mac's Caddy (the relay, src/node/relay.ts).
+// The requests for a name not live on this Mac: each goes to the Mac where the name is live, through that Mac's Caddy (the relay).
 import NIOCore
 import NIOHTTP1
 

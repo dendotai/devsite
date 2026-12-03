@@ -17,13 +17,12 @@ import {
 } from "../checks";
 import { NODE_PORT } from "../client.mjs";
 import { type CliContext, processContext } from "../context";
+import { appPath, type NodeAnswer, nodeAddress, readNode, readPeers } from "../devsite-app";
 import { type DnsmasqProbe, describeDnsmasq, dnsmasqPaths, probeDnsmasq } from "../dnsmasq";
 import { type CaddyInstall, describeKind, findCaddy, unknownFix } from "../install";
 import { BOLD, GREEN, type Paint, painter, plural, RED } from "../io";
 import { hasSecret, SECRET_ITEM_DESCRIPTION } from "../keychain";
-import { appPath, type NodeAnswer, nodeAddress, readNode, readPeers } from "../node/install";
-import type { Status } from "../node/server";
-import { peerIpOf } from "../node/tailnet";
+import { peerIpOf, type Status } from "../node-api";
 import { nodeLog, settingsFile, supportDir } from "../paths";
 import { discoverProjects, type RepoProject } from "../repo";
 import { readSettings } from "../settings";

@@ -6,18 +6,11 @@ import { join } from "node:path";
 import pkg from "../package.json";
 import { adminBase, caddy } from "./caddy-admin";
 import type { CliContext } from "./context";
+import { appPath, type NodeAnswer, nodeAddress, runsFromApp, signedByDevsite } from "./devsite-app";
 import { startsWithGuard } from "./guard.mjs";
 import { describeKind, type KnownInstall } from "./install";
 import { BOLD, DIM, exec, GREEN, type Paint, RED } from "./io";
-import {
-  appPath,
-  type NodeAnswer,
-  nodeAddress,
-  runsFromApp,
-  signedByDevsite,
-} from "./node/install";
-import { type PeerState, TAILNET_REFRESH_MS, type TailnetListener } from "./node/server";
-import { PROTOCOL } from "./node/tailnet";
+import { type PeerState, PROTOCOL, TAILNET_REFRESH_MS, type TailnetListener } from "./node-api";
 import { nodeLog } from "./paths";
 import { caRootFile, type Storage } from "./storage";
 import { isOlder } from "./version";

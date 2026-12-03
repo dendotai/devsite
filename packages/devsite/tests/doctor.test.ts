@@ -31,7 +31,7 @@ import {
   useMachine,
   useNodeWith,
 } from "./machine";
-import { nodeCommand, register, startTestNode, useNodes } from "./node-helpers";
+import { register, startTestNode, testNodeProgram, useNodes } from "./node-helpers";
 import {
   blockPorts,
   freePort,
@@ -113,7 +113,7 @@ test("a node that does not run from devsite.app is red, with init as the fix", a
     env: { DEVSITE_SYSTEM_ROOT: systemRoot },
   });
   expect(r.stdout).toContain(
-    `✗ the node runs from devsite.app, signed by devsite — it runs from ${process.execPath}\n      fix: run \`bunx devsite init\``,
+    `✗ the node runs from devsite.app, signed by devsite — it runs from ${testNodeProgram()}\n      fix: run \`bunx devsite init\``,
   );
   expect(r.stdout).toContain(`devsite.app: ${app} (not installed)`);
   expect(r.status).toBe(1);
@@ -147,7 +147,7 @@ test("a macOS firewall that blocks the node's runtime is red, with init as the f
     await unblock();
   }
   expect(r.stdout).toContain(
-    `✗ the macOS firewall lets other machines reach the node — it blocks ${process.execPath}`,
+    `✗ the macOS firewall lets other machines reach the node — it blocks ${testNodeProgram()}`,
   );
   expect(r.stdout).toContain("fix: run `bunx devsite init`");
   expect(r.status).toBe(1);
@@ -571,7 +571,7 @@ async function doctorWithOtherMac(
   process.env.DEVSITE_NODE = node.url;
   // The node runs in its own process, from the program the app's executable must lead to.
   const systemRoot = makeSystemRoot();
-  makeApp(systemRoot, pkg.version, nodeCommand("0")[0]);
+  makeApp(systemRoot, pkg.version, testNodeProgram());
   const r = await doctor(m, { cwd, node: false, env: { DEVSITE_SYSTEM_ROOT: systemRoot } });
   await new Promise((done) => otherMac.close(done));
   return { ...r, peerPort };
