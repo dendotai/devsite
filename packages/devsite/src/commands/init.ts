@@ -60,7 +60,7 @@ import { type DnsmasqPlan, digAnswer, planDnsmasq, probeDnsmasq } from "../dnsma
 import { ALLOWED_SOURCES, guardCaddyfileLines } from "../guard.mjs";
 import { findCaddy, type KnownInstall, unknownFix } from "../install";
 import { BOLD, CYAN, exec, GREEN, type Paint, painter, plural, RED, type RootCommand } from "../io";
-import { SECRET_RE, storeSecret } from "../keychain";
+import { limitSecret, SECRET_RE, storeSecret } from "../keychain";
 import { installNode, readNode, readPeers, savePeerPort, userId } from "../node/install";
 import type { RouteState } from "../node/main-mac";
 import { RELAYED_HEADER } from "../node/relay";
@@ -715,6 +715,7 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
   }
   if (p.dnsmasq !== null) steps.push(...dnsmasqSteps(p.dnsmasq, ctx));
   if (repairs.has("tailscale-secret")) steps.push(secretStep(p.pipedSecret, ctx));
+  else if (repairs.has("limit-secret")) steps.push(limitSecretStep(ctx));
   return sortSteps(steps);
 }
 
@@ -740,11 +741,28 @@ const ROUTE_WAIT_MS = 10_000;
 const SECRET_STEP =
   "store the Tailscale OAuth client secret in the login Keychain, so the node writes the split DNS route";
 
+const STORE_FAILED =
+  "devsite.app could not store the secret, so it stays in the login Keychain the old way, which any program reads";
+
+function limitSecretStep(ctx: CliContext): Step {
+  return {
+    text: "store the Tailscale OAuth client secret again, so only devsite.app reads it with no prompt",
+    repair: "limit-secret",
+    run: async () => {
+      if (!limitSecret(ctx)) {
+        throw new Error(STORE_FAILED);
+      }
+      ctx.stdout.write("  Stored in the login Keychain.\n");
+      return reportRoute(ctx);
+    },
+  };
+}
+
 // piped: the secret from `init --tailscale-secret -`; null asks for it at a prompt that shows nothing typed.
 function secretStep(piped: string | null, ctx: CliContext): Step {
   const store = async (secret: string) => {
     if (!storeSecret(secret, ctx)) {
-      throw new Error("`security` could not store the secret in the login Keychain");
+      throw new Error(STORE_FAILED);
     }
     ctx.stdout.write("  Stored in the login Keychain.\n");
   };

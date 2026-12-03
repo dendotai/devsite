@@ -8,7 +8,15 @@ import { dnsmasqPaths } from "../src/dnsmasq";
 import { launchAgentPlist, launchAgentProgramDir } from "../src/node/install";
 import { nodeLog, settingsFile, stateFile, supportDir } from "../src/paths";
 import { TRUST_CREDENTIALS_URL } from "../src/tailscale";
-import { type CommandCall, cli, fakeStdin, makeIo, scriptedRunner, writeSettings } from "./helpers";
+import {
+  type CommandCall,
+  cli,
+  fakeStdin,
+  makeIo,
+  STORED_SECRET_ATTRS,
+  scriptedRunner,
+  writeSettings,
+} from "./helpers";
 import {
   adminConfig,
   adminWrites,
@@ -21,6 +29,9 @@ import {
 } from "./machine";
 import { useNodes } from "./node-helpers";
 import { fakeSplitDnsApi, type Route, SECRET } from "./split-dns-api";
+
+type FakeApi = ReturnType<typeof fakeSplitDnsApi>;
+
 import { OTHER_MAC, THIS_MAC, twoMacs } from "./two-macs";
 
 useMachine();
@@ -38,6 +49,8 @@ type Mac = {
   nodeLoaded: boolean;
   dnsmasqLoaded: boolean;
   secret: boolean;
+  // The secret was stored before devsite.app stored it (#180), so `security` reads it.
+  oldSecret?: boolean;
   // Whether `security verify-cert` finds Caddy's CA root trusted.
   trusted: boolean;
   // Whether `brew services info caddy` reports the service loaded.
@@ -107,9 +120,19 @@ function caddyRuns(mac: Mac, user = "den", config: string | null = mac.caddy.cad
   mac.running = { user, args: `${mac.caddy.prefix}/opt/caddy/bin/caddy run${flag}` };
 }
 
-// launchctl bootout of the node stops the real node, as launchd's SIGTERM does; the sudo call removes the root files it names. A reload of a JSON file loads it as Caddy's live config.
-function runner(mac: Mac, node: { close: () => Promise<void> } | null) {
+// launchctl bootout of the node stops the real node, as launchd's SIGTERM does; the sudo call removes the root files it names. A reload of a JSON file loads it as Caddy's live config. devsite.app's route commands act on the fake API's state, as the binary acts on Tailscale's API.
+function runner(mac: Mac, node: { close: () => Promise<void> } | null, api: FakeApi) {
   return scriptedRunner((c: CommandCall) => {
+    if (c.cmd.endsWith("/devsite.app/Contents/MacOS/devsite") && c.args[0]?.endsWith("-route")) {
+      if (api.state.down) return { status: 1 };
+      if (c.args[0] === "read-route") {
+        api.state.reads += 1;
+        return { stdout: (api.state.route ?? []).map((n) => `${n}\n`).join("") };
+      }
+      api.state.route = null;
+      api.state.clears += 1;
+      return {};
+    }
     if (c.cmd === "diff") return processRunner(c.cmd, c.args, { capture: c.capture });
     if (c.cmd === "ps") {
       return { stdout: mac.running ? `  774  1 ${mac.running.user}  ${mac.running.args}\n` : "" };
@@ -129,7 +152,8 @@ function runner(mac: Mac, node: { close: () => Promise<void> } | null) {
     }
     if (c.cmd === "security" && c.args[0] === "find-generic-password") {
       if (!mac.secret) return { status: 44 };
-      return { stdout: c.args.includes("-w") ? `${SECRET}\n` : "" };
+      if (c.args.includes("-w")) return { stdout: `${SECRET}\n` };
+      return { stdout: mac.oldSecret ? "" : STORED_SECRET_ATTRS };
     }
     if (c.cmd === "security" && c.args[0] === "verify-cert") {
       return { status: mac.trusted ? 0 : 1 };
@@ -149,14 +173,14 @@ function runner(mac: Mac, node: { close: () => Promise<void> } | null) {
   });
 }
 
-// heldPort: a node answers that is not the LaunchAgent's, so the bootout stops nothing. node: a node the test started, which the bootout stops. api: the URL of the fake of Tailscale's API; by default a fake with no route, so no test calls the real API. The default keys answer y to the plan of devsite's own files and y to the Caddy question, then Enter to every question after it.
+// heldPort: a node answers that is not the LaunchAgent's, so the bootout stops nothing. node: a node the test started, which the bootout stops. api: the fake of Tailscale's API; by default a fake with no route, so no test calls the real API. The default keys answer y to the plan of devsite's own files and y to the Caddy question, then Enter to every question after it.
 async function uninstall(
   mac: Mac,
   opts: {
     stdin?: CliContext["stdin"];
     node?: false | { close: () => Promise<void> };
     heldPort?: true;
-    api?: string;
+    api?: FakeApi;
   } = {},
 ) {
   const node =
@@ -165,7 +189,8 @@ async function uninstall(
       : opts.node !== undefined
         ? opts.node
         : await useNodeWith({ web: {} });
-  const { runCommand, calls } = runner(mac, opts.heldPort ? null : node);
+  const api = opts.api ?? fakeSplitDnsApi(null);
+  const { runCommand, calls } = runner(mac, opts.heldPort ? null : node, api);
   const r = await cli(["uninstall"], {
     app: false,
     caddyfile: mac.caddy.caddyfile,
@@ -176,7 +201,7 @@ async function uninstall(
       DEVSITE_UID: UID,
       DEVSITE_SYSTEM_ROOT: mac.system,
       DEVSITE_NODE_WAIT_MS: opts.heldPort ? "300" : "2000",
-      DEVSITE_TAILSCALE_API: opts.api ?? fakeSplitDnsApi(null).url,
+      DEVSITE_TAILSCALE_API: api.url,
     },
   });
   return { ...r, calls };
@@ -615,7 +640,7 @@ async function macsWithRoute(route: Route, otherMac: boolean) {
 test("uninstall on the last Mac asks before it deletes the split DNS route, and a y clears it with the stored secret", async () => {
   const mac = devsiteMac();
   const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
-  const r = await uninstall(mac, { node, api: api.url });
+  const r = await uninstall(mac, { node, api });
   expect(r.status).toBe(0);
   const part = r.stdout.slice(r.stdout.indexOf("The split DNS route"));
   expect(part.slice(0, part.indexOf(ROUTE_QUESTION))).toContain(THIS_MAC.ip);
@@ -625,13 +650,51 @@ test("uninstall on the last Mac asks before it deletes the split DNS route, and 
   expect(mac.secret).toBe(false);
 });
 
+test("devsite.app deletes the route after the y to the plan and before the steps remove devsite.app and the secret, with no read of the secret", async () => {
+  const mac = devsiteMac();
+  const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
+  const r = await uninstall(mac, { node, api });
+  expect(r.status).toBe(0);
+  const plan = r.stdout.indexOf("Remove devsite from this Mac?");
+  const question = r.stdout.indexOf(ROUTE_QUESTION);
+  expect(question).toBeGreaterThan(plan);
+  expect(r.stdout.indexOf("Step 1 of 4:", question)).toBeGreaterThan(question);
+  const ran = r.calls.map(line);
+  const cleared = ran.findIndex((c) =>
+    c.endsWith("/devsite.app/Contents/MacOS/devsite delete-route"),
+  );
+  expect(cleared).toBeGreaterThan(-1);
+  expect(cleared).toBeLessThan(ran.findIndex((c) => c.endsWith("--args unregister")));
+  expect(cleared).toBeLessThan(
+    ran.findIndex((c) => c.startsWith("security delete-generic-password")),
+  );
+  expect(ran.filter((c) => c.includes("find-generic-password") && c.includes("-w"))).toEqual([]);
+  expect(api.state.clears).toBe(1);
+});
+
+test("a secret stored before devsite.app stored it: uninstall reads it through security and deletes the route itself", async () => {
+  const mac = devsiteMac();
+  mac.oldSecret = true;
+  const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
+  const r = await uninstall(mac, { node, api });
+  expect(r.status).toBe(0);
+  const ran = r.calls.map(line);
+  expect(ran.filter((c) => c.endsWith("-route"))).toEqual([]);
+  expect(ran).toContain(
+    "security find-generic-password -s devsite -a tailscale-oauth-client-secret -w",
+  );
+  expect(api.state.route).toBeNull();
+  expect(api.state.clears).toBe(1);
+  expect(r.stdout).toContain("The internal split DNS route is deleted.");
+});
+
 test("uninstall on the last Mac answered n at the route question leaves the route", async () => {
   const mac = devsiteMac();
   const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
   const r = await uninstall(mac, {
     node,
-    api: api.url,
-    stdin: fakeStdin(["y", "y", "n", ...ENTERS], true),
+    api,
+    stdin: fakeStdin(["y", "n", "y", ...ENTERS], true),
   });
   expect(r.status).toBe(0);
   expect(r.stdout).toContain(ROUTE_QUESTION);
@@ -642,7 +705,7 @@ test("uninstall on the last Mac answered n at the route question leaves the rout
 test("uninstall leaves the split DNS route to the takeover and asks nothing when another Mac's node answers", async () => {
   const mac = devsiteMac();
   const { api, node } = await macsWithRoute([THIS_MAC.ip], true);
-  const r = await uninstall(mac, { node, api: api.url });
+  const r = await uninstall(mac, { node, api });
   expect(r.status).toBe(0);
   expect(r.stdout).not.toContain(ROUTE_QUESTION);
   expect(r.stdout).toContain(
@@ -654,7 +717,7 @@ test("uninstall leaves the split DNS route to the takeover and asks nothing when
 test("uninstall asks nothing about a split DNS route that names no Mac", async () => {
   const mac = devsiteMac();
   const { api, node } = await macsWithRoute(null, false);
-  const r = await uninstall(mac, { node, api: api.url });
+  const r = await uninstall(mac, { node, api });
   expect(r.status).toBe(0);
   expect(r.stdout).not.toContain(ROUTE_QUESTION);
   expect(api.state.clears).toBe(0);
@@ -664,7 +727,7 @@ test("uninstall says it leaves the route when Tailscale's API gives no answer, a
   const mac = devsiteMac();
   const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
   api.state.down = true;
-  const r = await uninstall(mac, { node, api: api.url });
+  const r = await uninstall(mac, { node, api });
   expect(r.status).toBe(0);
   expect(r.stdout).not.toContain(ROUTE_QUESTION);
   expect(r.stdout).toContain(

@@ -32,6 +32,7 @@ export type Repair =
   | "trust"
   | "run-dnsmasq"
   | "tailscale-secret"
+  | "limit-secret"
   | "node"
   | "unblock-node"
   | "write";

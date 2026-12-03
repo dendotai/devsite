@@ -18,6 +18,7 @@ import { Readable } from "node:stream";
 import type { Plugin } from "vite";
 import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
+import { SECRET_COMMENT } from "../src/keychain";
 import { run } from "../src/run";
 
 export function sink() {
@@ -119,6 +120,13 @@ export type CommandCall = {
   timeoutMs?: number;
   input?: string;
 };
+
+// What `security find-generic-password` prints for the secret devsite.app stored: its attributes, the comment that marks the item among them.
+export const STORED_SECRET_ATTRS = `    "icmt"<blob>="${SECRET_COMMENT}"\n`;
+
+// The calls of devsite.app's node binary that store the secret.
+export const storesSecret = (ran: string[]) =>
+  ran.filter((c) => c.endsWith("/devsite.app/Contents/MacOS/devsite store-secret"));
 
 // What spawnSync gives for a command that is not on PATH.
 export const MISSING: Partial<CommandResult> = {

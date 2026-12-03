@@ -7,8 +7,15 @@ import { type CliContext, processContext } from "../context";
 import { dnsmasqPaths, removeDnsmasqCommands } from "../dnsmasq";
 import { brewPrefix, brewService, type CaddyInstall, findCaddy } from "../install";
 import { BOLD, DIM, exec, GREEN, type Paint, painter } from "../io";
-import { deleteSecret, hasSecret, readSecretForCli, SECRET_ITEM_DESCRIPTION } from "../keychain";
 import {
+  deleteSecret,
+  hasSecret,
+  readSecretForCli,
+  SECRET_ITEM_DESCRIPTION,
+  secretState,
+} from "../keychain";
+import {
+  appNode,
   appPath,
   launchAgentPlist,
   nodeInstalled,
@@ -230,8 +237,13 @@ type SharedItem = {
   run: () => Promise<void>;
 };
 
-// What uninstall asks about after devsite's own files, and what it only says. Read before devsite's own files go: the node answers for the other Macs only while it runs, and the settings and the secret go with devsite's files.
-type SharedPlan = { items: SharedItem[]; notes: string[]; showOAuthClientLink: boolean };
+// What uninstall asks about after devsite's own files, and what it only says. Read before devsite's own files go: the node answers for the other Macs only while it runs, and the settings and the secret go with devsite's files. route: asked once the user says yes to the plan and before its steps run, because devsite.app deletes the route with the secret, and the steps remove both.
+type SharedPlan = {
+  route: SharedItem | null;
+  items: SharedItem[];
+  notes: string[];
+  showOAuthClientLink: boolean;
+};
 
 // sudo prints no command, so the run prints it first.
 function asRoot(command: string[], ctx: CliContext) {
@@ -241,9 +253,33 @@ function asRoot(command: string[], ctx: CliContext) {
   };
 }
 
-async function planRoute(ctx: CliContext, plan: SharedPlan) {
+// The route as uninstall reads and deletes it. A secret devsite.app stored is read by its binary alone, so the binary calls Tailscale's API. A secret stored before #180 trusts `security`, which reads it with no prompt, and an older devsite.app has no route commands, so uninstall calls the API itself.
+type RouteAccess = { read: () => Promise<string[] | null>; clear: () => Promise<boolean> };
+
+function routeAccess(ctx: CliContext): RouteAccess | null {
+  const state = secretState(ctx);
+  if (state === "none") return null;
+  if (state === "devsite-app") {
+    const route = (command: string) =>
+      ctx.runCommand(appNode(ctx), [command], { capture: true, timeoutMs: 15_000 });
+    return {
+      read: async () => {
+        const r = route("read-route");
+        return r.status === 0 && !r.error ? r.stdout.split("\n").filter((l) => l !== "") : null;
+      },
+      clear: async () => route("delete-route").status === 0,
+    };
+  }
   const secret = readSecretForCli(ctx);
-  if (secret === null) return;
+  if (secret === null) return null;
+  return makeSplitDnsApi(secret, { DEVSITE_TAILSCALE_API: ctx.env.DEVSITE_TAILSCALE_API }, (s) =>
+    ctx.stderr.write(`${s}\n`),
+  );
+}
+
+async function planRoute(ctx: CliContext, plan: SharedPlan) {
+  const api = routeAccess(ctx);
+  if (api === null) return;
   plan.showOAuthClientLink = true;
   if ((await readNode()).ok) {
     const other = (await readPeers()).find((p) => p.state === "same-protocol");
@@ -252,11 +288,6 @@ async function planRoute(ctx: CliContext, plan: SharedPlan) {
       return;
     }
   }
-  const api = makeSplitDnsApi(
-    secret,
-    { DEVSITE_TAILSCALE_API: ctx.env.DEVSITE_TAILSCALE_API },
-    (s) => ctx.stderr.write(`${s}\n`),
-  );
   const route = await api.read();
   if (route === null) {
     plan.notes.push(
@@ -265,7 +296,7 @@ async function planRoute(ctx: CliContext, plan: SharedPlan) {
     return;
   }
   if (route.length === 0) return;
-  plan.items.push({
+  plan.route = {
     heading: "The split DNS route",
     details: [
       `It sends your phone's .internal lookups to ${route.join(", ")}.`,
@@ -282,7 +313,7 @@ async function planRoute(ctx: CliContext, plan: SharedPlan) {
         );
       }
     },
-  });
+  };
 }
 
 async function planTrust(install: CaddyInstall | null, ctx: CliContext, plan: SharedPlan) {
@@ -342,7 +373,7 @@ function planBrew(install: CaddyInstall | null, ctx: CliContext, plan: SharedPla
 }
 
 async function planShared(ctx: CliContext): Promise<SharedPlan> {
-  const plan: SharedPlan = { items: [], notes: [], showOAuthClientLink: false };
+  const plan: SharedPlan = { route: null, items: [], notes: [], showOAuthClientLink: false };
   await planRoute(ctx, plan);
   const read = readSettings(ctx);
   const install = read.ok ? findCaddy(read.settings, ctx) : null;
@@ -351,25 +382,29 @@ async function planShared(ctx: CliContext): Promise<SharedPlan> {
   return plan;
 }
 
+// false when the user said yes and the change failed.
+async function askItem(item: SharedItem, paint: Paint, ctx: CliContext): Promise<boolean> {
+  ctx.stdout.write(`\n${paint(BOLD, item.heading)}\n`);
+  for (const d of item.details) ctx.stdout.write(`  ${paint(DIM, d)}\n`);
+  if (!(await confirm(paint(BOLD, item.question), ctx, item.defaultYes))) {
+    ctx.stdout.write(`${item.kept}\n`);
+    return true;
+  }
+  try {
+    await item.run();
+    ctx.stdout.write(`${paint(GREEN, item.done)}\n`);
+    return true;
+  } catch (err) {
+    ctx.stderr.write(`${(err as Error).message}\n`);
+    return false;
+  }
+}
+
 // true when every change the user said yes to ran.
 async function askShared(plan: SharedPlan, paint: Paint, ctx: CliContext): Promise<boolean> {
   let ok = true;
   for (const note of plan.notes) ctx.stdout.write(`\n${paint(DIM, note)}\n`);
-  for (const item of plan.items) {
-    ctx.stdout.write(`\n${paint(BOLD, item.heading)}\n`);
-    for (const d of item.details) ctx.stdout.write(`  ${paint(DIM, d)}\n`);
-    if (!(await confirm(paint(BOLD, item.question), ctx, item.defaultYes))) {
-      ctx.stdout.write(`${item.kept}\n`);
-      continue;
-    }
-    try {
-      await item.run();
-      ctx.stdout.write(`${paint(GREEN, item.done)}\n`);
-    } catch (err) {
-      ctx.stderr.write(`${(err as Error).message}\n`);
-      ok = false;
-    }
-  }
+  for (const item of plan.items) ok = (await askItem(item, paint, ctx)) && ok;
   if (plan.showOAuthClientLink) {
     ctx.stdout.write(
       `\n${paint(DIM, `Tailscale does not let devsite's secret delete the Tailscale OAuth client. Once no Mac runs devsite, delete the client on the Trust credentials page: ${TRUST_CREDENTIALS_URL}`)}\n`,
@@ -410,12 +445,14 @@ async function runUninstall(ctx: CliContext): Promise<number> {
     return 1;
   }
   const shared = await planShared(ctx);
+  let routeOk = true;
   if (steps.length > 0) {
     printSteps("Plan", steps, paint, ctx);
     if (!(await confirm(`\n${paint(BOLD, "Remove devsite from this Mac?")}`, ctx))) {
       ctx.stderr.write("Stopped — nothing changed.\n");
       return 1;
     }
+    if (shared.route !== null) routeOk = await askItem(shared.route, paint, ctx);
     await runSteps(steps, paint, ctx);
     ctx.stdout.write(`\n${paint(GREEN, "devsite's own files are removed from this Mac.")}\n`);
   }
@@ -436,5 +473,5 @@ async function runUninstall(ctx: CliContext): Promise<number> {
     }
   }
   const asked = await askShared(shared, paint, ctx);
-  return asked && typeof caddy !== "string" ? 0 : 1;
+  return asked && routeOk && typeof caddy !== "string" ? 0 : 1;
 }

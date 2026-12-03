@@ -2,7 +2,7 @@
 import type { Result } from "./checks";
 import type { CliContext } from "./context";
 import { exec } from "./io";
-import { hasSecret } from "./keychain";
+import { secretState } from "./keychain";
 import type { PeerState } from "./node/server";
 import { nodeLog } from "./paths";
 
@@ -157,15 +157,24 @@ function splitDnsCheck(
 }
 
 function secretCheck(ctx: CliContext): Result {
-  return hasSecret(ctx)
-    ? { state: "green", label: SECRET_LABEL }
-    : {
-        state: "red",
-        label: SECRET_LABEL,
-        detail: "no secret",
-        fix: "run `bunx devsite init`. It asks for a Tailscale OAuth client secret and tells you where to create one.",
-        repair: "tailscale-secret",
-      };
+  const state = secretState(ctx);
+  if (state === "devsite-app") return { state: "green", label: SECRET_LABEL };
+  if (state === "any-program") {
+    return {
+      state: "red",
+      label: SECRET_LABEL,
+      detail: "stored the old way: the node cannot read it, and any program can",
+      fix: "run `bunx devsite init`. It stores the secret again, so only devsite.app reads it with no prompt.",
+      repair: "limit-secret",
+    };
+  }
+  return {
+    state: "red",
+    label: SECRET_LABEL,
+    detail: "no secret",
+    fix: "run `bunx devsite init`. It asks for a Tailscale OAuth client secret and tells you where to create one.",
+    repair: "tailscale-secret",
+  };
 }
 
 // A Mac with no Tailscale gets none: devsite runs no dnsmasq there. peers: the other Macs' nodes, as this Mac's node reaches them.
