@@ -208,6 +208,7 @@ test("caddy.user root with Caddy stopped: start, wait for the admin API, and tru
   });
   expect(r.stdout).toContain("start Caddy as root  [sudo]");
   expect(r.sudo).toHaveLength(1);
+  expect(r.sudo[0]).toContain('If you run Caddy another way, set caddy.run to "manual" in ');
   expect(r.sudo[0]).toContain("sh -c brew services start caddy && sh -c 'i=0; until curl");
   expect(r.sudo[0]).toContain("&& caddy trust");
   // The shell loop runs inside the sudo call; the step list names what it waits for.
@@ -323,19 +324,19 @@ test("caddy.user root over a Caddy that runs as the user: init writes and reload
   expect(d.stdout).toContain("Runs as: root (the caddy.user setting)");
 });
 
-test("caddy.reload manual: init writes the files, does not reload, and prints the reload command", async () => {
+test("caddy.run manual: init writes the files, does not reload, and prints the reload command", async () => {
   const runtime = { match: [{ host: ["api.example.internal"] }], handle: [], terminal: true };
   await mockAdmin([nodeRoute(), runtime]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const r = await devsite(["init"], {
     caddyfile: m.caddyfile,
-    settings: { caddy: { reload: "manual" } },
+    settings: { caddy: { run: "manual" } },
   });
   expect(r.stdout).toContain(
     "Step 2 of 2: reload Caddy yourself, so it reads the files written above",
   );
   expect(r.stdout).toContain(
-    "caddy.reload is manual in your devsite settings, so init does not reload it",
+    "caddy.run is manual in your devsite settings, so init does not reload it",
   );
   expect(r.stdout).toContain(
     "drops the route for api.example.internal, added at runtime by another tool",
@@ -359,6 +360,37 @@ test("a settings file devsite cannot use stops init and doctor, naming the setti
   expect(r.status).toBe(1);
 });
 
+test("the old caddy.reload key stops init and doctor with the known keys", async () => {
+  for (const argv of [["init"], ["doctor"]]) {
+    const r = await devsite(argv, { settings: { caddy: { reload: "manual" } } });
+    expect(r.stderr).toContain(
+      "unknown setting caddy.reload (known: caddy.config, caddy.user, caddy.run, dnsmasq.run)",
+    );
+    expect(r.status).toBe(1);
+  }
+});
+
+test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services and hands the start to you; doctor names the setting", async () => {
+  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
+  const settings = { caddy: { run: "manual" } };
+  const r = await devsite(["init"], { caddyfile: m.caddyfile, settings });
+  expect(r.ran.filter((c) => c.startsWith("brew services"))).toEqual([]);
+  expect(r.stdout).toContain("start Caddy yourself, so it reads devsite's files");
+  expect(r.stdout).not.toContain("Apply these changes?");
+  expect(r.stdout).toContain(
+    "caddy.run is manual in your devsite settings, so init does not start it",
+  );
+  expect(r.stdout).toContain("\n  make Caddy's admin API answer on http://127.0.0.1:");
+  expect(r.status).toBe(0);
+
+  const d = await devsite(["doctor"], { caddyfile: m.caddyfile, settings });
+  expect(d.stdout).toMatch(
+    /fix: start Caddy the way you run it, so its admin API answers on http:\/\/127\.0\.0\.1:\d+: caddy\.run is manual in .+config\.json, so init does not start Caddy/,
+  );
+  expect(d.stdout).not.toContain("fix: run `bunx devsite init`\n");
+  expect(d.status).toBe(1);
+});
+
 test(
   "brew services start leaves Caddy down: init stops and names brew services restart",
   async () => {
@@ -369,6 +401,7 @@ test(
     expect(r.stderr).toContain(
       "run `brew services restart caddy`, then `bunx devsite init` again.\n",
     );
+    expect(r.stderr).toContain('If you run Caddy another way, set caddy.run to "manual" in ');
     expect(r.status).toBe(1);
   },
   { timeout: 10_000 },

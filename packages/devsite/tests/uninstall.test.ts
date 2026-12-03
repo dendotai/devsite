@@ -602,8 +602,18 @@ test("uninstall says it cannot read a live config whose admin API does not answe
   expect(r.stderr).toContain("uninstall leaves your Caddy config as it is.");
 });
 
-test("uninstall hands the reload to the user when caddy.reload is manual", async () => {
-  const mac = devsiteMac({ settings: { caddy: { reload: "manual" } } });
+test("uninstall asks nothing about Caddy's Homebrew service when caddy.run is manual", async () => {
+  const mac = devsiteMac({ settings: { caddy: { run: "manual" } } });
+  withBrew(mac);
+  const r = await uninstall(mac);
+  expect(r.status).toBe(0);
+  expect(r.stdout).not.toContain(BREW_QUESTIONS[0]);
+  expect(r.stdout).toContain(BREW_QUESTIONS[1]);
+  expect(brewCalls(r.calls)).toEqual([]);
+});
+
+test("uninstall hands the reload to the user when caddy.run is manual", async () => {
+  const mac = devsiteMac({ settings: { caddy: { run: "manual" } } });
   caddyRuns(mac);
   const r = await uninstall(mac);
   expect(r.status).toBe(0);

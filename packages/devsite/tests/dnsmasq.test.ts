@@ -587,7 +587,7 @@ test("a settings file with a dnsmasq.run devsite cannot use, or an unknown secti
   expect(bad.status).toBe(1);
   const unknown = await devsite(["doctor"], m, { tailscale: IP }, { settings: { dns: {} } });
   expect(unknown.stderr).toContain(
-    "unknown section dns (known: caddy.config, caddy.user, caddy.reload, dnsmasq.run)",
+    "unknown section dns (known: caddy.config, caddy.user, caddy.run, dnsmasq.run)",
   );
   expect(unknown.status).toBe(1);
 });

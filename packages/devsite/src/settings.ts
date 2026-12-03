@@ -11,8 +11,8 @@ export type Settings = {
     config?: string;
     // The user Caddy runs as; overrides what devsite found.
     user?: CaddyUser;
-    // "manual": init writes devsite's files and the user reloads Caddy.
-    reload?: "manual";
+    // "manual": init writes devsite's files and the user starts, reloads, and restarts Caddy.
+    run?: "manual";
   };
   dnsmasq: {
     // "manual": init runs no dnsmasq of devsite's, and the user makes a DNS server answer .internal on the Tailscale IP.
@@ -33,7 +33,7 @@ const RULES: { [S in keyof Settings]: Record<keyof Settings[S], Rule> } = {
       expected: "an absolute path",
     },
     user: { valid: (v) => v === "user" || v === "root", expected: '"user" or "root"' },
-    reload: { valid: (v) => v === "manual", expected: '"manual"' },
+    run: { valid: (v) => v === "manual", expected: '"manual"' },
   },
   dnsmasq: {
     run: { valid: (v) => v === "manual", expected: '"manual"' },

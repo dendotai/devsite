@@ -258,8 +258,8 @@ async function certChecksOf(
   return results;
 }
 
-// Who starts a Caddy whose admin API is down: init, for a Homebrew Caddy that does not run; the user, for a Caddy that runs (its admin API sits elsewhere or is off) or one of a kind devsite does not know.
-function adminDown(install: KnownInstall, why: string): Result {
+// Who starts a Caddy whose admin API is down: init, for a Homebrew Caddy that does not run; the user, for a Caddy that runs (its admin API sits elsewhere or is off), one of a kind devsite does not know, or one the caddy.run setting hands over. runManual: the settings file, when caddy.run is manual.
+function adminDown(install: KnownInstall, why: string, runManual: string | null): Result {
   const label = "Caddy's admin API answers";
   if (install.running !== null) {
     return {
@@ -272,7 +272,11 @@ function adminDown(install: KnownInstall, why: string): Result {
   if (install.kind !== "homebrew") {
     return { state: "red", label, detail: why, fix: "start Caddy the way you run it" };
   }
-  return { state: "red", label, detail: why, fix: INIT, repair: "start" };
+  const fix =
+    runManual === null
+      ? INIT
+      : `start Caddy the way you run it, so its admin API answers on ${adminBase()}: caddy.run is manual in ${runManual}, so init does not start Caddy`;
+  return { state: "red", label, detail: why, fix, repair: "start" };
 }
 
 function installCheck(install: KnownInstall): Result {
@@ -290,12 +294,16 @@ function installCheck(install: KnownInstall): Result {
   };
 }
 
-// cert: the name the certificate checks open, or why they are skipped. jsonFix: the fix of a check a load would fix, for a Caddy that init prints devsite's JSON for in place of a load.
+// cert: the name the certificate checks open, or why they are skipped. runManual: as for adminDown. jsonFix: the fix of a check a load would fix, for a Caddy that init prints devsite's JSON for in place of a load.
 export async function caddyChecks(
   install: KnownInstall,
   storage: Storage,
   ctx: CliContext,
-  { cert, jsonFix }: { cert: CertTarget; jsonFix?: string },
+  {
+    cert,
+    runManual = null,
+    jsonFix,
+  }: { cert: CertTarget; runManual?: string | null; jsonFix?: string },
 ): Promise<Result[]> {
   const results: Result[] = [installCheck(install)];
   const admin = await readServers();
@@ -303,7 +311,7 @@ export async function caddyChecks(
     results.push({ state: "green", label: "Caddy's admin API answers" });
     results.push(...routeChecks(admin.servers));
   } else {
-    results.push(adminDown(install, admin.why));
+    results.push(adminDown(install, admin.why, runManual));
     results.push({ state: "skipped", label: "devsite's route", detail: "it needs the admin API" });
   }
   results.push(...(await certChecks(cert, storage, ctx)));
