@@ -558,10 +558,10 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
   const asRoot = install.user === "root";
   const { repairs } = p;
   const steps: Step[] = [];
-  // User space, so no sudo even for a root Caddy. It installs the devsite version init runs from.
+  // User space, so no sudo even for a root Caddy, and first, so the app is in /Applications before the one sudo call.
   if (repairs.has("node")) {
     steps.push({
-      text: "install the node and start it at login, as you",
+      text: "install devsite.app in /Applications and start the node at login, as you",
       repair: "node",
       run: async () => installNode(ctx),
     });

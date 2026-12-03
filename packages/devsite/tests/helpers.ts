@@ -2,11 +2,21 @@
 // The setup import is a belt-and-braces double of the bunfig.toml preload: its scratch home holds even when bun test runs from a cwd where bunfig.toml is not picked up.
 import "./setup";
 import { EventEmitter } from "node:events";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import type { Plugin } from "vite";
+import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
 import { run } from "../src/run";
 
@@ -42,7 +52,29 @@ export type IoOpts = {
   terminal?: CliContext["stdin"] | null;
   runCommand?: CliContext["runCommand"];
   env?: CliContext["env"];
+  // false: no devsite.app in the scratch /Applications.
+  app?: boolean;
+  // The stand-in for codesign: whether devsite's Team ID signed the app it checks; by default it did.
+  signed?: (app: string) => boolean;
 };
+
+// A stand-in devsite.app at <root>/Applications whose node executable leads to the program this test's in-process node runs from, so the node reads as running from the app.
+// node: the program a test node runs from, when it is not this test's process.
+export function makeApp(root: string, version: string = pkg.version, node = process.execPath) {
+  return writeApp(join(root, "Applications", "devsite.app"), version, node);
+}
+
+export function writeApp(app: string, version: string, node = process.execPath) {
+  const contents = join(app, "Contents");
+  mkdirSync(join(contents, "MacOS"), { recursive: true });
+  writeFileSync(
+    join(contents, "Info.plist"),
+    `<plist><dict><key>CFBundleShortVersionString</key>\n\t<string>${version}</string></dict></plist>`,
+  );
+  rmSync(join(contents, "MacOS", "devsite"), { force: true });
+  symlinkSync(node, join(contents, "MacOS", "devsite"));
+  return app;
+}
 
 // A CliContext over in-memory io. The env holds only the scratch prefix and the home tests/setup.ts points at, so an ambient DEVSITE_UID can never leak in.
 export function makeIo(opts: IoOpts = {}) {
@@ -57,14 +89,27 @@ export function makeIo(opts: IoOpts = {}) {
     env: {
       DEVSITE_BREW_PREFIX: dirname(dirname(opts.caddyfile ?? scratchCaddyfile())),
       DEVSITE_USER_HOME: opts.home ?? process.env.DEVSITE_USER_HOME,
-      DEVSITE_NODE_PROGRAM: process.env.DEVSITE_NODE_PROGRAM,
-      // The root-owned paths (devsite's dnsmasq files) point at an empty dir, so no run reads this Mac's real /Library.
-      DEVSITE_SYSTEM_ROOT: makeEmptyRepo(),
+      DEVSITE_RELEASE_URL: process.env.DEVSITE_RELEASE_URL,
+      // The root-owned paths (devsite's dnsmasq files, /Applications) point at a scratch dir, so no run reads this Mac's real /Library or apps.
+      DEVSITE_SYSTEM_ROOT: makeSystemRoot(),
       ...opts.env,
     },
-    runCommand: opts.runCommand ?? quietRunner().runCommand,
+    runCommand: signedApps(opts.runCommand ?? quietRunner().runCommand, opts.signed),
   };
+  const root = ctx.env.DEVSITE_SYSTEM_ROOT as string;
+  if (opts.app !== false && !existsSync(join(root, "Applications", "devsite.app"))) makeApp(root);
   return { ctx, stdout, stderr };
+}
+
+// codesign answers before the test's runner, so every runner sees devsite's app as signed unless the test says otherwise.
+function signedApps(
+  inner: CliContext["runCommand"],
+  signed: (app: string) => boolean = () => true,
+): CliContext["runCommand"] {
+  return (cmd, args, opts) =>
+    cmd === "codesign"
+      ? { status: signed(args.at(-1) ?? "") ? 0 : 3, stdout: "" }
+      : inner(cmd, args, opts);
 }
 
 export type CommandCall = {
@@ -183,6 +228,11 @@ export function makeRepo(name = "web", project = "web") {
     JSON.stringify({ name: project, devSite: { name } }),
   );
   return repo;
+}
+
+// A scratch / for the root-owned paths and /Applications; a scenario prints it as /.
+export function makeSystemRoot() {
+  return mkdtempSync(join(tmpdir(), "devsite-system-"));
 }
 
 // A throwaway directory with no devSite route anywhere.

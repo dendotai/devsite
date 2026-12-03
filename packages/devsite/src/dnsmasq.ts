@@ -5,6 +5,7 @@ import { INIT, type Result } from "./checks";
 import type { CliContext } from "./context";
 import { brewPrefix } from "./install";
 import { exec, type RootCommand, xml } from "./io";
+import { systemPath } from "./paths";
 import { type Settings, settingsPath } from "./settings";
 import { readSplitDns, type TailscaleIp, tailscaleIp } from "./tailscale";
 
@@ -27,11 +28,6 @@ export type Dnsmasq = {
   // The listen address of devsite's config on disk, when it names another IP.
   staleIp: string | null;
 };
-
-// DEVSITE_SYSTEM_ROOT points the root-owned paths at a scratch dir in tests.
-function systemPath(ctx: CliContext, ...parts: string[]): string {
-  return join(ctx.env.DEVSITE_SYSTEM_ROOT || "/", ...parts);
-}
 
 export function renderConf(ip: string): string {
   return [
@@ -145,11 +141,11 @@ function readOrNull(path: string): string | null {
 
 // devsite's root-owned dnsmasq files.
 export function dnsmasqPaths(ctx: CliContext) {
-  const dir = systemPath(ctx, "Library", "Application Support", "devsite");
+  const dir = systemPath(ctx.env, "Library", "Application Support", "devsite");
   return {
     conf: join(dir, "dnsmasq.conf"),
     watcher: join(dir, "dnsmasq-watcher.zsh"),
-    plist: systemPath(ctx, "Library", "LaunchDaemons", `${LABEL}.plist`),
+    plist: systemPath(ctx.env, "Library", "LaunchDaemons", `${LABEL}.plist`),
   };
 }
 

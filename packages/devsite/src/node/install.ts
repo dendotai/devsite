@@ -1,59 +1,39 @@
-// How init installs the node (ADR 0005): the devsite program it runs from goes into Application Support, and a per-user LaunchAgent starts it at login and again after a crash.
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+// How init installs the node (ADR 0007): devsite.app, downloaded from the newest GitHub release into /Applications with no sudo, registers the node as its own agent, so macOS starts it at login and names devsite in Login Items.
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { callNode, NODE_PORT } from "../client.mjs";
 import type { CliContext } from "../context";
-import { exec, xml } from "../io";
-import { launchAgentsDir, nodeLog, nodeProgramDir } from "../paths";
+import { exec } from "../io";
+import { nodeLog, supportDir, systemPath, userHome } from "../paths";
+import { isOlder } from "../version";
 import type { PeerState, Status } from "./server";
 
-export const NODE_LABEL = "ai.den.devsite.node";
+export const appPath = (ctx: CliContext) => systemPath(ctx.env, "Applications", "devsite.app");
+const appNode = (ctx: CliContext) => join(appPath(ctx), "Contents", "MacOS", "devsite");
 
-export const nodePlistPath = (ctx: CliContext) =>
-  join(launchAgentsDir(ctx.env), `${NODE_LABEL}.plist`);
-export const installedProgram = (ctx: CliContext) => join(nodeProgramDir(ctx.env), "cli.js");
+// devsite's Team ID; a downloaded app that this team did not sign is never installed.
+export const TEAM_ID = "HYZ7NPA77G";
+const SIGNED_BY_DEVSITE = `=anchor apple generic and certificate leaf[subject.OU] = "${TEAM_ID}"`;
 
-// The file this code runs from: `bun build` makes the whole CLI one file, dist/cli.js, which runs the node too. Run from source, it is this .ts file, which cannot run alone. DEVSITE_NODE_PROGRAM names the file to copy in tests, which run from source.
-const programSource = (ctx: CliContext) =>
-  ctx.env.DEVSITE_NODE_PROGRAM || fileURLToPath(import.meta.url);
+// The newest release, as GitHub's API names it. DEVSITE_RELEASE_URL points it at a local server in tests.
+const RELEASE_URL = "https://api.github.com/repos/dendotai/devsite/releases/latest";
+const APP_ASSET = "devsite.app.zip";
 
-// A Homebrew runtime runs from its versioned Cellar dir, which `brew upgrade` deletes; its opt link follows the upgrade.
-export function stableRuntime(execPath: string): string {
-  return execPath.replace(/^(.*)\/Cellar\/([^/]+)\/[^/]+\/(.*)$/, "$1/opt/$2/$3");
-}
-
-// KeepAlive with SuccessfulExit false starts the node again only after a crash: the SIGTERM of a bootout exits 0, so a stopped node stays stopped. launchd waits at least 10 s between starts.
-export function renderNodePlist(runtime: string, program: string, log: string): string {
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0">',
-    "<dict>",
-    "\t<key>Label</key>",
-    `\t<string>${NODE_LABEL}</string>`,
-    "\t<key>ProgramArguments</key>",
-    "\t<array>",
-    `\t\t<string>${xml(runtime)}</string>`,
-    `\t\t<string>${xml(program)}</string>`,
-    "\t\t<string>node</string>",
-    "\t</array>",
-    "\t<key>RunAtLoad</key>",
-    "\t<true/>",
-    "\t<key>KeepAlive</key>",
-    "\t<dict>",
-    "\t\t<key>SuccessfulExit</key>",
-    "\t\t<false/>",
-    "\t</dict>",
-    "\t<key>StandardOutPath</key>",
-    `\t<string>${xml(log)}</string>`,
-    "\t<key>StandardErrorPath</key>",
-    `\t<string>${xml(log)}</string>`,
-    "</dict>",
-    "</plist>",
-    "",
-  ].join("\n");
-}
+// The node as devsite 2.0 installed it: a copy of the CLI in Application Support, started by a LaunchAgent. init moves a Mac off it, and uninstall removes what is left.
+const LAUNCH_AGENT_LABEL = "ai.den.devsite.node";
+export const launchAgentPlist = (ctx: CliContext) =>
+  join(userHome(ctx.env), "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
+export const launchAgentProgramDir = (ctx: CliContext) => join(supportDir(ctx.env), "node");
 
 export type NodeAnswer = { ok: true; status: Status } | { ok: false; why: string };
 
@@ -120,67 +100,175 @@ async function waitForAnswer(wanted: boolean, waitMs: number): Promise<NodeAnswe
 
 export const nodeAddress = () => `127.0.0.1:${NODE_PORT}`;
 
-// launchd can refuse a bootstrap while the job of the bootout before it still exits ("Bootstrap failed: 5").
-const BOOTSTRAP_TRIES = 5;
-const BOOTSTRAP_GAP_MS = 500;
-
 // An empty DEVSITE_UID must not count: Number("") is 0, which would read as root.
 export const userId = (ctx: CliContext) =>
   ctx.env.DEVSITE_UID ? Number(ctx.env.DEVSITE_UID) : (process.getuid?.() ?? -1);
-const nodeJob = (ctx: CliContext) => `gui/${userId(ctx)}/${NODE_LABEL}`;
 
-// A node that still answers after the bootout is not the LaunchAgent's.
-async function bootOutNode(command: string, ctx: CliContext) {
-  exec("launchctl", ["bootout", nodeJob(ctx)], ctx, true);
-  const old = await waitForAnswer(false, nodeWaitMs(ctx));
-  if (old.ok) {
-    throw new Error(
-      `process ${old.status.pid} (devsite ${old.status.version}) holds ${nodeAddress()}, and it is not the node's LaunchAgent. Stop it, then run ${command} again.`,
+// The version in the app's Info.plist, which build.sh sets to the released version; null with no app.
+export function appVersion(ctx: CliContext): string | null {
+  try {
+    const plist = readFileSync(join(appPath(ctx), "Contents", "Info.plist"), "utf8");
+    return (
+      plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)?.[1] ?? null
     );
+  } catch {
+    return null;
   }
 }
 
-export function nodeInstalled(ctx: CliContext): boolean {
+export function signedByDevsite(app: string, ctx: CliContext): boolean {
   return (
-    existsSync(nodePlistPath(ctx)) ||
-    exec("launchctl", ["print", nodeJob(ctx)], ctx, true).status === 0
+    exec("codesign", ["--verify", "--deep", "--strict", `-R${SIGNED_BY_DEVSITE}`, app], ctx, true)
+      .status === 0
   );
 }
 
-// The bootout's SIGTERM closes the node, which tells each follower it is going, so a follower starts a takeover (ADR 0005).
-export async function uninstallNode(ctx: CliContext) {
-  await bootOutNode("uninstall", ctx);
-  rmSync(nodePlistPath(ctx), { force: true });
+// The node's executable is the app's when both paths lead to one file; a test's app links to the program its node runs from.
+export function runsFromApp(runtime: string | undefined, ctx: CliContext): boolean {
+  if (runtime === undefined) return false;
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return null;
+    }
+  };
+  const node = real(runtime);
+  return node !== null && node === real(appNode(ctx));
 }
 
-// A bootout of a node that is not loaded fails, and the install goes on: only the bootstrap must work.
-export async function installNode(ctx: CliContext) {
-  const source = programSource(ctx);
-  if (!source.endsWith(".js")) {
+export function nodeInstalled(ctx: CliContext): boolean {
+  return existsSync(appPath(ctx)) || existsSync(launchAgentPlist(ctx));
+}
+
+// launchctl and the app's launcher stop a node by SIGTERM, which closes it and tells each follower it is going, so a follower starts a takeover (ADR 0005). A node that still answers after both is no node devsite started.
+async function stopNode(command: string, ctx: CliContext) {
+  exec("launchctl", ["bootout", `gui/${userId(ctx)}/${LAUNCH_AGENT_LABEL}`], ctx, true);
+  if (existsSync(appPath(ctx))) launchApp(["unregister"], ctx);
+  const old = await waitForAnswer(false, nodeWaitMs(ctx));
+  if (old.ok) {
     throw new Error(
-      "init installs the node from the built devsite: run `bun run build`, then `node dist/cli.js init`",
+      `process ${old.status.pid} (devsite ${old.status.version}) holds ${nodeAddress()}, and devsite.app did not start it. Stop it, then run ${command} again.`,
     );
   }
-  const uid = userId(ctx);
-  const program = installedProgram(ctx);
-  const log = nodeLog(ctx.env);
-  mkdirSync(dirname(program), { recursive: true });
-  mkdirSync(dirname(log), { recursive: true });
-  mkdirSync(launchAgentsDir(ctx.env), { recursive: true });
-  copyFileSync(source, program);
-  writeFileSync(nodePlistPath(ctx), renderNodePlist(stableRuntime(process.execPath), program, log));
-  const waitMs = nodeWaitMs(ctx);
-  // An old node left answering means the new node could not bind its port, and init would read the old one as installed.
-  await bootOutNode("init", ctx);
-  for (let tries = 1; ; tries++) {
-    const boot = exec("launchctl", ["bootstrap", `gui/${uid}`, nodePlistPath(ctx)], ctx, true);
-    if (boot.status === 0) break;
-    if (tries === BOOTSTRAP_TRIES) {
-      throw new Error(`\`launchctl bootstrap gui/${uid} ${nodePlistPath(ctx)}\` failed`);
+}
+
+function removeLaunchAgent(ctx: CliContext) {
+  rmSync(launchAgentPlist(ctx), { force: true });
+  rmSync(launchAgentProgramDir(ctx), { recursive: true, force: true });
+}
+
+// macOS refuses SMAppService's register from a program a shell started, so the launcher runs through `open`; -W waits until it exits.
+function launchApp(args: string[], ctx: CliContext) {
+  return exec("open", ["-W", "-a", appPath(ctx), "--args", ...args], ctx, true);
+}
+
+export async function uninstallNode(ctx: CliContext) {
+  await stopNode("uninstall", ctx);
+  removeLaunchAgent(ctx);
+  rmSync(appPath(ctx), { recursive: true, force: true });
+}
+
+type Release = { version: string; zip: string };
+
+type ReleaseAnswer = { ok: true; release: Release } | { ok: false; why: string };
+
+async function newestRelease(ctx: CliContext): Promise<ReleaseAnswer> {
+  const url = ctx.env.DEVSITE_RELEASE_URL || RELEASE_URL;
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return { ok: false, why: `${url} answered HTTP ${res.status}` };
+    const body = (await res.json()) as {
+      tag_name?: string;
+      assets?: { name: string; browser_download_url: string }[];
+    };
+    const zip = body.assets?.find((a) => a.name === APP_ASSET)?.browser_download_url;
+    if (body.tag_name === undefined || zip === undefined) {
+      return {
+        ok: false,
+        why: `the newest release (${body.tag_name ?? "no tag"}) has no ${APP_ASSET}`,
+      };
     }
-    await sleep(BOOTSTRAP_GAP_MS);
+    return { ok: true, release: { version: body.tag_name.replace(/^v/, ""), zip } };
+  } catch (e) {
+    return { ok: false, why: `${url} did not answer (${(e as Error).message})` };
   }
+}
+
+// The app, unzipped and checked in a scratch dir; its path there.
+async function downloadApp(release: Release, ctx: CliContext): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), "devsite-app-"));
+  try {
+    const zip = join(dir, APP_ASSET);
+    const res = await fetch(release.zip, { signal: AbortSignal.timeout(120_000) });
+    if (!res.ok) throw new Error(`the download of ${release.zip} answered HTTP ${res.status}`);
+    writeFileSync(zip, Buffer.from(await res.arrayBuffer()));
+    // ditto is how the release zipped the app, and it keeps the bundle's symlinks and signature whole.
+    if (exec("ditto", ["-x", "-k", zip, dir], ctx, true).status !== 0) {
+      throw new Error(`\`ditto -x -k ${zip} ${dir}\` could not unzip the app`);
+    }
+    const app = join(dir, "devsite.app");
+    if (!existsSync(app) || !signedByDevsite(app, ctx)) {
+      throw new Error(
+        `the downloaded devsite.app ${release.version} is not signed by devsite's Team ID (${TEAM_ID}), so init did not install it`,
+      );
+    }
+    return app;
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+// A rename across volumes fails; a copy then moves the app.
+function moveInto(from: string, to: string) {
+  try {
+    renameSync(from, to);
+  } catch {
+    cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+    rmSync(from, { recursive: true, force: true });
+  }
+}
+
+// The newest release's app, downloaded when it is newer than the signed app installed; null keeps the installed app. Either way, a running node newer than the app that would run stops the install.
+async function downloadNewerApp(ctx: CliContext): Promise<string | null> {
+  const signed = appVersion(ctx);
+  const installed = signed !== null && signedByDevsite(appPath(ctx), ctx) ? signed : null;
+  const answer = await newestRelease(ctx);
+  if (!answer.ok && installed === null) {
+    throw new Error(`init could not download devsite.app: ${answer.why}`);
+  }
+  const release = answer.ok ? answer.release : null;
+  const keep = installed !== null && (release === null || !isOlder(installed, release.version));
+  const version = keep ? (installed as string) : (release as Release).version;
+  const running = await readNode();
+  if (running.ok && isOlder(version, running.status.version)) {
+    const app = keep ? `devsite.app ${version} in /Applications` : `the newest release ${version}`;
+    throw new Error(
+      `the node runs devsite ${running.status.version}, newer than ${app}, and init never installs an older node; stop it, then run init again`,
+    );
+  }
+  return keep ? null : downloadApp(release as Release, ctx);
+}
+
+export async function installNode(ctx: CliContext) {
+  const downloaded = await downloadNewerApp(ctx);
+  // An old node left answering means the new node could not bind its port, and init would read the old one as installed.
+  await stopNode("init", ctx);
+  removeLaunchAgent(ctx);
+  if (downloaded !== null) {
+    rmSync(appPath(ctx), { recursive: true, force: true });
+    moveInto(downloaded, appPath(ctx));
+    rmSync(dirname(downloaded), { recursive: true, force: true });
+  }
+  launchApp(["register"], ctx);
+  const waitMs = nodeWaitMs(ctx);
   if (!(await waitForAnswer(true, waitMs)).ok) {
-    throw new Error(`the node did not answer within ${waitMs / 1000} s. See its log: ${log}`);
+    throw new Error(
+      `the node did not answer within ${waitMs / 1000} s. See its log: ${nodeLog(ctx.env)}`,
+    );
   }
 }
