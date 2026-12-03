@@ -3,7 +3,16 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { processRunner } from "../src/context";
-import { type CommandCall, cli, fakeStdin, MISSING, makeRepo, scriptedRunner } from "./helpers";
+import {
+  type CommandCall,
+  cli,
+  fakeStdin,
+  MISSING,
+  makeHome,
+  makeRepo,
+  scriptedRunner,
+  writeSettings,
+} from "./helpers";
 import {
   type Machine,
   mockAdmin,
@@ -75,13 +84,25 @@ function runner(m: Machine, a: Answers = {}) {
 async function devsite(
   argv: string[],
   m: Machine,
-  opts: { stdin?: string; terminal?: string | null; answers?: Answers; node?: false } = {},
+  opts: {
+    stdin?: string;
+    terminal?: string | null;
+    answers?: Answers;
+    node?: false;
+    settings?: object;
+  } = {},
 ) {
   const cwd = makeRepo();
   if (opts.node !== false) await useNodeWith({ web: { folder: join(cwd, "apps", "web") } });
   const { runCommand, calls } = runner(m, opts.answers);
+  let home: string | undefined;
+  if (opts.settings !== undefined) {
+    home = makeHome();
+    writeSettings(home, opts.settings);
+  }
   const r = await cli(argv, {
     cwd,
+    home,
     caddyfile: m.caddyfile,
     runCommand,
     stdin: fakeStdin(opts.stdin ?? "", false),
@@ -314,6 +335,29 @@ test("init --ca - into a Caddy that runs as root: refused, nothing changed", asy
   expect(r.status).toBe(1);
 });
 
+test("init --ca - with caddy.run manual: imports the root, runs no brew services, and hands the restart to you", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine({ caddyfile: USER_CADDYFILE });
+  caddyHasServed(m);
+  const r = await devsite(["init", "--ca", "-"], m, {
+    stdin: importText(),
+    answers: { caddy: { user: "me" } },
+    settings: { caddy: { run: "manual" } },
+  });
+  expect(readFileSync(join(local(m), "root.crt"), "utf8")).toBe(pki.otherRoot);
+  expect(r.acted.filter((c) => /^brew services (start|restart)/.test(c))).toEqual([]);
+  expect(r.stdout).toContain(
+    "restart Caddy yourself, so it serves certificates from the imported root",
+  );
+  expect(r.stdout).toContain(
+    "caddy.run is manual in your devsite settings, so init does not restart it",
+  );
+  expect(r.stdout).toContain(
+    "\n  restart Caddy: a reload keeps serving the certificates Caddy holds in memory\n",
+  );
+  expect(r.status).toBe(0);
+});
+
 test("init --ca - into a running Caddy that brew services did not start: refused, nothing changed", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
@@ -323,8 +367,9 @@ test("init --ca - into a running Caddy that brew services did not start: refused
     answers: { caddy: { user: "me" } },
   });
   expect(r.stderr).toContain(
-    "Caddy runs under launchd, which init cannot restart: stop Caddy, run init --ca - again, then start Caddy; nothing changed.",
+    'Caddy runs under launchd, which init cannot restart: stop Caddy, run init --ca - again, then start Caddy; or set caddy.run to "manual" in ',
   );
+  expect(r.stderr).toContain(" to restart Caddy yourself; nothing changed.");
   expect(snapshot(m.dir)).toEqual(before);
   expect(r.status).toBe(1);
 });

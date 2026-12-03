@@ -19,7 +19,7 @@ export function readJsonConfig(path: string): { text: string; config: CaddyConfi
   }
 }
 
-// Where init cannot put devsite's objects into Caddy, it prints them as JSON for the user to add: a Caddy with no config file whose loads the caddy.reload setting hands to the user (a write through the admin API is the load), or a config file that is not JSON.
+// Where init cannot put devsite's objects into Caddy, it prints them as JSON for the user to add: a Caddy with no config file whose loads the caddy.run setting hands to the user (a write through the admin API is the load), or a config file that is not JSON.
 // file: the JSON file as init read it, so the decision and the edit see one read.
 export function initPrintsJson(
   install: KnownInstall,
@@ -27,7 +27,7 @@ export function initPrintsJson(
   file = install.configKind === "json" ? readJsonConfig(install.config) : null,
 ): boolean {
   if (install.configKind === "caddyfile") return false;
-  if (install.configKind === "api") return settings.caddy.reload === "manual";
+  if (install.configKind === "api") return settings.caddy.run === "manual";
   return file === null;
 }
 

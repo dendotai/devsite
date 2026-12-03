@@ -105,7 +105,7 @@ async function planCaddy(ctx: CliContext): Promise<CaddyPlan | string | null> {
   const install = findCaddy(settings, ctx);
   if (install.kind === "unknown") return null;
   const asRoot = install.user === "root";
-  const manual = settings.caddy.reload === "manual";
+  const manual = settings.caddy.run === "manual";
   const steps: Step[] = [];
   const changes: Change[] = [];
   let firstBackup: string | null = null;
@@ -122,7 +122,7 @@ async function planCaddy(ctx: CliContext): Promise<CaddyPlan | string | null> {
       for (const op of ops) {
         steps.push({
           text: `${op.planLine.replace(/^deletes/, "delete")} yourself`,
-          details: ["caddy.reload is manual in your devsite settings, so uninstall does not do it"],
+          details: ["caddy.run is manual in your devsite settings, so uninstall does not do it"],
           handedToUser: ["curl", "-X", "DELETE", `${adminBase()}${op.path}`],
         });
       }
@@ -200,9 +200,7 @@ async function planCaddy(ctx: CliContext): Promise<CaddyPlan | string | null> {
     if (manual) {
       steps.push({
         text: "reload Caddy yourself, so it stops serving devsite's route",
-        details: [
-          "caddy.reload is manual in your devsite settings, so uninstall does not reload it",
-        ],
+        details: ["caddy.run is manual in your devsite settings, so uninstall does not reload it"],
         handedToUser: reload,
       });
     } else if (asRoot) {
@@ -335,13 +333,18 @@ async function planTrust(install: CaddyInstall | null, ctx: CliContext, plan: Sh
   });
 }
 
-// devsite does not record whether it installed these, so each one stays unless the user answers y.
-function planBrew(install: CaddyInstall | null, ctx: CliContext, plan: SharedPlan) {
+// devsite does not record whether it installed these, so each one stays unless the user answers y. caddy.run manual hands every action on the Caddy process to the user, so uninstall asks nothing about its service.
+function planBrew(
+  install: CaddyInstall | null,
+  caddyManual: boolean,
+  ctx: CliContext,
+  plan: SharedPlan,
+) {
   const prefix = brewPrefix(ctx);
   if (prefix === null) return;
   const rootCaddy = install !== null && install.kind !== "unknown" && install.user === "root";
   const caddy = existsSync(join(prefix, "opt", "caddy"));
-  if (caddy && brewService(ctx)?.loaded === true) {
+  if (caddy && !caddyManual && brewService(ctx)?.loaded === true) {
     const stop = ["brew", "services", "stop", "caddy"];
     plan.items.push({
       heading: "Caddy's Homebrew service",
@@ -378,7 +381,7 @@ async function planShared(ctx: CliContext): Promise<SharedPlan> {
   const read = readSettings(ctx);
   const install = read.ok ? findCaddy(read.settings, ctx) : null;
   await planTrust(install, ctx, plan);
-  planBrew(install, ctx, plan);
+  planBrew(install, read.ok && read.settings.caddy.run === "manual", ctx, plan);
   return plan;
 }
 

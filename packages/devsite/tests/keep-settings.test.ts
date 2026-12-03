@@ -270,14 +270,14 @@ test("a JSON config: init adds devsite's objects to the file, shows its diff, ke
   expect(again.stdout).toContain("Nothing to do: init changed nothing.");
 });
 
-test("a JSON config and caddy.reload manual: init edits the file and hands the reload to you", async () => {
+test("a JSON config and caddy.run manual: init edits the file and hands the reload to you", async () => {
   const { m, json, user, caddy } = jsonMachine();
   await mockAdmin([], { config: user });
   const r = await devsite(
     ["init"],
     m.caddyfile,
     { caddy },
-    { settings: { caddy: { reload: "manual" } } },
+    { settings: { caddy: { run: "manual" } } },
   );
   expect(r.stdout).toContain("+++ caddy.json");
   expect(r.ran.filter((c) => c.startsWith("caddy reload"))).toEqual([]);
@@ -368,11 +368,11 @@ test("a Caddy config that turns persist off: the plan says a restart drops devsi
   );
 });
 
-test("a Caddy run with no --config and caddy.reload manual: init prints the JSON and writes nothing to Caddy", async () => {
+test("a Caddy run with no --config and caddy.run manual: init prints the JSON and writes nothing to Caddy", async () => {
   const m = setUpMachine({ caddyfile: "", devsiteFiles: false });
   const caddy = { user: "den", args: `${m.prefix}/opt/caddy/bin/caddy run`, pid: 4242 };
   await mockAdmin([]);
-  const settings = { caddy: { reload: "manual" } };
+  const settings = { caddy: { run: "manual" } };
   const r = await devsite(["init"], m.caddyfile, { caddy }, { settings });
   expect(r.stdout).toContain("Add devsite's route to your Caddy config, as JSON");
   expect(adminWrites).toEqual([]);

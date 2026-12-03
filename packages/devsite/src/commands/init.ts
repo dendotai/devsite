@@ -65,7 +65,15 @@ import { limitSecret, SECRET_RE, storeSecret } from "../keychain";
 import { RELAYED_HEADER, type RouteState } from "../node-api";
 import { nodeLog, supportDir } from "../paths";
 import { readSettings, type Settings, settingsPath } from "../settings";
-import { confirm, printSteps, runInTerminal, runSteps, type Step, sortSteps } from "../steps";
+import {
+  confirm,
+  printSteps,
+  runInTerminal,
+  runSteps,
+  type Step,
+  shellQuote,
+  sortSteps,
+} from "../steps";
 import { caRootFile, findStorage, rootCrtIn } from "../storage";
 import { readSplitDns, TRUST_CREDENTIALS_URL, tailscaleChecks } from "../tailscale";
 
@@ -419,13 +427,16 @@ function rootWriteCommands(changes: Change[], userFile: string | null) {
 }
 
 // Inside the one sudo call init cannot wait in-process, so the shell waits for the admin API the way waitForCaddyAdmin does: any HTTP answer means the listener is up.
-function waitForAdminCommand(): RootCommand {
+function waitForAdminCommand(settingsFile: string): RootCommand {
   const tries = ADMIN_WAIT_MS / 100;
+  const stop =
+    `the Caddy service did not start within ${ADMIN_WAIT_MS / 1000} s. ` +
+    `If you run Caddy another way, set caddy.run to "manual" in ${settingsFile}, start Caddy that way, then run \`bunx devsite init\` again.`;
   return Object.assign(
     [
       "sh",
       "-c",
-      `i=0; until curl -so /dev/null ${adminBase()}/config/; do i=$((i+1)); [ $i -ge ${tries} ] && exit 1; sleep 0.1; done`,
+      `i=0; until curl -so /dev/null ${adminBase()}/config/; do i=$((i+1)); [ $i -ge ${tries} ] && { echo ${shellQuote(stop)} >&2; exit 1; }; sleep 0.1; done`,
     ],
     { shown: `wait up to ${ADMIN_WAIT_MS / 1000} s for Caddy's admin API` },
   );
@@ -628,14 +639,23 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
           },
     );
   }
-  if (repairs.has("start")) {
+  const caddyManual = p.settings.caddy.run === "manual";
+  const handedDetail = (action: string) =>
+    `caddy.run is manual in your devsite settings, so init does not ${action} it`;
+  if (repairs.has("start") && caddyManual) {
+    steps.push({
+      text: "start Caddy yourself, so it reads devsite's files",
+      details: [handedDetail("start")],
+      handedToUser: `make Caddy's admin API answer on ${adminBase()}`,
+    });
+  } else if (repairs.has("start")) {
     // Caddy serves nothing while its admin API is down, so the start drops no live route; the new process reads the files written above.
     steps.push(
       asRoot
         ? {
             text: "start Caddy as root",
             repair: "start",
-            root: [["brew", "services", "start", "caddy"], waitForAdminCommand()],
+            root: [["brew", "services", "start", "caddy"], waitForAdminCommand(settingsPath(ctx))],
           }
         : {
             text: "start Caddy as you",
@@ -646,7 +666,8 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
                 // `brew services start` does nothing for a service launchd still has loaded after Caddy crashed.
                 throw new Error(
                   `the Caddy service did not start within ${ADMIN_WAIT_MS / 1000} s. See ${install.log ?? "Caddy's log"}.\n` +
-                    "If `brew services start caddy` said the service is already started, Caddy crashed while loaded: run `brew services restart caddy`, then `bunx devsite init` again.",
+                    "If `brew services start caddy` said the service is already started, Caddy crashed while loaded: run `brew services restart caddy`, then `bunx devsite init` again.\n" +
+                    `If you run Caddy another way, set caddy.run to "manual" in ${settingsPath(ctx)}, start Caddy that way, then run \`bunx devsite init\` again.`,
                 );
               }
             },
@@ -656,13 +677,10 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
     // `caddy reload` adapts a Caddyfile and posts the config to the running Caddy's admin API, whatever service manager runs Caddy.
     const reload = reloadCommand(install, userFile);
     const text = "load the Caddy config through Caddy's admin API";
-    if (p.settings.caddy.reload === "manual") {
+    if (caddyManual) {
       steps.push({
         text: "reload Caddy yourself, so it reads the files written above",
-        details: [
-          "caddy.reload is manual in your devsite settings, so init does not reload it",
-          ...p.dropped,
-        ],
+        details: [handedDetail("reload"), ...p.dropped],
         handedToUser: reload,
       });
     } else if (asRoot) {
@@ -689,20 +707,30 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
   }
   // A reload makes a new intermediate but keeps serving the certificates Caddy holds in memory, so only a restart serves the imported root.
   if (p.restartCaddy && install.running !== null && !repairs.has("start")) {
-    steps.push({
-      text: "restart Caddy, so it serves certificates from the imported root",
-      run: async () => {
-        runInTerminal("brew", ["services", "restart", "caddy"], ctx);
-        if (!(await waitForCaddyAdmin())) {
-          throw new Error(
-            `Caddy did not answer within ${ADMIN_WAIT_MS / 1000} s of its restart. See ${install.log ?? "Caddy's log"}, then pipe the root into \`bunx devsite init --ca -\` again: it restarts Caddy.`,
-          );
-        }
-      },
-    });
+    steps.push(
+      caddyManual
+        ? {
+            text: "restart Caddy yourself, so it serves certificates from the imported root",
+            details: [handedDetail("restart")],
+            handedToUser:
+              "restart Caddy: a reload keeps serving the certificates Caddy holds in memory",
+          }
+        : {
+            text: "restart Caddy, so it serves certificates from the imported root",
+            run: async () => {
+              runInTerminal("brew", ["services", "restart", "caddy"], ctx);
+              if (!(await waitForCaddyAdmin())) {
+                throw new Error(
+                  `Caddy did not answer within ${ADMIN_WAIT_MS / 1000} s of its restart. See ${install.log ?? "Caddy's log"}, then pipe the root into \`bunx devsite init --ca -\` again: it restarts Caddy.\n` +
+                    `If you run Caddy another way, set caddy.run to "manual" in ${settingsPath(ctx)}, restart Caddy that way, then run \`bunx devsite doctor\`.`,
+                );
+              }
+            },
+          },
+    );
   }
-  // Caddy's own auto-trust needs an interactive prompt it cannot get as a background service, so init runs `caddy trust`; it reads the CA from the admin API, which the steps above leave answering.
-  if (repairs.has("trust")) {
+  // Caddy's own auto-trust needs an interactive prompt it cannot get as a background service, so init runs `caddy trust`; it reads the CA from the admin API, which the steps above leave answering. A start handed to the user leaves it down, so the trust waits for the next run.
+  if (repairs.has("trust") && !(caddyManual && repairs.has("start"))) {
     steps.push({ text: "trust Caddy's local CA", repair: "trust", root: [["caddy", "trust"]] });
   }
   if (repairs.has("unblock-node") && p.nodeRuntime !== null) {
@@ -1308,6 +1336,7 @@ async function runInit(
     return 1;
   }
   const settings = read.settings;
+  const runManual = settings.caddy.run === "manual" ? settingsPath(ctx) : null;
   const install = findCaddy(settings, ctx);
   if (install.kind === "unknown") {
     ctx.stderr.write(
@@ -1327,8 +1356,8 @@ async function runInit(
         ? `devsite cannot read Caddy's storage (${storage.source})`
         : install.user === "root"
           ? "init --ca imports only into a Caddy that runs as you; this one runs as root"
-          : install.running !== null && install.manager !== "brew services"
-            ? `Caddy runs under ${install.manager}, which init cannot restart: stop Caddy, run init --ca - again, then start Caddy`
+          : install.running !== null && install.manager !== "brew services" && runManual === null
+            ? `Caddy runs under ${install.manager}, which init cannot restart: stop Caddy, run init --ca - again, then start Caddy; or set caddy.run to "manual" in ${settingsPath(ctx)} to restart Caddy yourself`
             : null;
     if (storage.root === null || refusal !== null) {
       ctx.stderr.write(`${refusal}; nothing changed.\n`);
@@ -1422,6 +1451,7 @@ async function runInit(
     ...nodeChecks(node, ctx),
     ...(await caddyChecks(install, storage, ctx, {
       cert: certTarget(node),
+      runManual,
       jsonFix: printsJson ? JSON_FIX_IN_INIT : undefined,
     })),
     ...tailscale,
@@ -1525,9 +1555,10 @@ async function runInit(
       : [`  ${c.rel} — ${c.generated}, ${existsSync(c.abs) ? "rewritten" : "new"}\n`],
   );
   if (named.length > 0) ctx.stdout.write(`\n${named.join("")}`);
-  // A plan of manual steps only changes nothing on this Mac, so it needs no y: each manual step asks its own questions.
+  // A plan of manual steps only changes nothing on this Mac, so it needs no y: each manual step asks its own questions. A plan of handed steps only prints them, so it needs no y and no terminal.
   const manualOnly = steps.every((s) => s.manual !== undefined);
-  if (!ctx.stdin.isTTY) {
+  const handedOnly = steps.every((s) => s.handedToUser !== undefined);
+  if (!ctx.stdin.isTTY && !handedOnly) {
     if (manualOnly) {
       ctx.stdout.write("\nRun `bunx devsite init` in a terminal to be guided through it.\n");
       return peer !== null && !(await saveAndReportPeerPort(peer, ctx)) ? 1 : 0;
@@ -1542,7 +1573,11 @@ async function runInit(
     );
     return 1;
   }
-  if (!manualOnly && !(await confirm(`\n${paint(BOLD, "Apply these changes?")}`, ctx))) {
+  if (
+    !manualOnly &&
+    !handedOnly &&
+    !(await confirm(`\n${paint(BOLD, "Apply these changes?")}`, ctx))
+  ) {
     ctx.stderr.write("Stopped — nothing changed.\n");
     return 1;
   }
@@ -1560,6 +1595,7 @@ async function runInit(
     ...nodeChecks(nodeAfter, ctx),
     ...(await caddyChecks(after, storageAfter, ctx, {
       cert: certTarget(nodeAfter),
+      runManual,
       jsonFix: printsJson ? JSON_FIX_IN_INIT : undefined,
     })),
     ...tailscaleChecks(dnsAfter.tailscale, nodeAfter.ok ? await readPeers() : [], ctx),

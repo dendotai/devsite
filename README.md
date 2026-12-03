@@ -131,7 +131,7 @@ On a set-up Mac `init` prints the checks, then `Nothing to do: init changed noth
 - Your own `storage` line stays, and devsite uses that storage, so your CA stays the one your devices trust.
 - Your own site blocks keep their `default_bind`: `init` stops and names the ways past (`import devsite-guard` in each site, or the `caddy.user` setting).
 - A Caddy with a JSON config: `init` adds devsite's route to the file, shown in the plan's diff, and reloads it. devsite's route goes first in each server that listens on 443, or into a new server `devsite` on `:443` when none does. Each object devsite adds carries an `@id` tag that starts with `devsite.`, and a rerun replaces only tagged objects.
-- A Caddy run with no `--config`: `init` adds the same objects through the admin API. Only `caddy run --resume` loads them again after a restart; with no `--resume`, run `init` after each restart. With `caddy.reload` set to `"manual"`, `init` prints the JSON instead.
+- A Caddy run with no `--config`: `init` adds the same objects through the admin API. Only `caddy run --resume` loads them again after a restart; with no `--resume`, run `init` after each restart. With `caddy.run` set to `"manual"`, `init` prints the JSON instead.
 
 A message that stops `init` names the setting that gets you past it.
 
@@ -174,7 +174,7 @@ Each red check names its fix: `bunx devsite init`, a setting, or a manual step.
   "caddy": {
     "config": "/etc/caddy/Caddyfile", // the main Caddy config, for a Caddy not installed with Homebrew that runs with no --config
     "user": "root", // "user" or "root": the user Caddy runs as, over what devsite found
-    "reload": "manual" // init writes devsite's files; you reload Caddy (a Caddy with no config file: init prints the JSON)
+    "run": "manual" // init writes devsite's files; you start, reload, and restart Caddy (a Caddy with no config file: init prints the JSON)
   },
   "dnsmasq": {
     "run": "manual" // init runs no dnsmasq; you make a DNS server answer .internal on the Tailscale IP

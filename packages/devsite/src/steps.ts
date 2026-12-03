@@ -30,7 +30,7 @@ export function sudoAll(commands: string[][], ctx: CliContext) {
   runInTerminal("sudo", ["-p", "\n  Password for sudo (%u): ", "sh", "-c", script], ctx);
 }
 
-// A root step's commands join the run's one sudo call. A step handed to the user is a command printed after the run instead of running it, because a setting handed that change to the user.
+// A root step's commands join the run's one sudo call. A step handed to the user is printed after the run instead of running it, because a setting handed that change to the user: a command, or what must be true when devsite cannot know the command.
 // afterRoot: runs after the sudo call, so a root step can still use what it deletes.
 // A manual step is one only the user can do, in a web page; the run guides it after the root steps.
 // repair: the red check this step fixes, so a check still red after the run names the step.
@@ -51,7 +51,13 @@ export type Step = { text: string; planNote?: string; details?: string[]; repair
       handedToUser?: never;
       manual?: never;
     }
-  | { handedToUser: string[]; run?: never; root?: never; afterRoot?: never; manual?: never }
+  | {
+      handedToUser: string[] | string;
+      run?: never;
+      root?: never;
+      afterRoot?: never;
+      manual?: never;
+    }
   | {
       manual: () => Promise<void>;
       run?: never;
@@ -130,9 +136,9 @@ export async function runSteps(
     await s.manual();
   }
   for (const [i, s] of steps.entries()) {
-    if (s.handedToUser === undefined) continue;
-    ctx.stdout.write(
-      `\n${stepLine(s, i, steps.length, paint)}\n  ${s.handedToUser.map(shellQuote).join(" ")}\n`,
-    );
+    const handed = s.handedToUser;
+    if (handed === undefined) continue;
+    const line = typeof handed === "string" ? handed : handed.map(shellQuote).join(" ");
+    ctx.stdout.write(`\n${stepLine(s, i, steps.length, paint)}\n  ${line}\n`);
   }
 }

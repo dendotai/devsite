@@ -25,7 +25,7 @@ import { hasSecret, SECRET_ITEM_DESCRIPTION } from "../keychain";
 import { peerIpOf, type Status } from "../node-api";
 import { nodeLog, settingsFile, supportDir } from "../paths";
 import { discoverProjects, type RepoProject } from "../repo";
-import { readSettings } from "../settings";
+import { readSettings, settingsPath } from "../settings";
 import { findStorage, type Storage } from "../storage";
 import { tailscaleChecks } from "../tailscale";
 import { caddyfileBackups, refuseRoot } from "./init";
@@ -158,6 +158,7 @@ export async function doctor(ctx: CliContext = processContext()): Promise<number
         ]
       : await caddyChecks(install, storage ?? (await findStorage(install, ctx)), ctx, {
           cert: certTarget(node),
+          runManual: read.settings.caddy.run === "manual" ? settingsPath(ctx) : null,
           jsonFix: initPrintsJson(install, read.settings) ? JSON_FIX : undefined,
         });
   printSection("Caddy", caddyResults, paint, ctx);
