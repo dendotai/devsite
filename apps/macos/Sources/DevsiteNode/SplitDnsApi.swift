@@ -1,4 +1,4 @@
-// The `internal` split DNS route through Tailscale's API (#110, src/node/split-dns-api.ts), with an OAuth client secret of the `dns` scope. The API docs: https://tailscale.com/kb/1215/oauth-clients (the token), and the API's OpenAPI schema (`getSplitDns`, `updateSplitDns`).
+// The `internal` split DNS route through Tailscale's API (#110), with an OAuth client secret of the `dns` scope. The API docs: https://tailscale.com/kb/1215/oauth-clients (the token), and the API's OpenAPI schema (`getSplitDns`, `updateSplitDns`).
 import Foundation
 import NIOConcurrencyHelpers
 

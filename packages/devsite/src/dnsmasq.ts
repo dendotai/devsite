@@ -11,7 +11,7 @@ import { readSplitDns, type TailscaleIp, tailscaleIp } from "./tailscale";
 
 const LABEL = "ai.den.devsite.dnsmasq";
 // Any name answers: devsite's config answers every `.internal` name.
-export const PROBE_NAME = "devsite-check.internal";
+const PROBE_NAME = "devsite-check.internal";
 
 // about: what the file is, the line init prints in place of its diff, since devsite writes it whole.
 type DnsFile = { abs: string; about: string; current: string | null; next: string };

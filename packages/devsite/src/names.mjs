@@ -1,7 +1,7 @@
 // The one place a project's devSite.name is read, checked, and turned into host names.
 
 // One DNS label, because Caddy's `*.internal` and `*.localhost` route matches one label. A name reaches the node's state and HTTP paths, so a name that is not a plain label must never get past this check.
-export const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i;
+const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 /** @param {string} name */
 // Lowercase: DNS is case-insensitive, and the node keys its state by the lowercase name.

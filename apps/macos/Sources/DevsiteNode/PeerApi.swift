@@ -1,4 +1,4 @@
-// The routes another Mac's node calls on this Mac's Tailscale IPs (src/node/server.ts): `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
+// The routes another Mac's node calls on this Mac's Tailscale IPs: `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
 import Foundation
 import NIOCore
 import NIOHTTP1

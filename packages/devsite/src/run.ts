@@ -6,7 +6,6 @@ import pkg from "../package.json";
 import { caExport } from "./commands/ca";
 import { doctor } from "./commands/doctor";
 import { init } from "./commands/init";
-import { runNode } from "./commands/node";
 import { uninstall } from "./commands/uninstall";
 import { type CliContext, processContext } from "./context";
 
@@ -107,17 +106,6 @@ const COMMANDS: Record<string, Command> = {
     ],
     flags: {},
     run: (_values, ctx) => caExport(ctx),
-  },
-  node: {
-    summary: [
-      "Run the node, the devsite server Caddy sends each request to.",
-      "launchd starts it at login; init installs it.",
-    ],
-    flags: {
-      port: { type: "string", help: "The loopback port to listen on; 0 takes a free one." },
-    },
-    run: (values, ctx) =>
-      runNode({ port: typeof values.port === "string" ? values.port : undefined }, ctx),
   },
   help: {
     summary: ["Print this help."],

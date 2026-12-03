@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { createServer, type Socket } from "node:net";
-import { fallbackPorts } from "../src/node/tailnet";
+import { fallbackPorts } from "./node-helpers";
 import { freePort, refused } from "./two-macs";
 
 // A net server keeps its open connections after close(), as the node's fallback listener does (#162).

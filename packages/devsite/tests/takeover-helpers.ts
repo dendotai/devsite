@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { createServer, get, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RouteState } from "../src/node/main-mac";
+import type { RouteState } from "../src/node-api";
 import { startTestNode } from "./node-helpers";
 import { serving } from "./serving";
 import { fakeSplitDnsApi, type Route, SECRET } from "./split-dns-api";

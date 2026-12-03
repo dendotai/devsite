@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type CliContext, processRunner } from "../src/context";
+import { launchAgentPlist, launchAgentProgramDir } from "../src/devsite-app";
 import { dnsmasqPaths } from "../src/dnsmasq";
-import { launchAgentPlist, launchAgentProgramDir } from "../src/node/install";
 import { nodeLog, settingsFile, stateFile, supportDir } from "../src/paths";
 import { TRUST_CREDENTIALS_URL } from "../src/tailscale";
 import {
@@ -121,7 +121,7 @@ function caddyRuns(mac: Mac, user = "den", config: string | null = mac.caddy.cad
 }
 
 // launchctl bootout of the node stops the real node, as launchd's SIGTERM does; the sudo call removes the root files it names. A reload of a JSON file loads it as Caddy's live config. devsite.app's route commands act on the fake API's state, as the binary acts on Tailscale's API.
-function runner(mac: Mac, node: { close: () => Promise<void> } | null, api: FakeApi) {
+function runner(mac: Mac, node: { stop: () => Promise<void> } | null, api: FakeApi) {
   return scriptedRunner((c: CommandCall) => {
     if (c.cmd.endsWith("/devsite.app/Contents/MacOS/devsite") && c.args[0]?.endsWith("-route")) {
       if (api.state.down) return { status: 1 };
@@ -147,7 +147,7 @@ function runner(mac: Mac, node: { close: () => Promise<void> } | null, api: Fake
     }
     if (c.cmd === "open" && c.args.at(-1) === "unregister") {
       mac.nodeLoaded = false;
-      void node?.close();
+      void node?.stop();
       return {};
     }
     if (c.cmd === "security" && c.args[0] === "find-generic-password") {
@@ -178,7 +178,7 @@ async function uninstall(
   mac: Mac,
   opts: {
     stdin?: CliContext["stdin"];
-    node?: false | { close: () => Promise<void> };
+    node?: false | { stop: () => Promise<void> };
     heldPort?: true;
     api?: FakeApi;
   } = {},
@@ -634,7 +634,7 @@ async function macsWithRoute(route: Route, otherMac: boolean) {
   const { here, there } = await twoMacs();
   if (!otherMac) await there.stop();
   process.env.DEVSITE_NODE = here.url;
-  return { api, node: { close: () => here.stop() } };
+  return { api, node: here };
 }
 
 test("uninstall on the last Mac asks before it deletes the split DNS route, and a y clears it with the stored secret", async () => {

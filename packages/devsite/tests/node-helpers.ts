@@ -7,15 +7,13 @@ import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 // apps/macos/scripts/test builds it, so the root `bun run test` starts the node it just built.
 export const SWIFT_NODE = join(import.meta.dir, "../../../apps/macos/.build/debug/devsite");
 
-// The program and arguments that start a node on the port: DEVSITE_TEST_NODE when set (CI's `app` job names the node in the built app), the Swift node on a Mac, and the TypeScript node elsewhere, as the Swift node runs only on macOS.
+// The program and arguments that start a node on the port: DEVSITE_TEST_NODE when set (CI's `app` job names the node in the built app), otherwise the Swift node this repo built.
 export function nodeCommand(port: string): [string, string[]] {
   const node = ["node", "--port", port];
   if (process.env.DEVSITE_TEST_NODE) return [process.env.DEVSITE_TEST_NODE, node];
-  if (process.platform !== "darwin") return [process.execPath, [CLI, ...node]];
   if (!existsSync(SWIFT_NODE)) {
     throw new Error(
       `no Swift node at ${SWIFT_NODE}: run \`swift build --package-path apps/macos\``,
@@ -29,6 +27,7 @@ export type TestNode = {
   url: string;
   port: number;
   home: string;
+  pid: number;
   stop: () => Promise<void>;
   pause: () => void;
   // Ends the node with no word to the other nodes, as a crash does.
@@ -119,6 +118,7 @@ export async function startTestNode(
     url: `http://127.0.0.1:${port}`,
     port,
     home,
+    pid: child.pid ?? 0,
     stop: () => stopChild(child),
     pause: () => child.kill("SIGSTOP"),
     kill: () => child.kill("SIGKILL"),
@@ -247,3 +247,12 @@ export async function startedByAgent(): Promise<{ pid: number; folder: string }>
   });
   return { pid, folder };
 }
+
+// The program a test node runs from, as the node reports it in GET /status `runtime`.
+export const testNodeProgram = () => nodeCommand("0")[0];
+
+// The header each call between nodes carries, with the PROTOCOL number of src/node-api.ts.
+export const PROTOCOL_HEADER = "devsite-protocol";
+
+// A node whose peer port another program holds on its Tailscale IP listens on the first free port of these instead, so every node can find it with no lookup service (#127).
+export const fallbackPorts = (port: number) => [1, 2, 3, 4].map((i) => port + i);

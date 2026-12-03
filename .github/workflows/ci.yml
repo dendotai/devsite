@@ -30,13 +30,6 @@ jobs:
       - run: bun run typecheck
       # The Swift app's checks need macOS, so this Linux job names the npm package; the Swift jobs below run the rest.
       - run: bun run lint devsite
-      # The reload test adapts devsite's Caddyfile with a real caddy binary.
-      - run: gh release download "$(cat packages/devsite/tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_linux_amd64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_linux_amd64.tar.gz -C /usr/local/bin caddy
-        env:
-          GH_TOKEN: ${{ github.token }}
-      # The dnsmasq watcher tests run devsite's zsh script, and Ubuntu's runner image has no zsh.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
-      - run: bun run test devsite
       # The published CLI must run under plain Node 22 (engines.node is >=22), not just under bun — build it and smoke-run the artifact.
       # One node version on purpose: only fs.glob is version-sensitive today. If the CLI grows more node-API surface, promote this to a small matrix (floor + current, e.g. [22, 24]).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

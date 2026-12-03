@@ -4,9 +4,8 @@ import { createServer } from "node:http";
 import { connect, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fallbackPorts } from "../src/node/tailnet";
 import { stateFile } from "../src/paths";
-import { startTestNode } from "./node-helpers";
+import { fallbackPorts, startTestNode } from "./node-helpers";
 
 export const ME = 1001;
 export const SOMEONE_ELSE = 2002;

@@ -1,4 +1,4 @@
-// The other Macs' nodes (#66, src/node/server.ts): the listeners on this Mac's Tailscale IPs, the routes other nodes call there, and the asks this node sends them.
+// The other Macs' nodes (#66): the listeners on this Mac's Tailscale IPs, the routes other nodes call there, and the asks this node sends them.
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore

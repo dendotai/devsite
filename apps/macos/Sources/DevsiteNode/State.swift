@@ -1,4 +1,4 @@
-// The node's state.json, in the shape and at the path the TypeScript node keeps it (src/node/server.ts), so a Mac keeps its projects across the move.
+// The node's state.json, in the shape and at the path devsite's TypeScript node wrote, so a Mac that ran that node keeps its projects.
 import Foundation
 
 struct Project: Codable {

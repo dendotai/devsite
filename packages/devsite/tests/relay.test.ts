@@ -7,7 +7,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RELAYED_HEADER, requestHead } from "../src/node/relay";
+import { RELAYED_HEADER } from "../src/node-api";
 import {
   register,
   startDevServer,
@@ -20,6 +20,15 @@ import {
 import { freePort, THIS_MAC, twoMacs } from "./two-macs";
 
 useNodes();
+
+// An upgrade request as it arrived, written again for the next hop, as Caddy does, which then carries the raw bytes both ways.
+function requestHead(req: IncomingMessage): string {
+  const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+  }
+  return `${lines.join("\r\n")}\r\n\r\n`;
+}
 
 type Ca = { root: string; leaf: string; leafKey: string };
 const cas: { shared: Ca; other: Ca } = {

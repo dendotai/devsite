@@ -1,4 +1,4 @@
-// A call from this node to another Mac's node, and the ports it tries (src/node/tailnet.ts).
+// A call from this node to another Mac's node, and the ports it tries.
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore

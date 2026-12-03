@@ -1,11 +1,11 @@
 // The `internal` split DNS route through Tailscale's API (#110), with an OAuth client secret of the `dns` scope. The API docs: https://tailscale.com/kb/1215/oauth-clients (the token), and the API's OpenAPI schema (`getSplitDns`, `updateSplitDns`).
-import { SPLIT_DNS_DOMAIN } from "../tailscale";
+import { SPLIT_DNS_DOMAIN } from "./tailscale";
 
 export type ApiEnv = { DEVSITE_TAILSCALE_API?: string };
 
 const API_MS = 5000;
 
-// DEVSITE_TAILSCALE_API points the node at a fake of the API in tests.
+// DEVSITE_TAILSCALE_API points uninstall at a fake of the API in tests.
 const base = (env: ApiEnv) => env.DEVSITE_TAILSCALE_API || "https://api.tailscale.com";
 
 // The tailnet `-` names the tailnet that owns the credential.
@@ -24,7 +24,7 @@ const clientIdOf = (secret: string) => secret.match(/^tskey-client-([^-]+)-/)?.[
 export function makeSplitDnsApi(
   secret: string,
   env: ApiEnv,
-  log: (s: string) => void = (s) => console.error(`devsite node: ${s}`),
+  log: (s: string) => void,
 ): SplitDnsApi {
   // Each token lasts an hour; it is taken again a minute before it ends.
   let token: { value: string; until: number } | null = null;

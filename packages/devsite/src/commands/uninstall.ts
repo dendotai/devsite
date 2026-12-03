@@ -4,16 +4,6 @@ import { basename, dirname, join } from "node:path";
 import { adminBase } from "../caddy-admin";
 import { applyOp, formatLike, readJsonConfig, removalOps } from "../caddy-json";
 import { type CliContext, processContext } from "../context";
-import { dnsmasqPaths, removeDnsmasqCommands } from "../dnsmasq";
-import { brewPrefix, brewService, type CaddyInstall, findCaddy } from "../install";
-import { BOLD, DIM, exec, GREEN, type Paint, painter } from "../io";
-import {
-  deleteSecret,
-  hasSecret,
-  readSecretForCli,
-  SECRET_ITEM_DESCRIPTION,
-  secretState,
-} from "../keychain";
 import {
   appNode,
   appPath,
@@ -22,10 +12,20 @@ import {
   readNode,
   readPeers,
   uninstallNode,
-} from "../node/install";
-import { makeSplitDnsApi } from "../node/split-dns-api";
+} from "../devsite-app";
+import { dnsmasqPaths, removeDnsmasqCommands } from "../dnsmasq";
+import { brewPrefix, brewService, type CaddyInstall, findCaddy } from "../install";
+import { BOLD, DIM, exec, GREEN, type Paint, painter } from "../io";
+import {
+  deleteSecret,
+  hasSecret,
+  readSecret,
+  SECRET_ITEM_DESCRIPTION,
+  secretState,
+} from "../keychain";
 import { nodeLog, supportDir } from "../paths";
 import { readSettings } from "../settings";
+import { makeSplitDnsApi } from "../split-dns-api";
 import {
   confirm,
   printSteps,
@@ -270,7 +270,7 @@ function routeAccess(ctx: CliContext): RouteAccess | null {
       clear: async () => route("delete-route").status === 0,
     };
   }
-  const secret = readSecretForCli(ctx);
+  const secret = readSecret(ctx);
   if (secret === null) return null;
   return makeSplitDnsApi(secret, { DEVSITE_TAILSCALE_API: ctx.env.DEVSITE_TAILSCALE_API }, (s) =>
     ctx.stderr.write(`${s}\n`),
