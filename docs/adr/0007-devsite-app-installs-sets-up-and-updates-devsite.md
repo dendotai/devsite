@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed.
+Accepted (2026-12-03).
 
 ## Context
 
@@ -29,7 +29,7 @@ The npm package `@den-ai/devsite` installs the node: `init` copies or downloads 
 - `init` installs the newest app, not the one of its own version. A node newer than the CLI is the normal case.
 - The release workflow publishes the npm package and the app as today, plus `appcast.xml`.
 - One more key to keep: the EdDSA pair. A new pair locks out every installed app, because an installed app accepts only updates signed with the key it shipped with.
-- Once accepted, ADR 0005's install line, #112's user stories 10 and 15, and #179's download step follow this ADR.
+- This ADR replaces #112's user stories 10 and 15 (`init` downloads the app of its own version and never installs an older node).
 
 ## Rejected
 
@@ -39,5 +39,5 @@ The npm package `@den-ai/devsite` installs the node: `init` copies or downloads 
 
 ## Open
 
-- Whether the Tailscale secret can be stored in the login Keychain over SSH; decided by a run on a second Mac before the setup moves.
+- Whether these steps work over SSH, decided by a run on a second Mac before the setup moves: storing the Tailscale secret in the login Keychain, registering the app as a login item from a terminal, and the macOS firewall prompt for incoming connections, which may show only on the Mac's screen.
 - What `doctor` and the Vite plugin say when a project runs a newer devsite than the node, in the hours before the app's daily check.
