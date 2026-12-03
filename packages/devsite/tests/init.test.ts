@@ -506,7 +506,8 @@ test("init deletes each temp file it writes: after a dry run, a no, a run, and a
   expect(failed.stderr).toContain("`brew install caddy` failed");
   expect(failed.status).toBe(1);
   expect(leftTempFiles()).toEqual([]);
-});
+  // Four init runs: past bun's 5 s default when the whole suite runs at once.
+}, 15_000);
 
 test("counts read as plain plurals", async () => {
   await mockAdmin([nodeRoute()]);
