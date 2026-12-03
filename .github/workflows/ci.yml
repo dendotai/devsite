@@ -45,7 +45,7 @@ jobs:
       - run: bun run build
       - run: node packages/devsite/dist/cli.js --help
 
-  # Builds devsite.app with an ad hoc signature and runs the npm package's tests on the Swift node inside it, so a broken app build fails its own PR and not the release. It also runs SwiftLint's analyzer rules on the log of a debug build.
+  # Builds devsite.app with an ad hoc signature and runs the npm package's tests on the Swift node inside it, so a broken app build fails its own PR and not the release.
   app:
     runs-on: macos-26
     timeout-minutes: 20
@@ -53,14 +53,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .tools
-          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
-      - run: maintenance/tools/install-tools.sh
-      # -v logs each compiler call, which the analyzer runs again; a first build in a fresh checkout compiles every file.
-      - run: swift build --package-path apps/macos -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/swift-build.log"; exit 1; }
-      - run: maintenance/code-style/analyze-swift.sh "$RUNNER_TEMP/swift-build.log"
       - run: bun run build:app
       # The doctor and reload tests adapt devsite's Caddyfile with a real caddy binary.
       - run: gh release download "$(cat packages/devsite/tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_mac_arm64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_mac_arm64.tar.gz -C /usr/local/bin caddy
@@ -95,12 +87,21 @@ jobs:
       - run: maintenance/tools/install-tools.sh
       - run: apps/macos/scripts/lint
 
-  # The Swift node's own logic, in Swift Testing: the `test` that `bun run test` runs in apps/macos.
+  # The Swift node's own logic, in Swift Testing: the `test` that `bun run test` runs in apps/macos. It also runs SwiftLint's analyzer rules on the log of the debug build those tests run on, so no build exists only for the analyzer.
   test-swift:
     runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - run: maintenance/tools/install-tools.sh
+      # -v logs each compiler call, which the analyzer runs again; a first build in a fresh checkout compiles every file.
+      - run: swift build --package-path apps/macos -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/swift-build.log"; exit 1; }
+      - run: maintenance/code-style/analyze-swift.sh "$RUNNER_TEMP/swift-build.log"
+      # The script's own `swift build` finds nothing to recompile, so the tests run on the build the analyzer read.
       - run: apps/macos/scripts/test
 
   # Runs publish.yml's semantic-release version in dry-run mode, so a version that cannot load the release config or its plugins fails its own PR instead of the next release on main.
