@@ -1,11 +1,12 @@
 // devsite node: runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one Mac their shared port for each other.
+// --log appends stdout and stderr to ~/Library/Logs/devsite/node.log: the app's agent plist passes it, because a plist inside the app cannot name the user's home folder.
 import DevsiteNode
 import Foundation
 
 /// Caddy's one route proxies to this port, so it is fixed: the OS never assigns a port below 49152 on macOS.
 let nodePort = 47380
 
-let usage = "usage: devsite node [--port <n>]"
+let usage = "usage: devsite node [--port <n>] [--log]"
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("\(message)\n".utf8))
@@ -17,9 +18,12 @@ guard args.first == "node" else { fail(usage) }
 args.removeFirst()
 
 var portText: String?
+var toLog = false
 while let arg = args.first {
     args.removeFirst()
-    if arg == "--port", let value = args.first {
+    if arg == "--log" {
+        toLog = true
+    } else if arg == "--port", let value = args.first {
         args.removeFirst()
         portText = value
     } else if arg.hasPrefix("--port=") {
@@ -40,6 +44,19 @@ if let portText {
 }
 
 let env = ProcessInfo.processInfo.environment
+
+if toLog {
+    let file = nodeLogFile(env)
+    try? FileManager.default.createDirectory(
+        atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+    )
+    let log = open(file, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+    guard log >= 0 else { fail("devsite node: cannot open \(file)") }
+    dup2(log, STDOUT_FILENO)
+    dup2(log, STDERR_FILENO)
+    close(log)
+}
+
 var peerPort: Int?
 if let peerText = env["DEVSITE_PEER_PORT"] {
     guard let number = Int(peerText), (1 ... 65535).contains(number) else {

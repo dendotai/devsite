@@ -1,22 +1,26 @@
 // `devsite init` scenarios: run(["init"]) over a scratch Caddy dir, a scripted runner, a local mock of Caddy's admin API, and a real node. Each test reads what init printed, which commands it ran, and its exit code.
 
-import { expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { SOCKETFILTERFW } from "../src/checks";
 import { type CliContext, processRunner } from "../src/context";
-import { installNode } from "../src/node/install";
+import { appVersion, installNode, TEAM_ID } from "../src/node/install";
 import { PROTOCOL, PROTOCOL_HEADER } from "../src/node/tailnet";
 import {
   type CommandCall,
   cli,
   fakeStdin,
   MISSING,
+  makeApp,
+  makeHome,
   makeIo,
   makeRepo,
+  makeSystemRoot,
   scriptedRunner,
+  writeApp,
 } from "./helpers";
 import {
   blockSelfCall,
@@ -39,11 +43,11 @@ useNodes();
 
 const SET_UP_CADDYFILE = USER_CADDYFILE;
 
-// adapted: what `caddy adapt` prints for the user's Caddyfile (the real `caddy adapt` when left out); null fails the adapt. onBootstrap: what `launchctl bootstrap` brings up.
+// adapted: what `caddy adapt` prints for the user's Caddyfile (the real `caddy adapt` when left out); null fails the adapt. onRegister: what the app's register brings up.
 type Answers = {
   trusted?: boolean;
   onBrew?: () => void;
-  onBootstrap?: () => void;
+  onRegister?: () => void;
   adapted?: object | null;
   brewFails?: boolean;
   // The macOS firewall is on and blocks the node's runtime, until a sudo call unblocks it.
@@ -66,7 +70,7 @@ function runner(a: Answers = {}) {
     if (/(?:^|\/)tailscale$/i.test(c.cmd)) return MISSING;
     if (c.cmd === "brew" && a.brewFails) return { status: 1 };
     if (c.cmd === "brew" && c.args[0] === "services") a.onBrew?.();
-    if (c.cmd === "launchctl" && c.args[0] === "bootstrap") a.onBootstrap?.();
+    if (c.cmd === "open" && c.args.at(-1) === "register") a.onRegister?.();
     if (c.cmd === "caddy" && c.args[0] === "adapt") {
       if (a.adapted === undefined) return processRunner(c.cmd, c.args, { capture: c.capture });
       return a.adapted === null ? { status: 1 } : { stdout: JSON.stringify(a.adapted) };
@@ -88,19 +92,21 @@ async function init(
 ) {
   if (opts.node !== false) await useNodeWith({ web: {} });
   const { runCommand, calls } = runner(opts.answers);
+  const env = { DEVSITE_SYSTEM_ROOT: makeSystemRoot(), ...opts.env };
   const r = await cli(opts.argv ?? ["init"], {
     cwd: makeRepo(),
     caddyfile,
     runCommand,
     stdin: opts.stdin ?? fakeStdin("y", true),
-    env: opts.env,
+    env,
   });
   const ran = calls.filter((c) => c.cmd !== "diff").map((c) => [c.cmd, ...c.args].join(" "));
   // The commands that act on Caddy, the keychain, or the node, in the order they ran.
   const acted = ran.filter(
-    (c) => /^(brew|caddy|sudo|launchctl)/.test(c) && !c.startsWith("caddy adapt "),
+    (c) => /^(brew|caddy|sudo|launchctl|open )/.test(c) && !c.startsWith("caddy adapt "),
   );
-  return { ...r, ran, acted };
+  const app = join(env.DEVSITE_SYSTEM_ROOT as string, "Applications", "devsite.app");
+  return { ...r, ran, acted, app };
 }
 
 test("a set-up Mac: no prompt, no sudo, no reload, nothing written, exit 0", async () => {
@@ -216,69 +222,215 @@ test("the write step points at the diff in the plan only, not while it runs", as
   expect(run).not.toContain("as the diff below shows");
 });
 
-test("no node: init installs it as you, before the one sudo call, and the checks after go green", async () => {
+test("no node: init installs devsite.app as you, before the one sudo call, and the checks after go green", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
     node: false,
-    answers: { trusted: false, onBootstrap: () => void useNodeWith() },
+    answers: { trusted: false, onRegister: () => void useNodeWith() },
   });
   expect(r.stdout).toContain("✗ the node answers on 127.0.0.1:47380 — no answer");
-  expect(r.stdout).toContain("Step 1 of 2: install the node and start it at login, as you");
+  expect(r.stdout).toContain(
+    "Step 1 of 2: install devsite.app in /Applications and start the node at login, as you",
+  );
   expect(r.stdout).toContain("Step 2 of 2: trust Caddy's local CA  [sudo]");
   const uid = process.getuid?.();
   expect(r.acted).toEqual([
     `launchctl bootout gui/${uid}/ai.den.devsite.node`,
-    `launchctl bootstrap gui/${uid} ${join(m.home, "Library", "LaunchAgents", "ai.den.devsite.node.plist")}`,
+    `open -W -a ${r.app} --args unregister`,
+    `open -W -a ${r.app} --args register`,
     "sudo -p \n  Password for sudo (%u):  sh -c caddy trust",
   ]);
-  const plist = readFileSync(
-    join(m.home, "Library", "LaunchAgents", "ai.den.devsite.node.plist"),
-    "utf8",
-  );
-  const program = join(m.home, "Library", "Application Support", "devsite", "node", "cli.js");
-  expect(plist).toContain(`<string>${program}</string>\n\t\t<string>node</string>`);
-  expect(plist).toContain(
-    `<string>${join(m.home, "Library", "Logs", "devsite", "node.log")}</string>`,
-  );
-  expect(existsSync(program)).toBe(true);
   const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
   expect(after).toContain("✓ the node answers on 127.0.0.1:47380");
+  expect(after).toContain("✓ the node runs from devsite.app, signed by devsite");
 });
 
-test("a process that still holds the node's port after the bootout: the install stops and names it", async () => {
-  await useNodeWith();
-  const { runCommand, calls } = scriptedRunner(() => ({}));
-  const { ctx } = makeIo({ runCommand, env: { DEVSITE_NODE_WAIT_MS: "300" } });
-  await expect(installNode(ctx)).rejects.toThrow(
-    new RegExp(
-      `^process ${process.pid} \\(devsite 0\\.0\\.0\\) holds 127\\.0\\.0\\.1:47380, and it is not the node's LaunchAgent\\. Stop it, then run init again\\.$`,
-    ),
-  );
-  expect(calls.map((c) => `${c.cmd} ${c.args[0]}`)).toEqual(["launchctl bootout"]);
+// The servers a test starts, stopped after it.
+const testServers: ReturnType<typeof Bun.serve>[] = [];
+afterEach(() => {
+  for (const s of testServers.splice(0)) s.stop(true);
 });
 
-test("init run from source stops before it touches the node, and says to build first", async () => {
-  const { runCommand, calls } = scriptedRunner(() => ({}));
-  const { ctx } = makeIo({ runCommand, env: { DEVSITE_NODE_PROGRAM: undefined } });
-  await expect(installNode(ctx)).rejects.toThrow(
-    "init installs the node from the built devsite: run `bun run build`, then `node dist/cli.js init`",
-  );
-  expect(calls).toEqual([]);
-});
+// A node of another devsite version: only its /status answer matters to the install. useMachine points DEVSITE_NODE back after the test.
+function serveNodeOf(version: string) {
+  const node = Bun.serve({
+    port: 0,
+    fetch: () => Response.json({ version, pid: 1, projects: {} }),
+  });
+  testServers.push(node);
+  process.env.DEVSITE_NODE = `http://127.0.0.1:${node.port}`;
+}
 
-test("a bootstrap that launchd refuses while the old node exits is tried again", async () => {
-  let tries = 0;
-  const { runCommand } = scriptedRunner((c) => {
-    if (c.cmd !== "launchctl" || c.args[0] !== "bootstrap") return {};
-    tries++;
-    if (tries < 3) return { status: 5 };
-    void useNodeWith();
+// A release server as GitHub's API gives it: the newest release's JSON, with devsite.app.zip among its assets.
+async function serveRelease(tag: string, assets = ["devsite.app.zip"]) {
+  const downloads: string[] = [];
+  const server: ReturnType<typeof Bun.serve> = Bun.serve({
+    port: 0,
+    fetch(req): Response {
+      const path = new URL(req.url).pathname;
+      if (path === "/latest") {
+        return Response.json({
+          tag_name: tag,
+          assets: assets.map((name) => ({
+            name,
+            browser_download_url: `http://127.0.0.1:${server.port}/download/${name}`,
+          })),
+        });
+      }
+      downloads.push(path);
+      return new Response("zip bytes");
+    },
+  });
+  testServers.push(server);
+  return { url: `http://127.0.0.1:${server.port}/latest`, downloads };
+}
+
+// The install as init's node step runs it, with stand-ins for ditto (it unzips a devsite.app at `unzipped`), open (register starts a node), and codesign (`signed`).
+async function installApp(opts: {
+  release: { url: string };
+  app?: string | false;
+  unzipped?: string;
+  signed?: (app: string) => boolean;
+  legacy?: boolean;
+  waitMs?: string;
+}) {
+  const { runCommand, calls } = scriptedRunner((c) => {
+    if (c.cmd === "ditto")
+      writeApp(join(c.args.at(-1) as string, "devsite.app"), opts.unzipped ?? "9.9.9");
+    if (c.cmd === "open" && c.args.at(-1) === "register") void useNodeWith();
     return {};
   });
-  const { ctx } = makeIo({ runCommand, env: { DEVSITE_NODE_WAIT_MS: "2000" } });
-  await installNode(ctx);
-  expect(tries).toBe(3);
+  const home = makeHome();
+  const { ctx } = makeIo({
+    runCommand,
+    app: false,
+    signed: opts.signed,
+    env: {
+      DEVSITE_USER_HOME: home,
+      DEVSITE_RELEASE_URL: opts.release.url,
+      DEVSITE_NODE_WAIT_MS: opts.waitMs ?? "2000",
+    },
+  });
+  const root = ctx.env.DEVSITE_SYSTEM_ROOT as string;
+  if (opts.app) makeApp(root, opts.app);
+  const plist = join(home, "Library", "LaunchAgents", "ai.den.devsite.node.plist");
+  const program = join(home, "Library", "Application Support", "devsite", "node", "cli.js");
+  if (opts.legacy) {
+    mkdirSync(dirname(plist), { recursive: true });
+    mkdirSync(dirname(program), { recursive: true });
+    writeFileSync(plist, "");
+    writeFileSync(program, "");
+  }
+  const app = join(root, "Applications", "devsite.app");
+  let error: Error | null = null;
+  try {
+    await installNode(ctx);
+  } catch (e) {
+    error = e as Error;
+  }
+  const ran = calls.map((c) => [c.cmd, ...c.args].join(" "));
+  return { error, ran, app, ctx, plist, program };
+}
+
+test("init downloads the app of the newest release and installs it in /Applications", async () => {
+  const release = await serveRelease("v9.9.9");
+  const checked: string[] = [];
+  const r = await installApp({ release, signed: (app) => checked.push(app) > 0 });
+  expect(r.error).toBeNull();
+  expect(release.downloads).toEqual(["/download/devsite.app.zip"]);
+  // The unzipped app is checked before it moves into /Applications.
+  expect(checked).toHaveLength(1);
+  expect(checked[0]).not.toBe(r.app);
+  expect(appVersion(r.ctx)).toBe("9.9.9");
+  expect(r.ran).toContain(`open -W -a ${r.app} --args register`);
+});
+
+test("an app that devsite's Team ID did not sign: init refuses it and installs nothing", async () => {
+  const release = await serveRelease("v9.9.9");
+  const r = await installApp({ release, signed: () => false });
+  expect(r.error?.message).toBe(
+    `the downloaded devsite.app 9.9.9 is not signed by devsite's Team ID (${TEAM_ID}), so init did not install it`,
+  );
+  expect(existsSync(r.app)).toBe(false);
+  expect(r.ran.some((c) => c.startsWith("open"))).toBe(false);
+});
+
+test("a release with no devsite.app.zip: init names it and installs nothing", async () => {
+  const release = await serveRelease("v9.9.9", ["devsite-9.9.9.tgz"]);
+  const r = await installApp({ release });
+  expect(r.error?.message).toBe(
+    "init could not download devsite.app: the newest release (v9.9.9) has no devsite.app.zip",
+  );
+});
+
+test("an installed app as new as the newest release: init registers it with no download", async () => {
+  const release = await serveRelease("v9.9.9");
+  const r = await installApp({ release, app: "9.9.9" });
+  expect(r.error).toBeNull();
+  expect(release.downloads).toEqual([]);
+  expect(r.ran).toContain(`open -W -a ${r.app} --args register`);
+});
+
+test("no release server and a signed app installed: init registers the installed app", async () => {
+  const r = await installApp({ release: { url: "http://127.0.0.1:9" }, app: "1.0.0" });
+  expect(r.error).toBeNull();
+  expect(r.ran).toContain(`open -W -a ${r.app} --args register`);
+});
+
+test("an older installed app: init unregisters it, puts the newest release in its place, and registers that", async () => {
+  const release = await serveRelease("v9.9.9");
+  const r = await installApp({ release, app: "1.0.0" });
+  expect(r.error).toBeNull();
+  expect(appVersion(r.ctx)).toBe("9.9.9");
+  const opens = r.ran.filter((c) => c.startsWith("open"));
+  expect(opens).toEqual([
+    `open -W -a ${r.app} --args unregister`,
+    `open -W -a ${r.app} --args register`,
+  ]);
+});
+
+test("a node newer than the newest release and no app: init installs no older node", async () => {
+  const release = await serveRelease("v9.9.9");
+  serveNodeOf("10.0.0");
+  const r = await installApp({ release });
+  expect(r.error?.message).toBe(
+    "the node runs devsite 10.0.0, newer than the newest release 9.9.9, and init never installs an older node; stop it, then run init again",
+  );
+  expect(release.downloads).toEqual([]);
+  expect(r.ran).toEqual([]);
+});
+
+test("a node newer than the installed app, which is as new as the newest release: init stops it for no older node", async () => {
+  const release = await serveRelease("v9.9.9");
+  serveNodeOf("10.0.0");
+  const r = await installApp({ release, app: "9.9.9" });
+  expect(r.error?.message).toBe(
+    "the node runs devsite 10.0.0, newer than devsite.app 9.9.9 in /Applications, and init never installs an older node; stop it, then run init again",
+  );
+  expect(r.ran).toEqual([]);
+});
+
+test("a Mac with the old LaunchAgent: init stops that node, removes the LaunchAgent and the copied program, and registers the app", async () => {
+  const release = await serveRelease("v9.9.9");
+  const r = await installApp({ release, legacy: true });
+  expect(r.error).toBeNull();
+  expect(r.ran).toContain(`launchctl bootout gui/${process.getuid?.()}/ai.den.devsite.node`);
+  expect(existsSync(r.plist)).toBe(false);
+  expect(existsSync(dirname(r.program))).toBe(false);
+  expect(r.ran.at(-1)).toBe(`open -W -a ${r.app} --args register`);
+});
+
+test("a process that still holds the node's port after the stop: the install stops and names it", async () => {
+  const release = await serveRelease("v9.9.9");
+  await useNodeWith();
+  const r = await installApp({ release, app: "9.9.9", waitMs: "300" });
+  expect(r.error?.message).toMatch(
+    new RegExp(
+      `^process ${process.pid} \\(devsite 0\\.0\\.0\\) holds 127\\.0\\.0\\.1:47380, and devsite\\.app did not start it\\. Stop it, then run init again\\.$`,
+    ),
+  );
+  expect(r.ran.some((c) => c.endsWith("--args register"))).toBe(false);
 });
 
 test("no node and a CA root the keychain trusts: init plans the node only, with no trust step and no phone steps", async () => {
@@ -286,10 +438,12 @@ test("no node and a CA root the keychain trusts: init plans the node only, with 
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
     node: false,
-    answers: { onBootstrap: () => void useNodeWith() },
+    answers: { onRegister: () => void useNodeWith() },
   });
   expect(r.stdout).toContain("✓ that CA is trusted in the keychain");
-  expect(r.stdout).toContain("Step 1 of 1: install the node and start it at login, as you");
+  expect(r.stdout).toContain(
+    "Step 1 of 1: install devsite.app in /Applications and start the node at login, as you",
+  );
   expect(r.ran.some((c) => c.startsWith("sudo"))).toBe(false);
   expect(r.stdout).not.toContain("Manual, per-device");
   expect(r.status).toBe(0);
@@ -380,11 +534,13 @@ test("a fresh Mac with no Caddy and no node: node, install, write, start Caddy, 
     node: false,
     answers: {
       onBrew: () => void mockAdmin([nodeRoute()]),
-      onBootstrap: () => void useNodeWith(),
+      onRegister: () => void useNodeWith(),
     },
   });
   expect(r.stdout).toContain(`✗ Caddy is installed — Homebrew has no caddy formula at ${m.prefix}`);
-  expect(r.stdout).toContain("Step 1 of 5: install the node and start it at login, as you");
+  expect(r.stdout).toContain(
+    "Step 1 of 5: install devsite.app in /Applications and start the node at login, as you",
+  );
   expect(r.stdout).toContain("Step 2 of 5: install Caddy with Homebrew");
   expect(r.stdout).toContain("Step 3 of 5: write 3 files");
   expect(r.stdout).toContain("Step 4 of 5: start Caddy as you");
@@ -392,7 +548,7 @@ test("a fresh Mac with no Caddy and no node: node, install, write, start Caddy, 
   expect(r.stdout).toContain(
     "– that CA is trusted in the keychain — no project has run on this Mac yet",
   );
-  expect(r.acted.filter((c) => !c.startsWith("launchctl"))).toEqual([
+  expect(r.acted.filter((c) => !/^(launchctl|open) /.test(c))).toEqual([
     "brew install caddy",
     "brew services start caddy",
     "sudo -p \n  Password for sudo (%u):  sh -c caddy trust",

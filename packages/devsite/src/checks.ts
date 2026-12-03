@@ -9,7 +9,13 @@ import type { CliContext } from "./context";
 import { startsWithGuard } from "./guard.mjs";
 import { describeKind, type KnownInstall } from "./install";
 import { BOLD, DIM, exec, GREEN, type Paint, RED } from "./io";
-import { type NodeAnswer, nodeAddress } from "./node/install";
+import {
+  appPath,
+  type NodeAnswer,
+  nodeAddress,
+  runsFromApp,
+  signedByDevsite,
+} from "./node/install";
 import { type PeerState, TAILNET_REFRESH_MS, type TailnetListener } from "./node/server";
 import { PROTOCOL } from "./node/tailnet";
 import { nodeLog } from "./paths";
@@ -355,6 +361,7 @@ export function nodeChecks(node: NodeAnswer, ctx: CliContext): Result[] {
           repair: "node",
         }
       : { state: "green", label: versionLabel },
+    appCheck(node.status.runtime, ctx),
   ];
   const runtime = node.status.runtime;
   if (runtime !== undefined && node.status.answersOnTailnet === false) {
@@ -375,6 +382,30 @@ export function nodeChecks(node: NodeAnswer, ctx: CliContext): Result[] {
         },
   );
   return results;
+}
+
+// The app holds the node's identity: macOS names devsite in Login Items, and only the signed app reads the Tailscale secret with no prompt (#180).
+function appCheck(runtime: string | undefined, ctx: CliContext): Result {
+  const label = "the node runs from devsite.app, signed by devsite";
+  const app = appPath(ctx);
+  if (!runsFromApp(runtime, ctx)) {
+    return {
+      state: "red",
+      label,
+      detail: `it runs from ${runtime ?? "an older devsite"}`,
+      fix: INIT,
+      repair: "node",
+    };
+  }
+  return signedByDevsite(app, ctx)
+    ? { state: "green", label }
+    : {
+        state: "red",
+        label,
+        detail: `${app} is not signed by devsite's Team ID`,
+        fix: INIT,
+        repair: "node",
+      };
 }
 
 export const SOCKETFILTERFW = "/usr/libexec/ApplicationFirewall/socketfilterfw";

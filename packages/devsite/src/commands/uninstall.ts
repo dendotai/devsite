@@ -8,7 +8,14 @@ import { dnsmasqPaths, removeDnsmasqCommands } from "../dnsmasq";
 import { brewPrefix, brewService, type CaddyInstall, findCaddy } from "../install";
 import { BOLD, DIM, exec, GREEN, type Paint, painter } from "../io";
 import { deleteSecret, hasSecret, readSecretForCli, SECRET_ITEM_DESCRIPTION } from "../keychain";
-import { nodeInstalled, nodePlistPath, readNode, readPeers, uninstallNode } from "../node/install";
+import {
+  appPath,
+  launchAgentPlist,
+  nodeInstalled,
+  readNode,
+  readPeers,
+  uninstallNode,
+} from "../node/install";
 import { makeSplitDnsApi } from "../node/split-dns-api";
 import { nodeLog, supportDir } from "../paths";
 import { readSettings } from "../settings";
@@ -42,15 +49,15 @@ function planSteps(ctx: CliContext): Step[] {
   const steps: Step[] = [];
   if (nodeInstalled(ctx)) {
     steps.push({
-      text: "stop the node and remove its LaunchAgent",
-      details: [nodePlistPath(ctx)],
+      text: "stop the node, unregister it, and remove devsite.app",
+      details: [appPath(ctx), launchAgentPlist(ctx)].filter((p) => existsSync(p)),
       run: () => uninstallNode(ctx),
     });
   }
   const homeDirs = [supportDir(ctx.env), dirname(nodeLog(ctx.env))].filter((d) => existsSync(d));
   if (homeDirs.length > 0) {
     steps.push({
-      text: "remove devsite's files in your home folder: its program, state, settings and log",
+      text: "remove devsite's files in your home folder: its state, settings and log",
       details: homeDirs,
       run: async () => {
         for (const d of homeDirs) rmSync(d, { recursive: true, force: true });

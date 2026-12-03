@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type CliContext, processRunner } from "../src/context";
 import { dnsmasqPaths } from "../src/dnsmasq";
-import { installedProgram, nodePlistPath } from "../src/node/install";
+import { launchAgentPlist, launchAgentProgramDir } from "../src/node/install";
 import { nodeLog, settingsFile, stateFile, supportDir } from "../src/paths";
 import { TRUST_CREDENTIALS_URL } from "../src/tailscale";
 import { type CommandCall, cli, fakeStdin, makeIo, scriptedRunner, writeSettings } from "./helpers";
@@ -61,9 +61,11 @@ function devsiteMac(
   const { home, caddyfile } = caddy;
   const system = mkdtempSync(join(tmpdir(), "devsite-system-"));
   const env = { DEVSITE_USER_HOME: home, DEVSITE_SYSTEM_ROOT: system };
-  const { ctx } = makeIo({ caddyfile, home, env });
+  const { ctx } = makeIo({ caddyfile, home, env, app: opts.node !== false });
   if (opts.node !== false) {
-    for (const f of [installedProgram(ctx), nodePlistPath(ctx), nodeLog(env), stateFile(env)]) {
+    // A Mac moved off devsite 2.0's LaunchAgent before init ran again keeps its old files too.
+    const program = join(launchAgentProgramDir(ctx), "cli.js");
+    for (const f of [program, launchAgentPlist(ctx), nodeLog(env), stateFile(env)]) {
       mkdirSync(dirname(f), { recursive: true });
       writeFileSync(f, "");
     }
@@ -120,7 +122,7 @@ function runner(mac: Mac, node: { close: () => Promise<void> } | null) {
       const loaded = c.args[1]?.startsWith("system/") ? mac.dnsmasqLoaded : mac.nodeLoaded;
       return { status: loaded ? 0 : 113 };
     }
-    if (c.cmd === "launchctl" && c.args[0] === "bootout" && c.args[1]?.startsWith("gui/")) {
+    if (c.cmd === "open" && c.args.at(-1) === "unregister") {
       mac.nodeLoaded = false;
       void node?.close();
       return {};
@@ -165,6 +167,7 @@ async function uninstall(
         : await useNodeWith({ web: {} });
   const { runCommand, calls } = runner(mac, opts.heldPort ? null : node);
   const r = await cli(["uninstall"], {
+    app: false,
     caddyfile: mac.caddy.caddyfile,
     home: mac.home,
     runCommand,
@@ -198,14 +201,16 @@ test("uninstall prints its plan, and one y stops the node and removes devsite's 
   const r = await uninstall(mac);
   expect(r.status).toBe(0);
   const plan = r.stdout.slice(0, r.stdout.indexOf("Remove devsite from this Mac?"));
-  expect(plan).toContain("Step 1 of 4: stop the node and remove its LaunchAgent");
+  expect(plan).toContain("Step 1 of 4: stop the node, unregister it, and remove devsite.app");
   expect(plan).toContain("Step 2 of 4: remove devsite's files in your home folder");
   expect(plan).toContain(
     "Step 3 of 4: stop devsite's dnsmasq and remove its LaunchDaemon and root files  [sudo]",
   );
   expect(plan).toContain("Step 4 of 4: delete the Tailscale OAuth client secret");
-  expect(r.calls.map(line)).toContain(`launchctl bootout gui/${UID}/ai.den.devsite.node`);
+  const app = join(mac.system, "Applications", "devsite.app");
+  expect(r.calls.map(line)).toContain(`open -W -a ${app} --args unregister`);
   expect(await nodeAnswers()).toBe(false);
+  expect(existsSync(app)).toBe(false);
   expect(existsSync(supportDir(env))).toBe(false);
   expect(existsSync(dirname(nodeLog(env)))).toBe(false);
   expect(existsSync(join(mac.home, "Library", "LaunchAgents", "ai.den.devsite.node.plist"))).toBe(
@@ -293,7 +298,7 @@ test("uninstall stops before it removes a file when another process holds the no
   const mac = devsiteMac();
   const r = await uninstall(mac, { heldPort: true });
   expect(r.status).toBe(1);
-  expect(r.stderr).toContain("is not the node's LaunchAgent");
+  expect(r.stderr).toContain("and devsite.app did not start it");
   expect(existsSync(supportDir({ DEVSITE_USER_HOME: mac.home }))).toBe(true);
 });
 

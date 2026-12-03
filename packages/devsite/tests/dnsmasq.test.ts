@@ -11,6 +11,7 @@ import {
   cli,
   fakeStdin,
   MISSING,
+  makeApp,
   makeRepo,
   scriptedRunner,
   writeSettings,
@@ -78,6 +79,7 @@ async function setUp(
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const systemRoot = mkdtempSync(join(tmpdir(), "devsite-system-"));
+  makeApp(systemRoot);
   const conf = join(systemRoot, "Library", "Application Support", "devsite", "dnsmasq.conf");
   const watcher = join(dirname(conf), "dnsmasq-watcher.zsh");
   const plist = join(systemRoot, "Library", "LaunchDaemons", `${LABEL}.plist`);

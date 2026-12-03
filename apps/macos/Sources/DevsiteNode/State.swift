@@ -83,6 +83,11 @@ func userHome(_ env: [String: String]) -> String {
     return FileManager.default.homeDirectoryForCurrentUser.path
 }
 
+/// The log the node writes itself when the app's agent starts it with `--log`.
+public func nodeLogFile(_ env: [String: String]) -> String {
+    "\(userHome(env))/Library/Logs/devsite/node.log"
+}
+
 func stateFile(_ env: [String: String]) -> String {
     "\(userHome(env))/Library/Application Support/devsite/state.json"
 }

@@ -21,14 +21,7 @@ import { type DnsmasqProbe, describeDnsmasq, dnsmasqPaths, probeDnsmasq } from "
 import { type CaddyInstall, describeKind, findCaddy, unknownFix } from "../install";
 import { BOLD, GREEN, type Paint, painter, plural, RED } from "../io";
 import { hasSecret, SECRET_ITEM_DESCRIPTION } from "../keychain";
-import {
-  installedProgram,
-  type NodeAnswer,
-  nodeAddress,
-  nodePlistPath,
-  readNode,
-  readPeers,
-} from "../node/install";
+import { appPath, type NodeAnswer, nodeAddress, readNode, readPeers } from "../node/install";
 import type { Status } from "../node/server";
 import { peerIpOf } from "../node/tailnet";
 import { nodeLog, settingsFile, supportDir } from "../paths";
@@ -39,7 +32,9 @@ import { tailscaleChecks } from "../tailscale";
 import { caddyfileBackups, refuseRoot } from "./init";
 
 // The Setup section names each place devsite writes, written or not, so a user sees every place to look.
-const pathOrNotWritten = (path: string) => (existsSync(path) ? path : `${path} (not written)`);
+const pathOrMissing = (path: string, missing: string) =>
+  existsSync(path) ? path : `${path} (${missing})`;
+const pathOrNotWritten = (path: string) => pathOrMissing(path, "not written");
 
 function printSetup(
   install: CaddyInstall,
@@ -58,8 +53,7 @@ function printSetup(
   ctx.stdout.write(`\n${paint(BOLD, "Setup")}\n`);
   line(`devsite's files: ${supportDir(ctx.env)}`);
   line(`devsite's settings: ${settingsFile(ctx.env)}`);
-  line(`Node program: ${pathOrNotWritten(installedProgram(ctx))}`);
-  line(`Node LaunchAgent: ${pathOrNotWritten(nodePlistPath(ctx))}`);
+  line(`devsite.app: ${pathOrMissing(appPath(ctx), "not installed")}`);
   line(`Node log: ${nodeLog(ctx.env)}`);
   line(`Tailscale secret: ${SECRET_ITEM_DESCRIPTION}${hasSecret(ctx) ? "" : " (not stored)"}`);
   if (install.kind === "unknown") {

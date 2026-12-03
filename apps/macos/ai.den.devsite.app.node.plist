@@ -10,6 +10,7 @@
 	<array>
 		<string>devsite</string>
 		<string>node</string>
+		<string>--log</string>
 	</array>
 	<key>AssociatedBundleIdentifiers</key>
 	<array>

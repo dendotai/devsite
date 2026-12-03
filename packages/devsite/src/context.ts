@@ -31,6 +31,7 @@ export type CliContext = {
     DEVSITE_PEER_PORT?: string;
     DEVSITE_TAILNET_REFRESH_MS?: string;
     DEVSITE_TAILSCALE?: string;
+    DEVSITE_RELEASE_URL?: string;
     [key: string]: string | undefined;
   };
   // Every external command the CLI runs goes through here, so a test scripts each answer and reads which commands ran.

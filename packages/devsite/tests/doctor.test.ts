@@ -10,9 +10,11 @@ import {
   type CommandCall,
   cli,
   MISSING,
+  makeApp,
   makeEmptyRepo,
   makeIo,
   makeRepo,
+  makeSystemRoot,
   runAndRecordScenario,
   scriptedRunner,
 } from "./helpers";
@@ -28,7 +30,7 @@ import {
   useMachine,
   useNodeWith,
 } from "./machine";
-import { register, startTestNode, useNodes } from "./node-helpers";
+import { nodeCommand, register, startTestNode, useNodes } from "./node-helpers";
 import {
   blockPorts,
   freePort,
@@ -95,6 +97,44 @@ async function doctor(
 }
 
 // --- every check green ---
+
+test("a node that does not run from devsite.app is red, with init as the fix", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine();
+  const systemRoot = makeSystemRoot();
+  const app = join(systemRoot, "Applications", "devsite.app");
+  await useNodeWith({ web: { folder: join(makeRepo(), "apps", "web") } });
+  const { runCommand } = runner();
+  const r = await cli(["doctor"], {
+    caddyfile: m.caddyfile,
+    runCommand,
+    app: false,
+    env: { DEVSITE_SYSTEM_ROOT: systemRoot },
+  });
+  expect(r.stdout).toContain(
+    `✗ the node runs from devsite.app, signed by devsite — it runs from ${process.execPath}\n      fix: run \`bunx devsite init\``,
+  );
+  expect(r.stdout).toContain(`devsite.app: ${app} (not installed)`);
+  expect(r.status).toBe(1);
+});
+
+test("an app that devsite's Team ID did not sign is red, with init as the fix", async () => {
+  await mockAdmin([nodeRoute()]);
+  const m = setUpMachine();
+  const systemRoot = makeSystemRoot();
+  await useNodeWith({ web: { folder: join(makeRepo(), "apps", "web") } });
+  const { runCommand } = runner();
+  const r = await cli(["doctor"], {
+    caddyfile: m.caddyfile,
+    runCommand,
+    signed: () => false,
+    env: { DEVSITE_SYSTEM_ROOT: systemRoot },
+  });
+  expect(r.stdout).toContain(
+    `✗ the node runs from devsite.app, signed by devsite — ${join(systemRoot, "Applications", "devsite.app")} is not signed by devsite's Team ID\n      fix: run \`bunx devsite init\``,
+  );
+  expect(r.status).toBe(1);
+});
 
 test("a macOS firewall that blocks the node's runtime is red, with init as the fix", async () => {
   await mockAdmin([nodeRoute()]);
@@ -201,16 +241,15 @@ test("a Caddyfile with no storage line and Caddy stopped: the Setup section name
 test("the Setup section names every place devsite writes, written or not, and never turns a check red", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
-  const systemRoot = makeEmptyRepo();
+  const systemRoot = makeSystemRoot();
   const root = join(systemRoot, "Library", "Application Support", "devsite");
   const daemon = join(systemRoot, "Library", "LaunchDaemons", "ai.den.devsite.dnsmasq.plist");
-  const program = join(m.home, "Library", "Application Support", "devsite", "node", "cli.js");
-  const agent = join(m.home, "Library", "LaunchAgents", "ai.den.devsite.node.plist");
   const env = { DEVSITE_SYSTEM_ROOT: systemRoot };
 
   const none = await doctor(m, { env, answers: { secret: false } });
-  expect(none.stdout).toContain(`Node program: ${program} (not written)`);
-  expect(none.stdout).toContain(`Node LaunchAgent: ${agent} (not written)`);
+  expect(none.stdout).toContain(
+    `devsite.app: ${join(systemRoot, "Applications", "devsite.app")}\n`,
+  );
   expect(none.stdout).toContain(
     `devsite's root files: ${join(root, "dnsmasq.conf")} (not written), ${join(root, "dnsmasq-watcher.zsh")} (not written)`,
   );
@@ -221,21 +260,13 @@ test("the Setup section names every place devsite writes, written or not, and ne
   expect(none.stdout).toContain("Every check is green.");
   expect(none.status).toBe(0);
 
-  for (const f of [
-    program,
-    agent,
-    daemon,
-    join(root, "dnsmasq.conf"),
-    join(root, "dnsmasq-watcher.zsh"),
-  ]) {
+  for (const f of [daemon, join(root, "dnsmasq.conf"), join(root, "dnsmasq-watcher.zsh")]) {
     mkdirSync(dirname(f), { recursive: true });
     writeFileSync(f, "");
   }
   writeFileSync(`${m.caddyfile}.pre-devsite`, "");
   writeFileSync(`${m.caddyfile}.bak`, "");
   const all = await doctor(m, { env });
-  expect(all.stdout).toContain(`Node program: ${program}\n`);
-  expect(all.stdout).toContain(`Node LaunchAgent: ${agent}\n`);
   expect(all.stdout).toContain(
     `devsite's root files: ${join(root, "dnsmasq.conf")}, ${join(root, "dnsmasq-watcher.zsh")}\n`,
   );
@@ -537,7 +568,10 @@ async function doctorWithOtherMac(
   });
   await register(node, "web", { port: 1, folder: join(cwd, "apps", "web") });
   process.env.DEVSITE_NODE = node.url;
-  const r = await doctor(m, { cwd, node: false });
+  // The node runs in its own process, from the program the app's executable must lead to.
+  const systemRoot = makeSystemRoot();
+  makeApp(systemRoot, pkg.version, nodeCommand("0")[0]);
+  const r = await doctor(m, { cwd, node: false, env: { DEVSITE_SYSTEM_ROOT: systemRoot } });
   await new Promise((done) => otherMac.close(done));
   return { ...r, peerPort };
 }
