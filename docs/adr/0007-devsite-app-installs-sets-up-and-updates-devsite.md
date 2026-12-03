@@ -20,14 +20,14 @@ The npm package `@den-ai/devsite` installs the node: `init` copies or downloads 
   - The app's command line, `devsite.app/Contents/MacOS/devsite setup`, in a terminal, with `sudo` there.
 - `bunx devsite init` stays as one command that sets up a Mac from a terminal, over SSH included (`ssh -t <mac> bunx devsite init`): when the app is missing, it downloads it, checks that devsite's Team ID signed it, and installs it; then it runs the app's `setup` in the same terminal. `init` holds no setup step of its own.
 - macOS refuses a change to certificate trust with no one at the Mac's screen (#122), so over SSH the setup does every other step and ends by naming the trust as the one step left for that Mac's screen. `doctor` on that Mac shows the CA as not trusted, with the fix; the menu bar part shows it too once it exists.
-- The app updates itself with Sparkle, set up as the io app sets it up: the release workflow attaches `appcast.xml` to each GitHub release, the app reads `https://github.com/dendotai/devsite/releases/latest/download/appcast.xml` about once a day, each update is signed with an EdDSA key whose private half is `SPARKLE_EDDSA_PRIVATE_KEY` in the secret store and the repo's CI secrets, and only a published build starts the updater.
+- The app updates itself with Sparkle, set up as the io app sets it up, with one change: the feed lives at `https://releases.den.ai/devsite/appcast.xml`, served from one R2 bucket for every app, because an installed app keeps the feed address it shipped with, so an address on GitHub's domain could never move. The release workflow uploads the app and `appcast.xml` there, the app reads the feed about once a day, each update is signed with an EdDSA key whose private half is `SPARKLE_EDDSA_PRIVATE_KEY` in the secret store and the repo's CI secrets, and only a published build starts the updater.
 - The npm package is a client: the CLI (`init`, `doctor`, `uninstall`, `ca`) and the Vite plugin. Renovate updates it in each project, and the app updates itself; the two meet only at the node's HTTP API. The node is the newest release, so it is at least as new as any project's devsite.
 
 ## Consequences
 
 - The setup steps move from TypeScript into Swift, the largest part of this change.
 - `init` installs the newest app, not the one of its own version. A node newer than the CLI is the normal case.
-- The release workflow publishes the npm package and the app as today, plus `appcast.xml`.
+- The release workflow publishes the npm package and the app to GitHub as today, and also uploads the app and `appcast.xml` to the R2 bucket, with an R2 token in the secret store and the repo's CI secrets.
 - One more key to keep: the EdDSA pair. A new pair locks out every installed app, because an installed app accepts only updates signed with the key it shipped with.
 - This ADR replaces #112's user stories 10 and 15 (`init` downloads the app of its own version and never installs an older node).
 
@@ -35,6 +35,8 @@ The npm package `@den-ai/devsite` installs the node: `init` copies or downloads 
 
 - **The npm package installs and updates the node (#112, #179 as written):** a project's dev dependency installs a Mac-wide app, and the node updates only on `init`.
 - **Setup only at the app's first launch:** a Mac could no longer be set up over SSH.
+- **The feed on GitHub's release address:** it can never move for copies already installed.
+- **`releases.den.ai` as a redirect to GitHub's release files:** free with no upload step, but it cannot serve a private product's files without a GitHub login, and every app should get its updates one way.
 - **Setup in both the CLI and the app:** two copies of the same steps drift apart.
 
 ## Open
