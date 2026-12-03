@@ -1,0 +1,43 @@
+# ADR 0007 — devsite.app installs, sets up, and updates devsite
+
+## Status
+
+Proposed.
+
+## Context
+
+The npm package `@den-ai/devsite` installs the node: `init` copies or downloads it, sets up the Mac, and is the only thing that updates it (ADR 0005). Since #112 the node is the signed devsite.app, and #179 has `init` download the app of its own devsite version. Three faults follow from the npm package owning the node:
+
+- A dev dependency of one project installs an app for the whole Mac, with a Login Items row and a menu bar part to come.
+- The node updates only when someone runs `init`. Renovate updates `@den-ai/devsite` in each project on its own schedule, so a project soon runs a newer devsite than the node, and `doctor` turns red.
+- The setup lives in the TypeScript CLI, while the program it sets up is Swift, so a later setup screen in the app would need a second copy of the steps.
+
+## Decision
+
+- devsite.app is devsite's install. It is downloaded from the GitHub release of the newest version into `/Applications`, with no sudo.
+- The app holds the setup: every step `init` does today (the node's registration, Caddy's route, the dnsmasq LaunchDaemon, the CA root import and its trust, the Tailscale secret) is Swift code in the app, written once. Two things start it:
+  - The app's first launch, with the admin password asked by macOS.
+  - The app's command line, `devsite.app/Contents/MacOS/devsite setup`, in a terminal, with `sudo` there.
+- `bunx devsite init` stays as one command that sets up a Mac from a terminal, over SSH included (`ssh -t <mac> bunx devsite init`): when the app is missing, it downloads it, checks that devsite's Team ID signed it, and installs it; then it runs the app's `setup` in the same terminal. `init` holds no setup step of its own.
+- macOS refuses a change to certificate trust with no one at the Mac's screen (#122), so over SSH the setup does every other step and ends by naming the trust as the one step left for that Mac's screen. `doctor` on that Mac shows the CA as not trusted, with the fix; the menu bar part shows it too once it exists.
+- The app updates itself with Sparkle, set up as the io app sets it up: the release workflow attaches `appcast.xml` to each GitHub release, the app reads `https://github.com/dendotai/devsite/releases/latest/download/appcast.xml` about once a day, each update is signed with an EdDSA key whose private half is `SPARKLE_EDDSA_PRIVATE_KEY` in the secret store and the repo's CI secrets, and only a published build starts the updater.
+- The npm package is a client: the CLI (`init`, `doctor`, `uninstall`, `ca`) and the Vite plugin. Renovate updates it in each project, and the app updates itself; the two meet only at the node's HTTP API. The node is the newest release, so it is at least as new as any project's devsite.
+
+## Consequences
+
+- The setup steps move from TypeScript into Swift, the largest part of this change.
+- `init` installs the newest app, not the one of its own version. A node newer than the CLI is the normal case.
+- The release workflow publishes the npm package and the app as today, plus `appcast.xml`.
+- One more key to keep: the EdDSA pair. A new pair locks out every installed app, because an installed app accepts only updates signed with the key it shipped with.
+- Once accepted, ADR 0005's install line, #112's user stories 10 and 15, and #179's download step follow this ADR.
+
+## Rejected
+
+- **The npm package installs and updates the node (#112, #179 as written):** a project's dev dependency installs a Mac-wide app, and the node updates only on `init`.
+- **Setup only at the app's first launch:** a Mac could no longer be set up over SSH.
+- **Setup in both the CLI and the app:** two copies of the same steps drift apart.
+
+## Open
+
+- Whether the Tailscale secret can be stored in the login Keychain over SSH; decided by a run on a second Mac before the setup moves.
+- What `doctor` and the Vite plugin say when a project runs a newer devsite than the node, in the hours before the app's daily check.
