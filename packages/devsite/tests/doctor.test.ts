@@ -16,6 +16,7 @@ import {
   makeRepo,
   makeSystemRoot,
   runAndRecordScenario,
+  STORED_SECRET_ATTRS,
   scriptedRunner,
 } from "./helpers";
 import {
@@ -62,7 +63,7 @@ function runner(a: Answers = {}) {
   return scriptedRunner((c: CommandCall) => {
     if (c.cmd === "openssl" && c.args[0] === "s_client") return { stdout: a.served ?? pki.served };
     if (c.cmd === "security" && c.args[0] === "find-generic-password") {
-      return { status: a.secret === false ? 1 : 0 };
+      return a.secret === false ? { status: 1 } : { stdout: STORED_SECRET_ATTRS };
     }
     if (c.cmd === "security") return { status: a.trusted === false ? 1 : 0 };
     if (/(?:^|\/)tailscale$/i.test(c.cmd)) return MISSING;

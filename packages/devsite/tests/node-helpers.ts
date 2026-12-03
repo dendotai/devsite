@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 // apps/macos/scripts/test builds it, so the root `bun run test` starts the node it just built.
-const SWIFT_NODE = join(import.meta.dir, "../../../apps/macos/.build/debug/devsite");
+export const SWIFT_NODE = join(import.meta.dir, "../../../apps/macos/.build/debug/devsite");
 
 // The program and arguments that start a node on the port: DEVSITE_TEST_NODE when set (CI's `app` job names the node in the built app), the Swift node on a Mac, and the TypeScript node elsewhere, as the Swift node runs only on macOS.
 export function nodeCommand(port: string): [string, string[]] {

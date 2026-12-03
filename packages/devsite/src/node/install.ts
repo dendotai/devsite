@@ -19,7 +19,7 @@ import { isOlder } from "../version";
 import type { PeerState, Status } from "./server";
 
 export const appPath = (ctx: CliContext) => systemPath(ctx.env, "Applications", "devsite.app");
-const appNode = (ctx: CliContext) => join(appPath(ctx), "Contents", "MacOS", "devsite");
+export const appNode = (ctx: CliContext) => join(appPath(ctx), "Contents", "MacOS", "devsite");
 
 // devsite's Team ID; a downloaded app that this team did not sign is never installed.
 export const TEAM_ID = "HYZ7NPA77G";

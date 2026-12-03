@@ -5,14 +5,6 @@ import NIOConcurrencyHelpers
 private let apiSeconds = 5.0
 private let splitDnsDomain = "internal"
 
-/// The node's read of the secret from the login Keychain. The stored item trusts only `/usr/bin/security`, so a direct Keychain read would show a prompt until #180. DEVSITE_SECURITY names a stand-in in tests. nil when the Keychain holds no secret or is locked.
-func readSecret(env: [String: String]) async -> String? {
-    let program = env["DEVSITE_SECURITY"].flatMap { $0.isEmpty ? nil : $0 } ?? "/usr/bin/security"
-    let args = ["find-generic-password", "-s", "devsite", "-a", "tailscale-oauth-client-secret", "-w"]
-    let secret = await run(program, args, env: env, seconds: 3)?.trimmingCharacters(in: .whitespacesAndNewlines)
-    return secret?.isEmpty == false ? secret : nil
-}
-
 final class SplitDnsApi: Sendable {
     private let secret: String
     /// DEVSITE_TAILSCALE_API points the node at a fake of the API in tests.
@@ -99,5 +91,12 @@ final class SplitDnsApi: Sendable {
         let body = try? JSONSerialization.data(withJSONObject: [splitDnsDomain: [ip]])
         guard let map = await call(method: "PATCH", body: body) else { return false }
         return nameservers(map) == [ip]
+    }
+
+    /// Tailscale's API spec: a domain set to null in a PATCH loses its route.
+    func clear() async -> Bool {
+        let body = try? JSONSerialization.data(withJSONObject: [splitDnsDomain: NSNull()])
+        guard let map = await call(method: "PATCH", body: body) else { return false }
+        return nameservers(map).isEmpty
     }
 }

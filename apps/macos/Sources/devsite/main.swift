@@ -6,7 +6,12 @@ import Foundation
 /// Caddy's one route proxies to this port, so it is fixed: the OS never assigns a port below 49152 on macOS.
 let nodePort = 47380
 
-let usage = "usage: devsite node [--port <n>] [--log]"
+let usage = """
+usage: devsite node [--port <n>] [--log]
+       devsite store-secret < secret
+       devsite read-route
+       devsite delete-route
+"""
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("\(message)\n".utf8))
@@ -14,6 +19,28 @@ func fail(_ message: String) -> Never {
 }
 
 var args = Array(CommandLine.arguments.dropFirst())
+if args == ["store-secret"] {
+    let secret = String(bytes: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !secret.isEmpty else { fail("devsite store-secret: no secret on stdin") }
+    do {
+        try storeSecret(secret)
+    } catch .notOwner {
+        fail("devsite store-secret: another program stored the secret; `security delete-generic-password` deletes it")
+    } catch let .status(status) {
+        fail("devsite store-secret: the login Keychain refused the secret (OSStatus \(status))")
+    }
+    exit(0)
+}
+
+if args == ["read-route"] {
+    await exit(readRouteCommand(env: ProcessInfo.processInfo.environment))
+}
+
+if args == ["delete-route"] {
+    await exit(deleteRouteCommand(env: ProcessInfo.processInfo.environment))
+}
+
 guard args.first == "node" else { fail(usage) }
 args.removeFirst()
 

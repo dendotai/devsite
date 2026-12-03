@@ -13,7 +13,9 @@ import {
   MISSING,
   makeApp,
   makeRepo,
+  STORED_SECRET_ATTRS,
   scriptedRunner,
+  storesSecret,
   writeSettings,
 } from "./helpers";
 import {
@@ -53,6 +55,10 @@ type Net = {
   devices?: string;
   // The login Keychain holds no OAuth client secret until init stores one (default: it holds one). keychain: the folder the node's stand-in `security` reads, where init's store lands. api: the fake split DNS API, whose route `tailscale dns status` then shows.
   noSecret?: boolean;
+  // The Keychain holds a secret stored before devsite.app stored it (#180), which `security -w` reads.
+  oldSecret?: boolean;
+  // devsite.app's binary fails to store the secret.
+  storeFails?: boolean;
   keychain?: string;
   api?: { state: { route: string[] | null } };
   // routeLagMs: `tailscale dns status` shows a route the API took only this long after it first could, as Tailscale hands it to each device within seconds.
@@ -133,11 +139,14 @@ function runner(net: Net) {
     if (c.cmd === "diff") return processRunner(c.cmd, c.args, { capture: c.capture });
     if (c.cmd === "openssl") return { stdout: pki.served };
     if (c.cmd === "security" && c.args[0] === "find-generic-password") {
-      return { status: net.noSecret && !stored ? 44 : 0 };
+      if (net.noSecret && !stored) return { status: 44 };
+      if (c.args.includes("-w")) return { stdout: `${SECRET}\n` };
+      return { stdout: net.oldSecret && !stored ? "" : STORED_SECRET_ATTRS };
     }
-    if (c.cmd === "security" && c.args[0] === "-i") {
+    if (c.cmd.endsWith("/devsite.app/Contents/MacOS/devsite") && c.args[0] === "store-secret") {
+      if (net.storeFails) return { status: 1 };
       stored = true;
-      const secret = c.input?.trim().split(" ").at(-1) ?? "";
+      const secret = c.input?.trim() ?? "";
       if (net.keychain !== undefined) writeFileSync(join(net.keychain, "secret"), secret);
       net.onStore?.();
       return {};
@@ -647,7 +656,7 @@ test("no secret: --dry-run names the step that asks for it, and asks nothing", a
   expect(r.stdout).toContain(
     "Create a Tailscale OAuth client: https://console.tailscale.com/admin/settings/trust-credentials",
   );
-  expect(r.ran.filter((c) => c.startsWith("security -i"))).toEqual([]);
+  expect(storesSecret(r.ran)).toEqual([]);
   expect(r.status).toBe(0);
 });
 
@@ -663,7 +672,7 @@ test("the secret typed at the prompt goes to the login Keychain through stdin, n
   expect(r.stdout).not.toContain("Apply these changes?");
   expect(r.stdout).toContain("Tailscale OAuth client secret: \n");
   expect(r.stdout).not.toContain(SECRET);
-  expect(r.ran).toContain("security -i");
+  expect(storesSecret(r.ran)).toHaveLength(1);
   for (const c of r.ran) expect(c).not.toContain(SECRET);
   expect(r.stdout).toContain("Stored in the login Keychain.");
   expect(r.stdout).toContain(`The split DNS route for .internal names this Mac (${IP}).`);
@@ -671,6 +680,62 @@ test("the secret typed at the prompt goes to the login Keychain through stdin, n
   expect(r.stdout).toContain(`✓ ${SECRET_LABEL}`);
   expect(r.stdout).toContain(`✓ ${ROUTE_LABEL} (this Mac, ${IP})`);
   expect(r.status).toBe(0);
+});
+
+const LIMIT_STEP =
+  "store the Tailscale OAuth client secret again, so only devsite.app reads it with no prompt";
+
+test("a secret stored before devsite.app stored it: doctor is red with init as the fix", async () => {
+  const m = await setUp({ dnsmasq: true, files: IP });
+  const d = await devsite(["doctor"], m, { ...SET_UP, oldSecret: true, route: [] });
+  expect(d.stdout).toContain(
+    `✗ ${SECRET_LABEL} — stored the old way: the node cannot read it, and any program can`,
+  );
+  expect(d.stdout).toContain(
+    "fix: run `bunx devsite init`. It stores the secret again, so only devsite.app reads it with no prompt.",
+  );
+  expect(d.status).toBe(1);
+});
+
+test("a secret stored before devsite.app stored it: init deletes it and has devsite.app store it again, through stdin, with no question", async () => {
+  const m = await setUp({ dnsmasq: true, files: IP });
+  const { api, keychain } = await nodeTailnet(null);
+  const r = await devsite(
+    ["init"],
+    m,
+    { ...SET_UP, oldSecret: true, keychain, api },
+    { keys: ["y"] },
+  );
+  expect(r.stdout).toContain(`Step 1 of 1: ${LIMIT_STEP}`);
+  expect(r.stdout).not.toContain("Tailscale OAuth client secret: ");
+  for (const c of r.ran) expect(c).not.toContain(SECRET);
+  const deleted = r.ran.indexOf(
+    "security delete-generic-password -s devsite -a tailscale-oauth-client-secret",
+  );
+  const stored = r.ran.indexOf(storesSecret(r.ran)[0] ?? "none");
+  expect(deleted).toBeGreaterThan(-1);
+  expect(stored).toBeGreaterThan(deleted);
+  expect(r.stdout).toContain("Stored in the login Keychain.");
+  expect(r.stdout).toContain(`The split DNS route for .internal names this Mac (${IP}).`);
+  expect(api.state.writes).toEqual([[IP]]);
+  expect(r.stdout).toContain(`✓ ${SECRET_LABEL}`);
+  expect(r.status).toBe(0);
+});
+
+test("when devsite.app fails to store the secret, security stores it again the old way through stdin, and init says so", async () => {
+  const m = await setUp({ dnsmasq: true, files: IP });
+  const r = await devsite(
+    ["init"],
+    m,
+    { ...SET_UP, oldSecret: true, storeFails: true, route: [] },
+    { keys: ["y"] },
+  );
+  expect(r.ran).toContain("security -i");
+  for (const c of r.ran) expect(c).not.toContain(SECRET);
+  expect(r.stderr + r.stdout).toContain(
+    "devsite.app could not store the secret, so it stays in the login Keychain the old way, which any program reads",
+  );
+  expect(r.stdout).not.toContain("Stored in the login Keychain.");
 });
 
 test("a typed value that is no OAuth client secret asks again, and an empty line skips the step", async () => {
@@ -691,7 +756,7 @@ test("a typed value that is no OAuth client secret asks again, and an empty line
     "Skipped. This Mac won't write the .internal route until you add the secret.",
   );
   expect(r.stdout).not.toContain("it ran and this is still red");
-  expect(r.ran.filter((c) => c.startsWith("security -i"))).toEqual([]);
+  expect(storesSecret(r.ran)).toEqual([]);
   expect(r.status).toBe(0);
 });
 
@@ -710,7 +775,7 @@ test("--tailscale-secret - reads the secret from standard input and stores it, a
   expect(r.stdout).toContain(
     `The split DNS route for .internal names ${OTHER_IP}, which is none of your Macs; this Mac takes it over in about 6 s if no node answers there.`,
   );
-  expect(r.ran).toContain("security -i");
+  expect(storesSecret(r.ran)).toHaveLength(1);
   for (const c of r.ran) expect(c).not.toContain(SECRET);
   expect(r.status).toBe(0);
 });
@@ -723,7 +788,7 @@ test("--tailscale-secret - stores the secret while Tailscale is down", async () 
     { ...SET_UP, tailscale: "no-ip" },
     { piped: `${SECRET}\n`, keys: ["y"] },
   );
-  expect(r.ran).toContain("security -i");
+  expect(storesSecret(r.ran)).toHaveLength(1);
   expect(r.stdout).toContain("Stored in the login Keychain.");
 });
 
@@ -746,9 +811,7 @@ test("--tailscale-secret - with no secret on standard input, or with a terminal 
     "--ca - and --tailscale-secret - both read standard input: run init once for each\n",
   );
   expect(both.status).toBe(1);
-  expect([...junk.ran, ...tty.ran, ...both.ran].filter((c) => c.startsWith("security -i"))).toEqual(
-    [],
-  );
+  expect(storesSecret([...junk.ran, ...tty.ran, ...both.ran])).toEqual([]);
 });
 
 const PIPE_SECRET_AND_APPLY = { piped: `${SECRET}\n`, keys: ["y"] };
