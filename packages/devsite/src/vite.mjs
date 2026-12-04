@@ -18,7 +18,7 @@ function npmEnv() {
   return { INIT_CWD, npm_package_json, npm_package_name, npm_lifecycle_event };
 }
 
-// The node refuses a name live on another Mac (#66); its message names that Mac and the folder there.
+// The node refuses a name live on another machine (#66); its message names that machine and the folder there.
 class Refused extends Error {}
 
 /**
@@ -31,15 +31,16 @@ async function register(name, project) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...project, devsiteVersion: VERSION, pid: process.pid, env: npmEnv() }),
   }).catch((cause) => {
-    throw new Error("the node does not answer — run bunx devsite doctor", { cause });
+    throw new Error("the devsite node does not answer — run bunx devsite doctor", { cause });
   });
   if (res.status === 409) {
     const body = /** @type {{ error?: unknown } | null} */ (await res.json().catch(() => null));
     throw new Refused(
-      typeof body?.error === "string" ? body.error : `${name}.internal runs on another Mac`,
+      typeof body?.error === "string" ? body.error : `${name}.internal runs on another machine`,
     );
   }
-  if (!res.ok) throw new Error(`the node answered HTTP ${res.status} — run bunx devsite doctor`);
+  if (!res.ok)
+    throw new Error(`the devsite node answered HTTP ${res.status} — run bunx devsite doctor`);
 }
 
 /**

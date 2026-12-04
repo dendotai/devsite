@@ -1,4 +1,4 @@
-// One request passed to a project's dev server, or relayed to another Mac's Caddy, on a connection of its own, and its answer streamed back as it comes.
+// One request passed to a project's dev server, or relayed to another machine's Caddy, on a connection of its own, and its answer streamed back as it comes.
 import NIOCore
 import NIOHTTP1
 
@@ -138,7 +138,7 @@ final class Exchange: @unchecked Sendable {
         upstream?.close(promise: nil)
     }
 
-    /// The relay ends an exchange that waits on a Mac that went to sleep.
+    /// The relay ends an exchange that waits on a machine that went to sleep.
     func abort(_ error: Error) {
         guard !answered else { return }
         abortError = error

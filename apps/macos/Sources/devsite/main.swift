@@ -1,4 +1,4 @@
-// devsite node: runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one Mac their shared port for each other.
+// devsite node: runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one machine their shared port for each other.
 // --log appends stdout and stderr to ~/Library/Logs/devsite/node.log: the app's agent plist passes it, because a plist inside the app cannot name the user's home folder.
 import DevsiteNode
 import Foundation

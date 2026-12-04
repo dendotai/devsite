@@ -1,4 +1,4 @@
-// What the takeover tests (#110) share: two real nodes on loopback (tests/two-macs.ts), a local fake of Tailscale's OAuth token and split DNS API, stand-ins for one of the two nodes, and a shorter heartbeat interval. This Mac (MacBook Pro, 127.0.0.1) sorts after the other Mac (Mac mini, ::1).
+// What the takeover tests (#110) share: two real nodes on loopback (tests/two-machines.ts), a local fake of Tailscale's OAuth token and split DNS API, stand-ins for one of the two nodes, and a shorter heartbeat interval. This machine (MacBook Pro, 127.0.0.1) sorts after the other machine (Mac mini, ::1).
 import { afterEach } from "bun:test";
 import { appendFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, get, type IncomingMessage, type ServerResponse } from "node:http";
@@ -8,7 +8,7 @@ import type { RouteState } from "../src/node-api";
 import { startTestNode } from "./node-helpers";
 import { serving } from "./serving";
 import { fakeSplitDnsApi, type Route, SECRET } from "./split-dns-api";
-import { freePort, ME, OTHER_MAC, statusJson, THIS_MAC, twoMacs } from "./two-macs";
+import { freePort, ME, OTHER_MACHINE, statusJson, THIS_MACHINE, twoMachines } from "./two-machines";
 
 export const HEARTBEAT_MS = 400;
 
@@ -18,10 +18,10 @@ export function keychain(secret: string | null) {
   return dir;
 }
 
-export async function startMacs(
+export async function startMachines(
   route: Route,
   secrets: { here?: string | null; there?: string | null } = {},
-  // thereServes: what the other Mac can serve, everything when left out. peerPort: a port the test set up first. up: each Mac's `tailscale ping` of the other gets a pong. beforeThere: what the test waits for, with this fake API, before the other Mac's node starts.
+  // thereServes: what the other machine can serve, everything when left out. peerPort: a port the test set up first. up: each machine's `tailscale ping` of the other gets a pong. beforeThere: what the test waits for, with this fake API, before the other machine's node starts.
   {
     hereEnv = {},
     thereEnv = {},
@@ -44,22 +44,22 @@ export async function startMacs(
     DEVSITE_HEARTBEAT_MS: String(HEARTBEAT_MS),
     DEVSITE_FAKE_SECURITY: keychain(secret),
   });
-  const macs = await twoMacs({
+  const machines = await twoMachines({
     peerPort,
     hereEnv: {
       ...env(secrets.here === undefined ? SECRET : secrets.here),
-      ...(await serving(THIS_MAC.ip)),
+      ...(await serving(THIS_MACHINE.ip)),
       ...hereEnv,
     },
     thereEnv: {
       ...env(secrets.there === undefined ? SECRET : secrets.there),
-      ...(await serving(OTHER_MAC.ip, thereServes)),
+      ...(await serving(OTHER_MACHINE.ip, thereServes)),
       ...thereEnv,
     },
     up,
     beforeThere: beforeThere && (() => beforeThere(api)),
   });
-  return { ...macs, api };
+  return { ...machines, api };
 }
 
 // The node's stand-in sleep listener reads its events from the folder; released: the node let the sleep go on.
@@ -95,9 +95,9 @@ export function useStandIns() {
   });
 }
 
-// A stand-in for the main Mac's node, whose open connection the test cuts, and a real node that follows it, with env added to its own.
+// A stand-in for the main machine's node, whose open connection the test cuts, and a real node that follows it, with env added to its own.
 export async function nodeBesideMain(env: Record<string, string> = {}) {
-  const api = fakeSplitDnsApi([THIS_MAC.ip]);
+  const api = fakeSplitDnsApi([THIS_MACHINE.ip]);
   const peerPort = await freePort();
   const open = new Set<ServerResponse>();
   let opened = 0;
@@ -116,7 +116,7 @@ export async function nodeBesideMain(env: Record<string, string> = {}) {
   };
   const listen = async () => {
     const s = createServer(answer);
-    await new Promise<void>((r) => s.listen(peerPort, THIS_MAC.ip, r));
+    await new Promise<void>((r) => s.listen(peerPort, THIS_MACHINE.ip, r));
     return s;
   };
   let main = await listen();
@@ -137,10 +137,10 @@ export async function nodeBesideMain(env: Record<string, string> = {}) {
       DEVSITE_TAILSCALE_API: api.url,
       DEVSITE_HEARTBEAT_MS: String(HEARTBEAT_MS),
       DEVSITE_FAKE_SECURITY: keychain(SECRET),
-      ...(await serving(OTHER_MAC.ip)),
+      ...(await serving(OTHER_MACHINE.ip)),
       ...env,
     },
-    tailnet: { status: statusJson(OTHER_MAC, [THIS_MAC]) },
+    tailnet: { status: statusJson(OTHER_MACHINE, [THIS_MACHINE]) },
   });
   await until(() => opened === 1, 5000);
   return {
@@ -166,28 +166,28 @@ export async function nodeBesideMain(env: Record<string, string> = {}) {
   };
 }
 
-// The main Mac's node alone, and what it answers another node.
+// The main machine's node alone, and what it answers another node.
 export async function mainAlone(env: Record<string, string>) {
-  const api = fakeSplitDnsApi([THIS_MAC.ip]);
+  const api = fakeSplitDnsApi([THIS_MACHINE.ip]);
   const peerPort = await freePort();
   const here = await startTestNode(undefined, {
     peerPort,
     env: {
       DEVSITE_TAILSCALE_API: api.url,
       DEVSITE_FAKE_SECURITY: keychain(SECRET),
-      ...(await serving(THIS_MAC.ip)),
+      ...(await serving(THIS_MACHINE.ip)),
       ...env,
     },
     tailnet: {
-      status: statusJson(THIS_MAC, [OTHER_MAC]),
-      whois: { [THIS_MAC.ip]: { UserProfile: { ID: ME } } },
+      status: statusJson(THIS_MACHINE, [OTHER_MACHINE]),
+      whois: { [THIS_MACHINE.ip]: { UserProfile: { ID: ME } } },
     },
   });
   while ((await routeOf(here)).role !== "main") await Bun.sleep(20);
   const ask = (path: string) =>
     new Promise<IncomingMessage>((resolve, reject) => {
       get(
-        { host: THIS_MAC.ip, port: peerPort, path, headers: { "devsite-protocol": "1" } },
+        { host: THIS_MACHINE.ip, port: peerPort, path, headers: { "devsite-protocol": "1" } },
         resolve,
       ).on("error", reject);
     });

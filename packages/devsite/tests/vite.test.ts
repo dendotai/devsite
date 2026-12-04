@@ -44,7 +44,7 @@ test("devSite.name present: Vite binds an OS-assigned port on loopback, and the 
   expect(result?.server?.allowedHosts).toEqual(["web.internal"]);
   expect(result?.server?.port).toBe(0);
   expect(result?.server?.strictPort).toBeUndefined();
-  // Only the node, on this Mac, connects to Vite; any other address puts the dev server on the local network.
+  // Only the node, on this machine, connects to Vite; any other address puts the dev server on the local network.
   expect(result?.server?.host).toBe("127.0.0.1");
   expect(result?.server?.ws).toBeUndefined();
 });
@@ -103,7 +103,7 @@ test("no node: one warning with the fix and the raw local URL, and the dev serve
   // tests/setup.ts points the clients at a port with no listener.
   const { fake } = await start({ name: "web", devSite: { name: "web" } }, 54321);
   expect(fake.warns).toEqual([
-    "devsite: the node does not answer — run bunx devsite doctor\n" +
+    "devsite: the devsite node does not answer — run bunx devsite doctor\n" +
       "devsite: the dev server runs at http://127.0.0.1:54321/ only; HMR works only through the https names.",
   ]);
   expect(fake.infos).toEqual([]);
@@ -119,7 +119,7 @@ test("a node that answers an error: the warning names the status", async () => {
   const { fake } = await start({ name: "web", devSite: { name: "web" } }, 54321);
   server.close();
   expect(fake.warns[0]).toStartWith(
-    "devsite: the node answered HTTP 500 — run bunx devsite doctor",
+    "devsite: the devsite node answered HTTP 500 — run bunx devsite doctor",
   );
 });
 
@@ -157,7 +157,7 @@ test("the registration carries the dev server's pid and the npm values only its 
   expect(sent).toMatchObject({ pid: process.pid, env: npm });
 });
 
-test("a name live on another Mac stops the dev server with the node's error, and exits 1", async () => {
+test("a name live on another machine stops the dev server with the node's error, and exits 1", async () => {
   const server = createServer((_req, res) => {
     res.writeHead(409, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "web.internal runs on Mac mini from ~/Projects/acme-web" }));

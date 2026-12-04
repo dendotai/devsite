@@ -164,11 +164,13 @@ test("a port the OS gives a second project ends the first one's claim to it", as
   expect((await viaNode(node, "web.internal")).status).toBe(503);
 });
 
-test("a name no project used on this Mac: the offline page says so, with 404", async () => {
+test("a name no project used on this machine: the offline page says so, with 404", async () => {
   const node = await startTestNode();
   const page = await viaNode(node, "nope.localhost");
   expect(page.status).toBe(404);
-  expect(page.body).toContain('No project named <em class="host">nope</em> has run on this Mac.');
+  expect(page.body).toContain(
+    'No project named <em class="host">nope</em> has run on this machine.',
+  );
 });
 
 // The default test setup gives the node no list of the other machines, as before Tailscale connects.
@@ -227,7 +229,7 @@ function homeWithState(
         project: name,
         port: p.port ?? 1 + i,
         folder: `/Users/me/Projects/${name}`,
-        mac: "mac-1",
+        machine: "machine-1",
         devsiteVersion: "",
         ...p,
       },
@@ -250,7 +252,9 @@ test("at start, the node removes each project unused for 90 days, and keeps a li
   expect(savedNames(file)).toEqual(["long-running", "recent"]);
   const page = await viaNode(node, "old.localhost");
   expect(page.status).toBe(404);
-  expect(page.body).toContain('No project named <em class="host">old</em> has run on this Mac.');
+  expect(page.body).toContain(
+    'No project named <em class="host">old</em> has run on this machine.',
+  );
   expect((await fetch(`${node.url}/tls-allowed?domain=old.internal`)).status).toBe(403);
 });
 

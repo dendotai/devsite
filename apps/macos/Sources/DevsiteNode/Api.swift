@@ -41,7 +41,7 @@ extension RequestHandler {
         }
         // init calls it once it stored the OAuth client secret, so the node reads the route at once.
         if head.method == .POST, path == "/route" {
-            return respondAfter(context: context, head: head) { core in await (.ok, core.mainMac.settleNow()) }
+            return respondAfter(context: context, head: head) { core in await (.ok, core.mainMachine.settleNow()) }
         }
         if head.method == .GET, path == "/tls-allowed" {
             return tlsAllowed(context: context, head: head, domain: query["domain"] ?? "")
@@ -66,7 +66,7 @@ extension RequestHandler {
         respondError(context: context, head: head, status: .notFound, "no \(head.method.rawValue) \(path)")
     }
 
-    /// Caddy asks here before it signs a certificate for a name at its first TLS handshake, so a LAN host cannot make it sign one per name it sends. A name another Mac knows passes too: the phone reaches every Mac's projects through the main Mac.
+    /// Caddy asks here before it signs a certificate for a name at its first TLS handshake, so a LAN host cannot make it sign one per name it sends. A name another machine knows passes too: the phone reaches every machine's projects through the main machine.
     private func tlsAllowed(context: ChannelHandlerContext, head: HTTPRequestHead, domain: String) {
         guard let asked = projectName(ofHost: domain) else {
             return respond(context: context, head: head, status: .forbidden, headers: [:], body: "")
@@ -106,7 +106,7 @@ extension RequestHandler {
         let core = core
         let checks = core.state.projects.keys.map { core.checkLive($0) }
         let promise = core.loop.makePromise(of: (RouteState, Bool?).self)
-        promise.completeWithTask { await (core.mainMac.current, core.answersOnTailnet()) }
+        promise.completeWithTask { await (core.mainMachine.current, core.answersOnTailnet()) }
         EventLoopFuture.andAllComplete(checks, on: core.loop).and(promise.futureResult).assumeIsolated()
             .whenComplete { result in
                 let (route, answers) = (try? result.get().1) ?? (.unknown(why: "the route is not read yet"), nil)
@@ -157,7 +157,7 @@ extension RequestHandler {
                 return
             }
             self.core.register(name, Project(
-                project: fields["project"] as? String ?? name, port: port, folder: folder, mac: self.core.mac,
+                project: fields["project"] as? String ?? name, port: port, folder: folder, machine: self.core.machine,
                 live: true,
                 lastUsed: daysAgo(0), devsiteVersion: fields["devsiteVersion"] as? String ?? "",
                 startCommand: startCommand,
@@ -177,12 +177,12 @@ func splitUri(_ uri: String) -> (String, [String: String]) {
 }
 
 private enum Registered: Sendable {
-    /// The name is live on another Mac: the start is refused with this text.
+    /// The name is live on another machine: the start is refused with this text.
     case elsewhere(String)
     case found(StartCommand?)
 }
 
-/// The answer to `GET /status`, in the shape `init` and `doctor` read. answersOnTailnet: whether a call from this Mac to the node on its Tailscale IP gets the node's answer, which the macOS firewall check reads; absent with no Tailscale IP. tailnetName: the name Tailscale gives this Mac, absent with no tailnet.
+/// The answer to `GET /status`, in the shape `init` and `doctor` read. answersOnTailnet: whether a call from this machine to the node on its Tailscale IP gets the node's answer, which the macOS firewall check reads; absent with no Tailscale IP. tailnetName: the name Tailscale gives this machine, absent with no tailnet.
 struct Status: Encodable {
     let version: String
     let pid: Int
@@ -194,31 +194,31 @@ struct Status: Encodable {
     let tailnetName: String?
 }
 
-/// A Mac of `GET /peers`: the states askPeer names, with sameProtocol for a node that answered, and blocked for a node that gave no answer on a Mac that is up (#126). port: the port the call went to. programOnUpMac: another program gave an HTTP answer on a Mac that answers `tailscale ping` (#171).
+/// A machine of `GET /peers`: the states askPeer names, with sameProtocol for a node that answered, and blocked for a node that gave no answer on a machine that is up (#126). port: the port the call went to. programOnUpMachine: another program gave an HTTP answer on a machine that answers `tailscale ping` (#171).
 struct PeerState: Encodable, Sendable {
-    let mac: String
+    let machine: String
     let ip: String
     let port: Int
     let state: String
     /// For other-protocol: the number the node named, nil when it is no number.
     let otherProtocol: Int??
-    let programOnUpMac: Bool?
+    let programOnUpMachine: Bool?
 
     private enum Keys: String, CodingKey {
-        case mac, ip, port, state, programOnUpMac
+        case machine, ip, port, state, programOnUpMachine
         case otherProtocol = "protocol"
     }
 
     func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: Keys.self)
-        try fields.encode(mac, forKey: .mac)
+        try fields.encode(machine, forKey: .machine)
         try fields.encode(ip, forKey: .ip)
         try fields.encode(port, forKey: .port)
         try fields.encode(state, forKey: .state)
         if let otherProtocol {
             try fields.encode(otherProtocol, forKey: .otherProtocol)
         }
-        try fields.encodeIfPresent(programOnUpMac, forKey: .programOnUpMac)
+        try fields.encodeIfPresent(programOnUpMachine, forKey: .programOnUpMachine)
     }
 }
 
@@ -247,8 +247,8 @@ extension NodeCore {
                     let port = caller.portOf(peer)
                     func listed(_ state: String, _ other: Int?? = nil, program: Bool? = nil) -> (Int, PeerState) {
                         (index, PeerState(
-                            mac: peer.mac, ip: peer.ip, port: port, state: state, otherProtocol: other,
-                            programOnUpMac: program,
+                            machine: peer.machine, ip: peer.ip, port: port, state: state, otherProtocol: other,
+                            programOnUpMachine: program,
                         ))
                     }
                     // An HTTP answer comes from another program, never from a firewall, which closes the connection.
@@ -274,16 +274,16 @@ extension NodeCore {
         }
     }
 
-    /// From `init --peer-port`, for a Mac whose node cannot tell this one its port, as every port it could tell from is taken on this Mac's Tailscale IP (#171). check: only the answer, for `init --dry-run`.
+    /// From `init --peer-port`, for a machine whose node cannot tell this one its port, as every port it could tell from is taken on this machine's Tailscale IP (#171). check: only the answer, for `init --dry-run`.
     func savePeerPort(_ body: Data?) async throws -> (HTTPResponseStatus, any Encodable & Sendable) {
         let fields = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         guard let port = jsonInt(fields?["port"]), isPort(port) else {
             return (.badRequest, ["error": "\(jsString(fields?["port"])) is not a port (1-65535)"])
         }
-        let mac = fields?["mac"]
-        let named = mac as? String
-        guard let peer = await readTailnet(env: env)?.macs.first(where: { $0.mac == named }) else {
-            return (.badRequest, ["error": "Tailscale lists no Mac of your user named \(jsString(mac))"])
+        let machine = fields?["machine"]
+        let named = machine as? String
+        guard let peer = await readTailnet(env: env)?.machines.first(where: { $0.machine == named }) else {
+            return (.badRequest, ["error": "Tailscale lists no machine of your user named \(jsString(machine))"])
         }
         let check = (fields?["check"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue }
         if check != true {

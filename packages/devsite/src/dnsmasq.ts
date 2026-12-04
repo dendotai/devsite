@@ -1,4 +1,4 @@
-// devsite's own dnsmasq (ADR 0003): one root dnsmasq under devsite's LaunchDaemon, listening on this Mac's Tailscale IP only and answering `.internal` with that IP, so the phone resolves dev URLs through Tailscale split DNS. A dnsmasq the user runs is never changed, and no /etc/resolver file is written.
+// devsite's own dnsmasq (ADR 0003): one root dnsmasq under devsite's LaunchDaemon, listening on this machine's Tailscale IP only and answering `.internal` with that IP, so the phone resolves dev URLs through Tailscale split DNS. A dnsmasq the user runs is never changed, and no /etc/resolver file is written.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { INIT, type Result } from "./checks";
@@ -25,7 +25,7 @@ type DnsFile = { abs: string; about: string; current: string | null; next: strin
 
 export type Dnsmasq = {
   ip: string;
-  // Homebrew's dnsmasq; null with no Homebrew on this Mac.
+  // Homebrew's dnsmasq; null with no Homebrew on this machine.
   binary: string | null;
   installed: boolean;
   conf: DnsFile;
@@ -38,7 +38,7 @@ export type Dnsmasq = {
 
 export function renderConf(ip: string): string {
   return [
-    "# devsite's dnsmasq (ADR 0003): answers .internal with this Mac's Tailscale IP, on that IP only.",
+    "# devsite's dnsmasq (ADR 0003): answers .internal with this machine's Tailscale IP, on that IP only.",
     "# `devsite init` rewrites this file when the Tailscale IP changes.",
     `listen-address=${ip}`,
     "bind-interfaces",
@@ -56,7 +56,7 @@ export function renderConf(ip: string): string {
 export function renderWatcher(): string {
   return [
     "#!/bin/zsh -f",
-    "# devsite's dnsmasq watcher (ADR 0003): runs dnsmasq while this Mac has a Tailscale IP. `devsite init` writes this file.",
+    "# devsite's dnsmasq watcher (ADR 0003): runs dnsmasq while this machine has a Tailscale IP. `devsite init` writes this file.",
     "# Usage: dnsmasq-watcher.zsh <dnsmasq binary> <dnsmasq config>",
     "zmodload zsh/parameter",
     "dnsmasq=$1 conf=$2",
@@ -67,7 +67,7 @@ export function renderWatcher(): string {
     "trap 'stop; [[ -n $notifier ]] && kill $notifier 2>/dev/null; exit 0' TERM INT",
     "",
     // `tailscale down` removes the address from the interface, though `tailscale ip -4` still reports it, so this test agrees with doctor's BackendState read (measured on macOS). A comment here, not in the script, so a change does not rewrite the installed watcher.
-    "# Tailscale's IP is in 100.64.0.0/10; its utun interface name differs per Mac.",
+    "# Tailscale's IP is in 100.64.0.0/10; its utun interface name differs per machine.",
     "tailscale_up() {",
     "  ifconfig | grep -Eq '^[[:space:]]+inet 100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.'",
     "}",
@@ -204,8 +204,8 @@ export function digAnswer(ip: string, ctx: CliContext): string | null {
   return status === "NOERROR" ? "no address" : status;
 }
 
-// dscacheutil asks macOS's resolver, the path every app on the Mac takes; dig would read only /etc/resolv.conf. The resolver waits about a minute for a nameserver that gives no reply, such as a split DNS route to a Mac that is off.
-function macAnswer(ctx: CliContext): string | null {
+// dscacheutil asks macOS's resolver, the path every app on the machine takes; dig would read only /etc/resolv.conf. The resolver waits about a minute for a nameserver that gives no reply, such as a split DNS route to a machine that is off.
+function resolverAnswer(ctx: CliContext): string | null {
   const r = exec("dscacheutil", ["-q", "host", "-a", "name", PROBE_NAME], ctx, true, 3000);
   return r.out.match(/^ip_address:\s*(\S+)$/m)?.[1] ?? null;
 }
@@ -237,7 +237,7 @@ function answerCheck(d: Dnsmasq, answer: string | null, manual: boolean): Result
     return {
       state: "red",
       label,
-      detail: `${heard}, and devsite finds dnsmasq through Homebrew, which is not on this Mac`,
+      detail: `${heard}, and devsite finds dnsmasq through Homebrew, which is not on this machine`,
       fix: `install Homebrew, then ${INIT}`,
     };
   }
@@ -254,41 +254,46 @@ function answerCheck(d: Dnsmasq, answer: string | null, manual: boolean): Result
   };
 }
 
-// With Tailscale on, the Mac asks through the split DNS route, which reaches the main Mac's dnsmasq, and it answers with its own IP: this Mac's IP when this Mac is the main Mac. With no reply from the dnsmasq above, this Mac's lookup could only time out.
-function macCheck(d: Dnsmasq, answer: string | null, peers: PeerState[], ctx: CliContext): Result {
+// With Tailscale on, the machine asks through the split DNS route, which reaches the main machine's dnsmasq, and it answers with its own IP: this machine's IP when this machine is the main machine. With no reply from the dnsmasq above, this machine's lookup could only time out.
+function resolverCheck(
+  d: Dnsmasq,
+  answer: string | null,
+  peers: PeerState[],
+  ctx: CliContext,
+): Result {
   const split = readSplitDns(d.ip, ctx);
   const main = split.state === "elsewhere" && split.ips.length === 1 ? split.ips[0] : d.ip;
-  const label = `this Mac resolves .internal to ${main}`;
+  const label = `this machine resolves .internal to ${main}`;
   if (answer === null) {
     return { state: "skipped", label, detail: `nothing answers on ${d.ip} yet` };
   }
-  const mac = macAnswer(ctx);
-  if (mac === main) return { state: "green", label };
+  const resolved = resolverAnswer(ctx);
+  if (resolved === main) return { state: "green", label };
   return {
     state: "red",
     label,
-    detail: mac === null ? "no answer" : `resolves to ${mac}`,
-    fix: macFix(answer === d.ip, routeAnswers(split, peers), ctx),
+    detail: resolved === null ? "no answer" : `resolves to ${resolved}`,
+    fix: resolverFix(answer === d.ip, routeAnswers(split, peers), ctx),
   };
 }
 
-function macFix(dnsmasqAnswers: boolean, routed: boolean, ctx: CliContext): string {
+function resolverFix(dnsmasqAnswers: boolean, routed: boolean, ctx: CliContext): string {
   if (!dnsmasqAnswers) return "see the dnsmasq check above";
   if (!routed) {
-    return "the Tailscale split DNS route decides where this Mac asks: see the Tailscale checks";
+    return "the Tailscale split DNS route decides where this machine asks: see the Tailscale checks";
   }
   if (tailscaleDnsOff(ctx)) {
-    return "Use Tailscale DNS is off, so this Mac sends no lookup through the split DNS route: run `tailscale set --accept-dns=true`";
+    return "Use Tailscale DNS is off, so this machine sends no lookup through the split DNS route: run `tailscale set --accept-dns=true`";
   }
-  return "the split DNS route and dnsmasq both work, so this Mac answers .internal another way: delete an /etc/resolver/internal file, or run `sudo killall -HUP mDNSResponder` to drop an earlier failed lookup";
+  return "the split DNS route and dnsmasq both work, so this machine answers .internal another way: delete an /etc/resolver/internal file, or run `sudo killall -HUP mDNSResponder` to drop an earlier failed lookup";
 }
 
 export type DnsmasqProbe =
   | { tailscale: Exclude<TailscaleIp, { state: "ip" }>; dnsmasq: null; checks: Result[] }
   | { tailscale: Extract<TailscaleIp, { state: "ip" }>; dnsmasq: Dnsmasq; checks: Result[] };
 
-// With no Tailscale IP, devsite runs no dnsmasq: a Mac with no Tailscale gets no checks, a stopped Tailscale one skipped check.
-// peers: the other Macs' nodes, as this Mac's node reaches them.
+// With no Tailscale IP, devsite runs no dnsmasq: a machine with no Tailscale gets no checks, a stopped Tailscale one skipped check.
+// peers: the other machines' nodes, as this machine's node reaches them.
 export function probeDnsmasq(
   settings: Settings,
   peers: PeerState[],
@@ -313,14 +318,14 @@ export function probeDnsmasq(
   return {
     tailscale,
     dnsmasq,
-    checks: [answer, macCheck(dnsmasq, heard, peers, ctx)],
+    checks: [answer, resolverCheck(dnsmasq, heard, peers, ctx)],
   };
 }
 
 export function describeDnsmasq(p: DnsmasqProbe): string {
   if (p.dnsmasq === null) {
     return p.tailscale.state === "absent"
-      ? "none, Tailscale is not on this Mac"
+      ? "none, Tailscale is not on this machine"
       : `none, ${p.tailscale.why}`;
   }
   const d = p.dnsmasq;
@@ -383,7 +388,7 @@ export function planDnsmasq(d: Dnsmasq): DnsmasqPlan {
     ...launchd,
   ];
   const details = [
-    `devsite's LaunchDaemon ${d.plist.abs} runs dnsmasq as root with ${d.conf.abs} while this Mac has a Tailscale IP: it listens on ${d.ip} only and answers .internal with ${d.ip}`,
+    `devsite's LaunchDaemon ${d.plist.abs} runs dnsmasq as root with ${d.conf.abs} while this machine has a Tailscale IP: it listens on ${d.ip} only and answers .internal with ${d.ip}`,
     ...(d.staleIp === null
       ? []
       : [

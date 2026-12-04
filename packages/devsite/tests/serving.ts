@@ -1,4 +1,4 @@
-// What makes a Mac able to serve `.internal` names (#110), for the node's check before it takes the route: a DNS server on UDP that answers `ip` for every name, and an open TCP port in place of Caddy.
+// What makes a machine able to serve `.internal` names (#110), for the node's check before it takes the route: a DNS server on UDP that answers `ip` for every name, and an open TCP port in place of Caddy.
 import { afterEach } from "bun:test";
 import { createSocket, type Socket } from "node:dgram";
 import { type AddressInfo, createServer, isIPv6, type Server } from "node:net";

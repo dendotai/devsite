@@ -11,30 +11,30 @@ test("a run whose output an earlier record shows adds its title to that record",
   const file = scratchFile();
   recordScenario(
     file,
-    "a.test.ts: a set-up Mac",
-    run("✓ the node answers on 127.0.0.1:47380 — devsite 0.0.0, pid 101"),
+    "a.test.ts: a set-up machine",
+    run("✓ the devsite node answers on 127.0.0.1:47380 — devsite 0.0.0, pid 101"),
   );
   recordScenario(file, "a.test.ts: a red Caddy", run("✗ Caddy's admin API answers"));
   recordScenario(
     file,
     "b.test.ts: a user dnsmasq",
-    run("✓ the node answers on 127.0.0.1:47380 — devsite 0.0.0, pid 202"),
+    run("✓ the devsite node answers on 127.0.0.1:47380 — devsite 0.0.0, pid 202"),
   );
   recordScenario(
     file,
     "c.test.ts: a tailscale on PATH",
-    run("✓ the node answers on 127.0.0.1:47380 — devsite 0.0.0, pid 303"),
+    run("✓ the devsite node answers on 127.0.0.1:47380 — devsite 0.0.0, pid 303"),
   );
   expect(readFileSync(file, "utf8")).toBe(
     [
-      "## a.test.ts: a set-up Mac",
+      "## a.test.ts: a set-up machine",
       "",
       "The same output in:",
       "- b.test.ts: a user dnsmasq",
       "- c.test.ts: a tailscale on PATH",
       "",
       "```text",
-      run("✓ the node answers on 127.0.0.1:47380 — devsite 0.0.0, pid 101"),
+      run("✓ the devsite node answers on 127.0.0.1:47380 — devsite 0.0.0, pid 101"),
       "```",
       "## a.test.ts: a red Caddy",
       "",

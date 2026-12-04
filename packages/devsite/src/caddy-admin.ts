@@ -1,4 +1,4 @@
-// Caddy's admin API on this Mac, which init and doctor read.
+// Caddy's admin API on this machine, which init and doctor read.
 
 // DEVSITE_CADDY_ADMIN overrides the admin endpoint so tests can point at a local mock; read per call, so the override needs no import-order care.
 export function adminBase(): string {

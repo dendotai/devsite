@@ -10,7 +10,7 @@ export const RELAYED_HEADER = "devsite-relayed";
 // How often the node reads its Tailscale IPs again and retries a taken port (apps/macos/Sources/DevsiteNode), as Tailscale can start after the node or get a new IP; doctor names it in the fix for a taken port.
 export const TAILNET_REFRESH_MS = 10_000;
 
-// The one Tailscale IP of a Mac that other nodes call and key it by.
+// The one Tailscale IP of a machine that other nodes call and key it by.
 export const peerIpOf = (ips: string[]) => ips.find((a) => IPV4.test(a)) ?? ips[0];
 
 export type StartCommand = { cwd: string; command: string };
@@ -20,7 +20,7 @@ export type Project = {
   project: string;
   port: number;
   folder: string;
-  mac: string;
+  machine: string;
   live: boolean;
   // UTC date of the last start, YYYY-MM-DD.
   lastUsed: string;
@@ -29,13 +29,13 @@ export type Project = {
   startCommand?: StartCommand;
 };
 
-// One per Tailscale IP of this Mac: the address the node listens on for other Macs, with the error code while another program holds the port, and the fallback address it listens on meanwhile.
+// One per Tailscale IP of this machine: the address the node listens on for other machines, with the error code while another program holds the port, and the fallback address it listens on meanwhile.
 export type TailnetListener = { address: string; error?: string; fallback?: string };
 
 // no-secret: the login Keychain holds no OAuth client secret. unknown: the route is not read yet, or Tailscale's API gave no answer; why says which.
 export type RouteState =
   | { role: "main"; ip: string }
-  | { role: "follower"; mac: string; ip: string }
+  | { role: "follower"; machine: string; ip: string }
   | { role: "no-secret" }
   | { role: "unknown"; why: string };
 
@@ -46,16 +46,16 @@ export type Status = {
   // Absent from an older node.
   tailnetListeners?: TailnetListener[];
   route?: RouteState;
-  // The program the node runs on, and whether a call from this Mac to the node on its Tailscale IP gets the node's answer: the macOS firewall check reads both. Absent from an older node; answersOnTailnet is also absent with no Tailscale IP.
+  // The program the node runs on, and whether a call from this machine to the node on its Tailscale IP gets the node's answer: the macOS firewall check reads both. Absent from an older node; answersOnTailnet is also absent with no Tailscale IP.
   runtime?: string;
   answersOnTailnet?: boolean;
-  // The name Tailscale gives this Mac, which the other Macs list it by. Absent from an older node and with no tailnet.
+  // The name Tailscale gives this machine, which the other machines list it by. Absent from an older node and with no tailnet.
   tailnetName?: string;
 };
 
-// What the node's call to another Mac's node got: same-protocol for a node that answered, and blocked for a node that gave no answer on a Mac that is up (#126). ip and port, the port the call went to, are absent from an older node. programOnUpMac: another program gave an HTTP answer on a Mac that answers `tailscale ping` (#171).
-export type PeerState = { mac: string; ip?: string; port?: number } & (
+// What the node's call to another machine's node got: same-protocol for a node that answered, and blocked for a node that gave no answer on a machine that is up (#126). ip and port, the port the call went to, are absent from an older node. programOnUpMachine: another program gave an HTTP answer on a machine that answers `tailscale ping` (#171).
+export type PeerState = { machine: string; ip?: string; port?: number } & (
   | { state: "same-protocol" | "denied" | "refused" | "timeout" | "blocked" }
-  | { state: "not-a-node"; programOnUpMac?: true }
+  | { state: "not-a-node"; programOnUpMachine?: true }
   | { state: "other-protocol"; protocol: number | null }
 );

@@ -1,4 +1,4 @@
-// How a client (the command-line tool, the Vite plugin) reaches the node on this Mac.
+// How a client (the command-line tool, the Vite plugin) reaches the node on this machine.
 //
 // Plain .mjs for the same reason as vite.mjs, which imports it: Vite's config loader hands bare imports to the Node runtime, which won't execute TypeScript from node_modules.
 

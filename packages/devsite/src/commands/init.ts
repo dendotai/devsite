@@ -1,9 +1,9 @@
 /**
- * devsite init — sets up this Mac once for every project's dev URLs (ADR 0005): installs the node, writes Caddy's one route to it, trusts Caddy's CA, and runs devsite's dnsmasq for the phone.
+ * devsite init — sets up this machine once for every project's dev URLs (ADR 0005): installs the node, writes Caddy's one route to it, trusts Caddy's CA, and runs devsite's dnsmasq for the phone.
  *
  * Design notes:
  *   - devsite owns the `devsite.d/` directory next to the Caddyfile: the route for every devsite name (`node.caddy`) and the guard snippet a site of the user's own can import (`guard.caddy`). The user's Caddyfile gets a single `import devsite.d/*.caddy # devsite` line, once. devsite keeps the storage Caddy already uses: with no `storage` line it pins that storage in the Caddyfile's global options block, beside the `on_demand_tls` ask that lets Caddy sign a certificate only for a name the node knows. It creates the block (once) when the user has none, or adds its lines into the user's block (once). A block the user has touched is never rewritten — later runs only presence-check; a block that is purely devsite's own rendering re-renders fresh.
- *   - State-driven: init runs doctor's checks first and plans a fix only for each red one, so on a set-up Mac it asks nothing, runs no sudo, and leaves Caddy's live routes alone. Every plan shows one multi-file diff and asks first. Each write keeps one backup of the user's config file (a Caddyfile or a JSON file) when it has text: the first write ever saves `Caddyfile.pre-devsite`, which no code path touches again, and each later write saves `.bak`.
+ *   - State-driven: init runs doctor's checks first and plans a fix only for each red one, so on a set-up machine it asks nothing, runs no sudo, and leaves Caddy's live routes alone. Every plan shows one multi-file diff and asks first. Each write keeps one backup of the user's config file (a Caddyfile or a JSON file) when it has text: the first write ever saves `Caddyfile.pre-devsite`, which no code path touches again, and each later write saves `.bak`.
  *   - Every step that needs root runs in one sudo call, so one password prompt covers the run whatever sudo's `timestamp_timeout` is.
  *
  * Run it as yourself, from any folder; a run as root is refused:
@@ -80,7 +80,7 @@ import {
 import { caRootFile, findStorage, rootCrtIn } from "../storage";
 import { readSplitDns, TRUST_CREDENTIALS_URL, tailscaleChecks } from "../tailscale";
 
-// Shorter than the 7-day intermediate, as Caddy's docs require (168h made each leaf end at the same second as its intermediate); 120h still outlasts a weekend with the Mac asleep.
+// Shorter than the 7-day intermediate, as Caddy's docs require (168h made each leaf end at the same second as its intermediate); 120h still outlasts a weekend with the machine asleep.
 const LEAF_LIFETIME = "120h";
 
 // The one line devsite ever puts in the user's Caddyfile. The trailing comment tags the line for humans; the presence check tolerates it moving or losing the comment.
@@ -139,7 +139,7 @@ function storagePinLines(root: string): string[] {
   ];
 }
 
-// Caddy reads it on every machine: to-main on the pass through the Caddy's own route, passed on the request the main Mac gets, which is never passed again.
+// Caddy reads it on every machine: to-main on the pass through the Caddy's own route, passed on the request the main machine gets, which is never passed again.
 const PASS_HEADER = "Devsite-Pass";
 
 // Caddy signs a certificate for a devsite name at its first TLS handshake (`on_demand` in the route); it asks the node first, so a LAN host cannot make it sign one per name it sends.
@@ -194,7 +194,7 @@ function heredocLines(page: string, indent: string): string[] {
     .map((line) => (line === "" ? "" : `${indent}${line}`));
 }
 
-// Caddy's one route for every devsite name: the LAN guard, then the node; when the node does not answer, Caddy passes the request to the main Mac or answers the "node not running" page itself. page null answers one line of text, for the JSON printed to a Caddy with no Caddyfile. The page closes the connection: a browser keeps an open one whatever the DNS now says, so a phone would stay on this machine after another one took over (#110). Caddy closes HTTP/1.1 and HTTP/2 on that header but not HTTP/3, so Alt-Svc tells browsers not to use HTTP/3 for these names.
+// Caddy's one route for every devsite name: the LAN guard, then the node; when the node does not answer, Caddy passes the request to the main machine or answers the "node not running" page itself. page null answers one line of text, for the JSON printed to a Caddy with no Caddyfile. The page closes the connection: a browser keeps an open one whatever the DNS now says, so a phone would stay on this machine after another one took over (#110). Caddy closes HTTP/1.1 and HTTP/2 on that header but not HTTP/3, so Alt-Svc tells browsers not to use HTTP/3 for these names.
 // A phone keeps the old DNS answer for up to about 20 s, so a machine whose node refused the connection passes the request to the machine Tailscale's DNS names. The pass goes through this Caddy's own route (Devsite-Pass: to-main), because an error inside handle_errors shows no page. A request that may have run is not passed: Caddy itself sends only a safe one (a GET) to the node again, and passes it when that try is refused. A passed answer other than a 502 keeps the connection open, because Chrome loses modules of a page when each answer closes it.
 export function renderNodeRoute(page: string | null = nodeDownPage as unknown as string): string {
   const down =
@@ -204,7 +204,7 @@ export function renderNodeRoute(page: string | null = nodeDownPage as unknown as
           "\t\t\tAlt-Svc clear",
           "\t\t\tConnection close",
           "\t\t}",
-          '\t\trespond "devsite: the node does not answer — run bunx devsite doctor" 502',
+          '\t\trespond "devsite: the devsite node does not answer — run bunx devsite doctor" 502',
         ]
       : [
           "\t\theader {",
@@ -633,7 +633,7 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
   // User space, so no sudo even for a root Caddy, and first, so the app is in /Applications before the one sudo call.
   if (repairs.has("node")) {
     steps.push({
-      text: "install devsite.app in /Applications and start the node at login, as you",
+      text: "install devsite.app in /Applications and start the devsite node at login, as you",
       repair: "node",
       run: async () => installNode(ctx),
     });
@@ -799,7 +799,7 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
   }
   if (repairs.has("unblock-node") && p.nodeRuntime !== null) {
     steps.push({
-      text: "let other machines reach the node through the macOS firewall",
+      text: "let other machines reach the devsite node through the macOS firewall",
       repair: "unblock-node",
       root: [[SOCKETFILTERFW, "--unblockapp", p.nodeRuntime]],
     });
@@ -830,7 +830,7 @@ function dnsmasqSteps(plan: DnsmasqPlan, ctx: CliContext): Step[] {
 const ROUTE_WAIT_MS = 10_000;
 
 const SECRET_STEP =
-  "store the Tailscale OAuth client secret in the login Keychain, so the node writes the split DNS route";
+  "store the Tailscale OAuth client secret in the login Keychain, so the devsite node writes the split DNS route";
 
 const STORE_FAILED =
   "devsite.app could not store the secret, so it stays in the login Keychain the old way, which any program reads";
@@ -874,7 +874,7 @@ function secretStep(piped: string | null, ctx: CliContext): Step {
         const secret = await readHidden("Tailscale OAuth client secret: ", ctx);
         if (secret === null || secret === "") {
           ctx.stdout.write(
-            "  Skipped. This Mac won't write the .internal route until you add the secret.\n",
+            "  Skipped. This machine won't write the .internal route until you add the secret.\n",
           );
           return;
         }
@@ -893,43 +893,43 @@ function secretStep(piped: string | null, ctx: CliContext): Step {
 // Tailscale hands a new route to each device within seconds, and the checks at the end of the run read it there.
 async function waitForRoute(ip: string, ctx: CliContext) {
   const deadline = Date.now() + ROUTE_WAIT_MS;
-  while (readSplitDns(ip, ctx).state !== "this-mac" && Date.now() < deadline) {
+  while (readSplitDns(ip, ctx).state !== "this-machine" && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 500));
   }
 }
 
-// The node reads the route as soon as init asks, so init says at once which Mac it names.
+// The node reads the route as soon as init asks, so init says at once which machine it names.
 async function reportRoute(ctx: CliContext) {
   let route: RouteState;
   try {
     const res = await callNode("/route", { method: "POST", signal: AbortSignal.timeout(15_000) });
     route = (await res.json()) as RouteState;
   } catch {
-    ctx.stdout.write(`  The node did not answer; its log: ${nodeLog(ctx.env)}\n`);
+    ctx.stdout.write(`  The devsite node did not answer; its log: ${nodeLog(ctx.env)}\n`);
     return;
   }
   switch (route.role) {
     case "main":
       await waitForRoute(route.ip, ctx);
-      ctx.stdout.write(`  The split DNS route for .internal names this Mac (${route.ip}).\n`);
+      ctx.stdout.write(`  The split DNS route for .internal names this machine (${route.ip}).\n`);
       return;
     case "follower": {
-      // A route to a device that is no Mac of this user names only its IP.
+      // A route to a device that is no machine of this user names only its IP.
       ctx.stdout.write(
-        route.mac === route.ip
-          ? `  The split DNS route for .internal names ${route.ip}, which is none of your Macs; this Mac takes it over in about 6 s if no node answers there.\n`
-          : `  The split DNS route for .internal names ${route.mac} (${route.ip}); another Mac takes it over when ${route.mac} goes.\n`,
+        route.machine === route.ip
+          ? `  The split DNS route for .internal names ${route.ip}, which is none of your machines; this machine takes it over in about 6 s if no node answers there.\n`
+          : `  The split DNS route for .internal names ${route.machine} (${route.ip}); another machine takes it over when ${route.machine} goes.\n`,
       );
       return;
     }
     case "no-secret":
       ctx.stdout.write(
-        `  The node reads no secret from the login Keychain; its log: ${nodeLog(ctx.env)}\n`,
+        `  The devsite node reads no secret from the login Keychain; its log: ${nodeLog(ctx.env)}\n`,
       );
       return;
     case "unknown":
       ctx.stdout.write(
-        `  The node did not write the route: ${route.why}. Its log: ${nodeLog(ctx.env)}\n`,
+        `  The devsite node did not write the route: ${route.why}. Its log: ${nodeLog(ctx.env)}\n`,
       );
   }
 }
@@ -1275,30 +1275,32 @@ function installAfter(settings: Settings, before: KnownInstall, ctx: CliContext)
 
 type InitOptions = { dryRun: boolean; ca?: string; tailscaleSecret?: string; peerPort?: string };
 
-type PeerPort = { mac: string; port: number };
+type PeerPort = { machine: string; port: number };
 
-// `--peer-port <mac>=<port>`: the Mac's name may hold any character, so the port follows the last =.
+// `--peer-port <machine>=<port>`: the machine's name may hold any character, so the port follows the last =.
 export function parsePeerPort(value: string): PeerPort | string {
-  const usage = "--peer-port takes <mac>=<port>, as `--peer-port 'Mac mini=52011'`";
+  const usage = "--peer-port takes <machine>=<port>, as `--peer-port 'Mac mini=52011'`";
   const at = value.lastIndexOf("=");
   if (at === -1) return `${usage}; ${value} names no port`;
-  if (at === 0) return `${usage}; ${value} names no Mac`;
+  if (at === 0) return `${usage}; ${value} names no machine`;
   const port = value.slice(at + 1);
   const n = Number(port);
   if (!/^\d+$/.test(port) || n < 1 || n > 65535) {
     return `${usage}; ${port || "nothing"} is not a port (1-65535)`;
   }
-  return { mac: value.slice(0, at), port: n };
+  return { machine: value.slice(0, at), port: n };
 }
 
-// The node saves the port in its state file, as for a port that Mac's node tells (#171).
+// The node saves the port in its state file, as for a port that machine's node tells (#171).
 async function saveAndReportPeerPort(peer: PeerPort, ctx: CliContext): Promise<boolean> {
-  const why = await savePeerPort(peer.mac, peer.port);
+  const why = await savePeerPort(peer.machine, peer.port);
   if (why !== null) {
     ctx.stderr.write(`${why}; nothing changed.\n`);
     return false;
   }
-  ctx.stdout.write(`Saved port ${peer.port} for ${peer.mac}: this Mac's node calls it there.\n`);
+  ctx.stdout.write(
+    `Saved port ${peer.port} for ${peer.machine}: this machine's node calls it there.\n`,
+  );
   return true;
 }
 
@@ -1363,7 +1365,7 @@ async function runInit(
     }
     if (ctx.stdin.isTTY) {
       ctx.stderr.write(
-        "--ca - reads the CA root from standard input: pipe it in, as `devsite ca export` on another Mac prints it\n",
+        "--ca - reads the CA root from standard input: pipe it in, as `devsite ca export` on another machine prints it\n",
       );
       return 1;
     }
@@ -1380,12 +1382,12 @@ async function runInit(
   }
 
   if (peer !== null && dryRun) {
-    const why = (await readNode()).ok ? await savePeerPort(peer.mac, peer.port, true) : null;
+    const why = (await readNode()).ok ? await savePeerPort(peer.machine, peer.port, true) : null;
     if (why !== null) {
       ctx.stderr.write(`${why}\n`);
       return 1;
     }
-    ctx.stdout.write(`--dry-run: would save port ${peer.port} for ${peer.mac}.\n`);
+    ctx.stdout.write(`--dry-run: would save port ${peer.port} for ${peer.machine}.\n`);
   } else if (peer !== null && (await readNode()).ok) {
     if (!(await saveAndReportPeerPort(peer, ctx))) return 1;
     peer = null;
@@ -1401,7 +1403,7 @@ async function runInit(
   const install = findCaddy(settings, ctx);
   if (install.kind === "unknown") {
     ctx.stderr.write(
-      `This Mac's Caddy is an install devsite does not know: ${install.why}.\n` +
+      `This machine's Caddy is an install devsite does not know: ${install.why}.\n` +
         `To use it anyway, ${unknownFix(ctx)}.\n`,
     );
     return 1;
@@ -1471,7 +1473,8 @@ async function runInit(
   for (const [name, content] of desired) {
     const abs = join(devsiteDir, name);
     if (!existsSync(abs) || readFileSync(abs, "utf8") !== content) {
-      const generated = name === NODE_ROUTE_FILE ? "devsite's route to the node" : undefined;
+      const generated =
+        name === NODE_ROUTE_FILE ? "devsite's route to the devsite node" : undefined;
       changes.push({ rel: `devsite.d/${name}`, abs, next: content, generated });
     }
   }
@@ -1562,7 +1565,7 @@ async function runInit(
     },
     ctx,
   );
-  // Printed until Caddy has the route, so a set-up Mac prints nothing.
+  // Printed until Caddy has the route, so a set-up machine prints nothing.
   const routeMissing = checks.some((r) => r.state === "red" && r.repair === "load");
   const jsonHelp = printsJson && (changes.length > 0 || routeMissing) ? adaptedJson(ctx) : "";
 
@@ -1617,7 +1620,7 @@ async function runInit(
       : [`  ${c.rel} — ${c.generated}, ${existsSync(c.abs) ? "rewritten" : "new"}\n`],
   );
   if (named.length > 0) ctx.stdout.write(`\n${named.join("")}`);
-  // A plan of manual steps only changes nothing on this Mac, so it needs no y: each manual step asks its own questions. A plan of handed steps only prints them, so it needs no y and no terminal.
+  // A plan of manual steps only changes nothing on this machine, so it needs no y: each manual step asks its own questions. A plan of handed steps only prints them, so it needs no y and no terminal.
   const manualOnly = steps.every((s) => s.manual !== undefined);
   const handedOnly = steps.every((s) => s.handedToUser !== undefined);
   if (!ctx.stdin.isTTY && !handedOnly) {

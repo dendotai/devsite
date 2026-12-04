@@ -1,4 +1,4 @@
-// One connection to the node on 127.0.0.1: requests for a project's host go to its dev server, or to the Mac where it is live, requests to the node's own address go to the API, and any other host gets a 421.
+// One connection to the node on 127.0.0.1: requests for a project's host go to its dev server, or to the machine where it is live, requests to the node's own address go to the API, and any other host gets a 421.
 import NIOCore
 import NIOHTTP1
 import NIOPosix
@@ -17,7 +17,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         case draining(keepAlive: Bool)
         /// An answer waits on a lookup, or the connection becomes a tunnel: no part read now changes it.
         case waiting
-        /// The Mac where the name is live is looked for: the request's parts wait for the relay.
+        /// The machine where the name is live is looked for: the request's parts wait for the relay.
         case finding([HTTPServerRequestPart])
     }
 
@@ -48,7 +48,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         if case let .proxy(exchange) = mode, !exchange.upstreamIsWritable {
             readPending = true
         } else if case .finding = mode {
-            // The request's body waits in the browser until the Mac where the name is live is found.
+            // The request's body waits in the browser until the machine where the name is live is found.
             readPending = true
         } else {
             context.read()
@@ -263,7 +263,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
 }
 
 extension RequestHandler {
-    /// HMR: Vite's WebSocket goes through as raw bytes once the upgrade request reaches the dev server, here or on the Mac where the name is live.
+    /// HMR: Vite's WebSocket goes through as raw bytes once the upgrade request reaches the dev server, here or on the machine where the name is live.
     private func upgrade(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
         guard let project = core.state.projects[name], project.live else {
             return relayUpgrade(context: context, head: head, name: name)

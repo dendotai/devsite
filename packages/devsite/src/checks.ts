@@ -1,4 +1,4 @@
-// The checks of this Mac's Caddy that init and doctor share: doctor prints them, init plans a fix for each red one that carries a repair.
+// The checks of this machine's Caddy that init and doctor share: doctor prints them, init plans a fix for each red one that carries a repair.
 import { X509Certificate } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -163,10 +163,10 @@ const trustLabel = "that CA is trusted in the keychain";
 export type CertTarget = { host: string } | { skip: string };
 
 export function certTarget(node: NodeAnswer): CertTarget {
-  if (!node.ok) return { skip: "the node does not answer" };
+  if (!node.ok) return { skip: "the devsite node does not answer" };
   const name = Object.keys(node.status.projects).sort()[0];
   return name === undefined
-    ? { skip: "no project has run on this Mac yet" }
+    ? { skip: "no project has run on this machine yet" }
     : { host: `${name}.internal` };
 }
 
@@ -193,7 +193,7 @@ async function certChecks(
   }
 }
 
-// A Mac with no CA yet still needs the trust step: `caddy trust` makes the CA.
+// A machine with no CA yet still needs the trust step: `caddy trust` makes the CA.
 function trustCheck(
   rootCrt: string | null,
   storage: Storage,
@@ -351,19 +351,19 @@ export function printSection(heading: string, results: Result[], paint: Paint, c
 
 // The node checks doctor runs first (ADR 0005). A project whose devsite is newer than the node may need what the node lacks.
 export function nodeChecks(node: NodeAnswer, ctx: CliContext): Result[] {
-  const label = `the node answers on ${nodeAddress()}`;
+  const label = `the devsite node answers on ${nodeAddress()}`;
   if (!node.ok) {
     return [
       {
         state: "red",
         label,
         detail: node.why,
-        fix: `${INIT}; the node's log is ${nodeLog(ctx.env)}`,
+        fix: `${INIT}; the devsite node's log is ${nodeLog(ctx.env)}`,
         repair: "node",
       },
     ];
   }
-  const versionLabel = `the node runs devsite ${pkg.version} or newer`;
+  const versionLabel = `the devsite node runs devsite ${pkg.version} or newer`;
   const results: Result[] = [
     { state: "green", label, detail: `devsite ${node.status.version}, pid ${node.status.pid}` },
     isOlder(node.status.version, pkg.version)
@@ -384,7 +384,7 @@ export function nodeChecks(node: NodeAnswer, ctx: CliContext): Result[] {
   const newer = Object.entries(node.status.projects).filter(
     ([, p]) => p.devsiteVersion !== "" && isOlder(node.status.version, p.devsiteVersion),
   );
-  const projectsLabel = "no project runs a devsite newer than the node";
+  const projectsLabel = "no project runs a devsite newer than the devsite node";
   results.push(
     newer.length === 0
       ? { state: "green", label: projectsLabel }
@@ -400,7 +400,7 @@ export function nodeChecks(node: NodeAnswer, ctx: CliContext): Result[] {
 
 // The app holds the node's identity: macOS names devsite in Login Items, and only the signed app reads the Tailscale secret with no prompt (#180).
 function appCheck(runtime: string | undefined, ctx: CliContext): Result {
-  const label = "the node runs from devsite.app, signed by devsite";
+  const label = "the devsite node runs from devsite.app, signed by devsite";
   const app = appPath(ctx);
   if (!runsFromApp(runtime, ctx)) {
     return {
@@ -428,7 +428,7 @@ export const SOCKETFILTERFW = "/usr/libexec/ApplicationFirewall/socketfilterfw";
 function firewallChecks(runtime: string, ctx: CliContext): Result[] {
   const on = exec(SOCKETFILTERFW, ["--getglobalstate"], ctx, true);
   if (on.status !== 0 || !on.out.includes("enabled")) return [];
-  const label = "the macOS firewall lets other machines reach the node";
+  const label = "the macOS firewall lets other machines reach the devsite node";
   const app = exec(SOCKETFILTERFW, ["--getappblocked", runtime], ctx, true);
   return [
     app.out.includes("is blocked")
@@ -440,14 +440,14 @@ function firewallChecks(runtime: string, ctx: CliContext): Result[] {
 // A string the shell passes as one argument, as it prints in a command to copy.
 const shellArg = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
-// A Mac whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. peerPort: the peer port every Mac shares; an older node names no port for a Mac. osFallbackPort: this Mac's Tailscale name and the fallback port the OS gave its node, which a Mac with another program at its ports cannot be told (#171).
+// A machine whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. peerPort: the peer port every machine shares; an older node names no port for a machine. osFallbackPort: this machine's Tailscale name and the fallback port the OS gave its node, which a machine with another program at its ports cannot be told (#171).
 export function peerChecks(
   peers: PeerState[],
   peerPort: number,
-  osFallbackPort?: { mac: string; port: number },
+  osFallbackPort?: { machine: string; port: number },
 ): Result[] {
   return peers.flatMap((p): Result[] => {
-    const label = `the node on ${p.mac} speaks this node's protocol`;
+    const label = `the devsite node on ${p.machine} speaks this node's protocol`;
     const port = p.port ?? peerPort;
     switch (p.state) {
       case "refused":
@@ -459,30 +459,30 @@ export function peerChecks(
         return [
           {
             state: "red",
-            label: `the node on ${p.mac} answers on port ${port}`,
+            label: `the devsite node on ${p.machine} answers on port ${port}`,
             detail: "another program answers there",
             fix:
-              osFallbackPort === undefined || !p.programOnUpMac
-                ? `run \`bunx devsite doctor\` on ${p.mac}: it names the program`
-                : `another program holds ports ${peerPort}-${peerPort + 4} on this Mac too, so the node listens on port ${osFallbackPort.port}: run \`bunx devsite init --peer-port ${shellArg(`${osFallbackPort.mac}=${osFallbackPort.port}`)}\` on ${p.mac}`,
+              osFallbackPort === undefined || !p.programOnUpMachine
+                ? `run \`bunx devsite doctor\` on ${p.machine}: it names the program`
+                : `another program holds ports ${peerPort}-${peerPort + 4} on this machine too, so the devsite node listens on port ${osFallbackPort.port}: run \`bunx devsite init --peer-port ${shellArg(`${osFallbackPort.machine}=${osFallbackPort.port}`)}\` on ${p.machine}`,
           },
         ];
       case "blocked":
         return [
           {
             state: "red",
-            label: `the node on ${p.mac} answers on port ${port}`,
-            detail: `${p.mac} is up, but no call reaches its node`,
-            fix: `a firewall or a Tailscale access rule blocks the port: run \`bunx devsite doctor\` on ${p.mac}, which names a macOS firewall block, or allow TCP ports ${peerPort}-${peerPort + 4}${port > peerPort + 4 || port < peerPort ? ` and ${port}` : ""} between your machines in Tailscale's access rules`,
+            label: `the devsite node on ${p.machine} answers on port ${port}`,
+            detail: `${p.machine} is up, but no call reaches its node`,
+            fix: `a firewall or a Tailscale access rule blocks the port: run \`bunx devsite doctor\` on ${p.machine}, which names a macOS firewall block, or allow TCP ports ${peerPort}-${peerPort + 4}${port > peerPort + 4 || port < peerPort ? ` and ${port}` : ""} between your machines in Tailscale's access rules`,
           },
         ];
       case "denied":
         return [
           {
             state: "red",
-            label: `the node on ${p.mac} accepts this Mac's calls`,
-            detail: "its Tailscale names another user for this Mac",
-            fix: "log in both Macs to one Tailscale user",
+            label: `the devsite node on ${p.machine} accepts this machine's calls`,
+            detail: "its Tailscale names another user for this machine",
+            fix: "log in both machines to one Tailscale user",
           },
         ];
       default:
@@ -493,8 +493,8 @@ export function peerChecks(
             detail: `it speaks protocol ${p.protocol ?? "unknown"}, this node ${PROTOCOL}`,
             fix:
               p.protocol !== null && p.protocol > PROTOCOL
-                ? `update devsite on this Mac: ${INIT}`
-                : `update devsite on ${p.mac}`,
+                ? `update devsite on this machine: ${INIT}`
+                : `update devsite on ${p.machine}`,
           },
         ];
     }
@@ -513,27 +513,29 @@ function holderOf(port: number, ctx: CliContext): { name: string; command: strin
     : { name: `${command} (pid ${pid})`, command };
 }
 
-// The other Macs reach this node only on its Tailscale IPs; while another program holds the port there, they reach it on a fallback port if one was free, and the node takes the port at its next refresh once it is free.
+// The other machines reach this node only on its Tailscale IPs; while another program holds the port there, they reach it on a fallback port if one was free, and the node takes the port at its next refresh once it is free.
 export function tailnetListenerChecks(listeners: TailnetListener[], ctx: CliContext): Result[] {
   return listeners.map((l): Result => {
-    const label = `the node listens for other Macs on ${l.address}`;
+    const label = `the devsite node listens for other machines on ${l.address}`;
     if (l.error === undefined) return { state: "green", label };
     const port = portOf(l.address);
     const holder = l.error === "EADDRINUSE" ? holderOf(port, ctx) : null;
     const meanwhile =
-      l.fallback === undefined ? "" : `; the other Macs reach the node on ${l.fallback} meanwhile`;
+      l.fallback === undefined
+        ? ""
+        : `; the other machines reach the node on ${l.fallback} meanwhile`;
     return holder === null
       ? {
           state: "red",
           label,
           detail: `the listen failed (${l.error})${meanwhile}`,
-          fix: `\`lsof -nP -iTCP:${port} -sTCP:LISTEN\` names the program that holds the port; stop it, and the node takes the port within ${TAILNET_REFRESH_MS / 1000} s`,
+          fix: `\`lsof -nP -iTCP:${port} -sTCP:LISTEN\` names the program that holds the port; stop it, and the devsite node takes the port within ${TAILNET_REFRESH_MS / 1000} s`,
         }
       : {
           state: "red",
           label,
           detail: `${holder.name} holds the port${meanwhile}`,
-          fix: `stop ${holder.command}; the node takes the port within ${TAILNET_REFRESH_MS / 1000} s`,
+          fix: `stop ${holder.command}; the devsite node takes the port within ${TAILNET_REFRESH_MS / 1000} s`,
         };
   });
 }

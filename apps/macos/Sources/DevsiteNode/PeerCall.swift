@@ -1,11 +1,11 @@
-// A call from this node to another Mac's node, and the ports it tries.
+// A call from this node to another machine's node, and the ports it tries.
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 import NIOPosix
 
-/// denied: a node on this protocol refused the call (its whois named another user). refused: the Mac is reachable and nothing listens on the port (no devsite, or its node stopped). timeout: no reply (the Mac sleeps, is off, or its firewall drops the call). notANode: another program on the port: an HTTP answer with no protocol header (http), one that is no HTTP, or a connection it closes.
+/// denied: a node on this protocol refused the call (its whois named another user). refused: the machine is reachable and nothing listens on the port (no devsite, or its node stopped). timeout: no reply (the machine sleeps, is off, or its firewall drops the call). notANode: another program on the port: an HTTP answer with no protocol header (http), one that is no HTTP, or a connection it closes.
 enum PeerAnswer: Sendable {
     case answer(Data)
     case otherProtocol(Int?)
@@ -14,7 +14,7 @@ enum PeerAnswer: Sendable {
     case timeout
     case denied
 
-    /// Nothing, or another program, at the port: the Mac's node may listen on a fallback port. A timeout is not one: the Mac sleeps or drops the call, and its fallback ports would wait as long.
+    /// Nothing, or another program, at the port: the machine's node may listen on a fallback port. A timeout is not one: the machine sleeps or drops the call, and its fallback ports would wait as long.
     var nodeMayBeElsewhere: Bool {
         switch self {
         case .refused, .notANode: true
@@ -118,7 +118,7 @@ func httpCall(
     }
 }
 
-/// The Mac is out of reach, as a Mac that sleeps or is off.
+/// The machine is out of reach, as a machine that sleeps or is off.
 private let noRoute: Set<Int32> = [EHOSTUNREACH, ENETUNREACH, EHOSTDOWN, ETIMEDOUT]
 
 func askPeer(on loop: EventLoop, ip: String, port: Int, path: String, body: Data?) async -> PeerAnswer {
@@ -234,7 +234,7 @@ final class PeerCaller: Sendable {
     }
 }
 
-/// A hung node's Mac still accepts the connection, while a Tailscale access rule drops it.
+/// A hung node's machine still accepts the connection, while a Tailscale access rule drops it.
 func connects(on loop: EventLoop, ip: String, port: Int, seconds: Double) async -> Bool {
     guard let address = try? SocketAddress(ipAddress: ip, port: port) else { return false }
     let channel = try? await ClientBootstrap(group: loop)
@@ -244,14 +244,14 @@ func connects(on loop: EventLoop, ip: String, port: Int, seconds: Double) async 
     return channel != nil
 }
 
-/// Why a node gave no answer (#126). blocked: its Mac is up, but no call reaches the node (a firewall or a Tailscale access rule). hung: its Mac accepts the connection, and the node sends nothing. gone: its Mac sleeps, is off, or left the network.
+/// Why a node gave no answer (#126). blocked: its machine is up, but no call reaches the node (a firewall or a Tailscale access rule). hung: its machine accepts the connection, and the node sends nothing. gone: its machine sleeps, is off, or left the network.
 enum Silence {
     case blocked
     case hung
     case gone
 }
 
-/// A call to a peer's node, with the ping and the connection that tell why it gave no answer, at once, so a Mac that sleeps costs one wait.
+/// A call to a peer's node, with the ping and the connection that tell why it gave no answer, at once, so a machine that sleeps costs one wait.
 func reachPeer(
     _ peer: Peer, _ path: String, caller: PeerCaller, env: [String: String],
 ) async -> (answer: PeerAnswer, silence: Silence?) {

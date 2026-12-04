@@ -1,9 +1,9 @@
-// The routes another Mac's node calls on this Mac's Tailscale IPs: `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
+// The routes another machine's node calls on this machine's Tailscale IPs: `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
 import Foundation
 import NIOCore
 import NIOHTTP1
 
-/// Another node's call on a Tailscale IP: only from a device of this Mac's Tailscale user, and never a request for a dev server, which other devices reach through Caddy and its LAN guard.
+/// Another node's call on a Tailscale IP: only from a device of this machine's Tailscale user, and never a request for a dev server, which other devices reach through Caddy and its LAN guard.
 final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
@@ -40,8 +40,8 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
     func channelInactive(context: ChannelHandlerContext) {
         if let ips = heartbeatIps {
             let channel = context.channel
-            let (mainMac, relay) = (core.mainMac, core.relay)
-            Task { await mainMac.removeFollower(channel) }
+            let (mainMachine, relay) = (core.mainMachine, core.relay)
+            Task { await mainMachine.removeFollower(channel) }
             relay.gone(ips)
         }
         context.fireChannelInactive()
@@ -109,8 +109,8 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
         context.writeAndFlush(wrapOutboundOut(.body(.byteBuffer(ByteBuffer(string: heartbeatLine)))), promise: nil)
         _ = try? context.channel.syncOptions?.setOption(.socketOption(.tcp_nodelay), value: 1)
         let channel = context.channel
-        let mainMac = core.mainMac
-        Task { await mainMac.addFollower(channel) }
+        let mainMachine = core.mainMachine
+        Task { await mainMachine.addFollower(channel) }
     }
 }
 
@@ -133,7 +133,7 @@ extension NodeCore {
     fileprivate func peerReply(head: HTTPRequestHead, body: Data, from: String) async -> PeerReply {
         let who = await whois(from, env: env)
         guard let net = tailnet, let who, who.user == net.user else {
-            return errorReply(.forbidden, "only a device of this Mac's Tailscale user")
+            return errorReply(.forbidden, "only a device of this machine's Tailscale user")
         }
         guard head.headers.first(name: protocolHeader) == String(peerProtocol) else {
             return errorReply(.badRequest, "this node speaks protocol \(peerProtocol)")
@@ -141,9 +141,9 @@ extension NodeCore {
         let (path, _) = splitUri(head.uri)
         let parts = path.split(separator: "/").map(String.init)
         if head.method == .GET, path == "/hello" {
-            return await .json(.ok, jsonText(["routeWriter": mainMac.canWrite()]))
+            return await .json(.ok, jsonText(["routeWriter": mainMachine.canWrite()]))
         }
-        // The port the calling node listens on for other Macs; its peer port deletes the saved one.
+        // The port the calling node listens on for other machines; its peer port deletes the saved one.
         if head.method == .POST, path == "/port" {
             let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
             guard let port = jsonInt(sent?["port"]), isPort(port), let ip = peerIp(of: who.ips) else {

@@ -1,4 +1,4 @@
-// One CA root for every Mac (#104): the working copy is Caddy's own local CA in its storage, a copy is in the user's secret store, and the root moves between them only through a pipe — `devsite ca export` prints it, `devsite init --ca -` reads it.
+// One CA root for every machine (#104): the working copy is Caddy's own local CA in its storage, a copy is in the user's secret store, and the root moves between them only through a pipe — `devsite ca export` prints it, `devsite init --ca -` reads it.
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

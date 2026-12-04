@@ -111,7 +111,7 @@ test("fresh init: the Caddyfile gets the global block and the import line; devsi
   expect(readTree(caddyfile)).toEqual(tree);
 });
 
-test("a second run from another folder changes nothing: init sets up the Mac, not a repo", async () => {
+test("a second run from another folder changes nothing: init sets up the machine, not a repo", async () => {
   const caddyfile = makeCaddyfile();
   await reInit(makeRepo(), caddyfile);
   const before = readTree(caddyfile);

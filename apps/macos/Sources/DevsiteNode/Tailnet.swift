@@ -1,29 +1,29 @@
-// The node's part of the tailnet (#66): this Mac's Tailscale IPs and user, the other Macs' nodes, and the check on each call a node answers.
+// The node's part of the tailnet (#66): this machine's Tailscale IPs and user, the other machines' nodes, and the check on each call a node answers.
 import Foundation
 
 /// Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
 let peerProtocol = 1
 let protocolHeader = "devsite-protocol"
 
-/// A Mac that is asleep or off drops the packets, so a call waits this long for no answer.
+/// A machine that is asleep or off drops the packets, so a call waits this long for no answer.
 let peerSeconds = 1.5
 private let tailscaleSeconds = 3.0
 private let tailscaleAppCli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
 struct Peer: Sendable, Equatable {
-    let mac: String
+    let machine: String
     let ip: String
 }
 
-/// name: this Mac's Tailscale device name. macs: every other Mac of this user; peers: those Tailscale lists as online.
+/// name: this machine's Tailscale device name. machines: every other machine of this user; peers: those Tailscale lists as online.
 struct Tailnet: Sendable {
     let ips: [String]
     let name: String
     let user: Int
-    let macs: [Peer]
+    let machines: [Peer]
     let peers: [Peer]
 
-    /// The one Tailscale IP that other nodes call and key this Mac by.
+    /// The one Tailscale IP that other nodes call and key this machine by.
     var selfIp: String? {
         peerIp(of: ips)
     }
@@ -47,7 +47,7 @@ func fallbackPorts(_ port: Int) -> [Int] {
     (1 ... 4).map { port + $0 }
 }
 
-/// DEVSITE_TAILSCALE names the CLI for a stand-in in tests. The Mac App Store and standalone Tailscale apps put no `tailscale` on PATH; their CLI sits inside the app. That CLI, run with no terminal as launchd runs the node, starts the Tailscale GUI and prints no answer; TAILSCALE_BE_CLI=1 makes it act as the CLI.
+/// DEVSITE_TAILSCALE names the CLI for a stand-in in tests. The machine App Store and standalone Tailscale apps put no `tailscale` on PATH; their CLI sits inside the app. That CLI, run with no terminal as launchd runs the node, starts the Tailscale GUI and prints no answer; TAILSCALE_BE_CLI=1 makes it act as the CLI.
 func tailscale(_ args: [String], env: [String: String]) async -> String? {
     var cliEnv = env
     cliEnv["TAILSCALE_BE_CLI"] = "1"
@@ -62,7 +62,7 @@ private func ips(of device: [String: Any]) -> [String] {
     (device["TailscaleIPs"] as? [Any])?.compactMap { $0 as? String } ?? []
 }
 
-/// This Mac's Tailscale IPs and user, and the other Macs of the same user: a phone runs no node. A request asks only the Macs Tailscale lists as online, which spares a wait on a Mac that sleeps; the takeover vote asks every Mac. nil when Tailscale is not running.
+/// This machine's Tailscale IPs and user, and the other machines of the same user: a phone runs no node. A request asks only the machines Tailscale lists as online, which spares a wait on a machine that sleeps; the takeover vote asks every machine. nil when Tailscale is not running.
 func readTailnet(env: [String: String]) async -> Tailnet? {
     guard let out = await tailscale(["status", "--json"], env: env),
           let status = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any],
@@ -72,16 +72,16 @@ func readTailnet(env: [String: String]) async -> Tailnet? {
     else { return nil }
     func peer(of device: [String: Any]) -> Peer? {
         guard device["OS"] as? String == "macOS", jsonInt(device["UserID"]) == user,
-              let ip = peerIp(of: ips(of: device)), let mac = device["HostName"] as? String
+              let ip = peerIp(of: ips(of: device)), let machine = device["HostName"] as? String
         else { return nil }
-        return Peer(mac: mac, ip: ip)
+        return Peer(machine: machine, ip: ip)
     }
     let devices = (status["Peer"] as? [String: Any] ?? [:]).values.compactMap { $0 as? [String: Any] }
     return Tailnet(
         ips: ips(of: own),
         name: own["HostName"] as? String ?? "",
         user: user,
-        macs: devices.compactMap(peer),
+        machines: devices.compactMap(peer),
         peers: devices.filter { $0["Online"] as? Bool != false }.compactMap(peer),
     )
 }
@@ -97,7 +97,7 @@ func whois(_ ip: String, env: [String: String]) async -> (user: Int, ips: [Strin
     return (user, deviceIps)
 }
 
-/// Whether the device at a Tailscale IP is up: `tailscale ping` sends a disco ping, which passes through neither device's firewall nor Tailscale's access rules, so a device whose node no call reaches still answers (#126). A Mac that sleeps or is off gives no pong.
+/// Whether the device at a Tailscale IP is up: `tailscale ping` sends a disco ping, which passes through neither device's firewall nor Tailscale's access rules, so a device whose node no call reaches still answers (#126). A machine that sleeps or is off gives no pong.
 func pongs(_ ip: String, env: [String: String]) async -> Bool {
     let out = await tailscale(["ping", "--c", "1", "--timeout", "\(Int(peerSeconds * 1000))ms", ip], env: env)
     return out?.contains("pong") ?? false

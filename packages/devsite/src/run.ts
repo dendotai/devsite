@@ -60,7 +60,7 @@ const COMMANDS: Record<string, Command> = {
       },
       ca: {
         type: "string",
-        help: "- reads a CA root from stdin (`devsite ca export` on another Mac) into Caddy.",
+        help: "- reads a CA root from stdin (`devsite ca export` on another machine) into Caddy.",
       },
       "tailscale-secret": {
         type: "string",
@@ -68,7 +68,7 @@ const COMMANDS: Record<string, Command> = {
       },
       "peer-port": {
         type: "string",
-        help: "<mac>=<port>: the port that Mac's node listens on, as doctor there prints it.",
+        help: "<machine>=<port>: the port that machine's node listens on, as doctor there prints it.",
       },
     },
     run: (values, ctx) =>
@@ -85,7 +85,7 @@ const COMMANDS: Record<string, Command> = {
   },
   doctor: {
     summary: [
-      "Print how this Mac is set up, then check what devsite needs.",
+      "Print how this machine is set up, then check what devsite needs.",
       "Writes nothing and runs no sudo; exits 1 on any red check.",
     ],
     flags: {},
@@ -93,7 +93,7 @@ const COMMANDS: Record<string, Command> = {
   },
   uninstall: {
     summary: [
-      "Remove devsite's own files from this Mac: the node, its dnsmasq, the Tailscale secret.",
+      "Remove devsite's own files from this machine: the devsite node, its dnsmasq, the Tailscale secret.",
       "Prints the plan and asks once; every root step runs in one sudo call.",
     ],
     flags: {},
@@ -101,8 +101,8 @@ const COMMANDS: Record<string, Command> = {
   },
   "ca export": {
     summary: [
-      "Print this Mac's CA root certificate and key, to pipe into your secret store.",
-      "Writes no file; `devsite init --ca -` on another Mac reads the output.",
+      "Print this machine's CA root certificate and key, to pipe into your secret store.",
+      "Writes no file; `devsite init --ca -` on another machine reads the output.",
     ],
     flags: {},
     run: (_values, ctx) => caExport(ctx),

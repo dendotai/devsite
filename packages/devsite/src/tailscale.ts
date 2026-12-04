@@ -1,4 +1,4 @@
-// Tailscale as init and doctor read it: this Mac's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main Mac's dnsmasq. The node writes the route; init and doctor only read it.
+// Tailscale as init and doctor read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; init and doctor only read it.
 import type { Result } from "./checks";
 import type { CliContext } from "./context";
 import { exec } from "./io";
@@ -12,9 +12,9 @@ export const SPLIT_DNS_DOMAIN = "internal";
 export const TRUST_CREDENTIALS_URL =
   "https://console.tailscale.com/admin/settings/trust-credentials";
 const SPLIT_DNS_LABEL =
-  "the Tailscale split DNS route for .internal points to a Mac whose node answers";
+  "the Tailscale split DNS route for .internal points to a machine whose node answers";
 const SECRET_LABEL =
-  "the login Keychain holds the Tailscale OAuth client secret, so the node can write the split DNS route";
+  "the login Keychain holds the Tailscale OAuth client secret, so the devsite node can write the split DNS route";
 
 // why and fix: the detail every check that needs the IP prints, and the fix line of the "Tailscale is up" check.
 export type TailscaleIp =
@@ -28,7 +28,7 @@ const NO_IP: TailscaleIp = {
   fix: "start Tailscale and log in",
 };
 
-// The Mac App Store and standalone Tailscale apps put no `tailscale` on PATH; their CLI sits inside the app.
+// The machine App Store and standalone Tailscale apps put no `tailscale` on PATH; their CLI sits inside the app.
 function tailscale(args: string[], ctx: CliContext) {
   const r = exec("tailscale", args, ctx, true);
   return r.error ? exec(TAILSCALE_APP_CLI, args, ctx, true) : r;
@@ -59,7 +59,7 @@ export function tailscaleIp(ctx: CliContext): TailscaleIp {
   return status.BackendState !== "Running" || ip === undefined ? NO_IP : { state: "ip", ip };
 }
 
-// The `'Use Tailscale DNS' status` section of `tailscale dns status`: with it off (`--accept-dns=false`), this Mac sends no lookup through the split DNS routes. A Tailscale that prints no such section counts as on.
+// The `'Use Tailscale DNS' status` section of `tailscale dns status`: with it off (`--accept-dns=false`), this machine sends no lookup through the split DNS routes. A Tailscale that prints no such section counts as on.
 export function tailscaleDnsOff(ctx: CliContext): boolean {
   const r = tailscale(["dns", "status"], ctx);
   return r.status === 0 && r.out.split("\n").some((l) => l.trim() === "Tailscale DNS: disabled.");
@@ -96,10 +96,10 @@ function deviceName(ip: string, ctx: CliContext): string | null {
 }
 
 export type SplitDns =
-  | { state: "this-mac" }
+  | { state: "this-machine" }
   | { state: "none" }
   | { state: "unreadable" }
-  // The route names nameservers that are not this Mac, each with its device's name when Tailscale lists it.
+  // The route names nameservers that are not this machine, each with its device's name when Tailscale lists it.
   | { state: "elsewhere"; ips: string[]; others: string[] };
 
 export function readSplitDns(ip: string, ctx: CliContext): SplitDns {
@@ -107,7 +107,7 @@ export function readSplitDns(ip: string, ctx: CliContext): SplitDns {
   if (nameservers === null) return { state: "unreadable" };
   if (nameservers.length === 0) return { state: "none" };
   const others = nameservers.filter((n) => n !== ip);
-  if (others.length === 0) return { state: "this-mac" };
+  if (others.length === 0) return { state: "this-machine" };
   return {
     state: "elsewhere",
     ips: others,
@@ -120,8 +120,8 @@ export function readSplitDns(ip: string, ctx: CliContext): SplitDns {
   };
 }
 
-// What `tailscale dns status` shows, for a route that is not this Mac's alone.
-export function splitDnsDetail(split: Exclude<SplitDns, { state: "this-mac" }>): string {
+// What `tailscale dns status` shows, for a route that is not this machine's alone.
+export function splitDnsDetail(split: Exclude<SplitDns, { state: "this-machine" }>): string {
   switch (split.state) {
     case "none":
       return "no route";
@@ -132,8 +132,8 @@ export function splitDnsDetail(split: Exclude<SplitDns, { state: "this-mac" }>):
   }
 }
 
-// The other Mac the route names, when its node answers on any protocol: that Mac is the main Mac, and its node relays to every other Mac (#66).
-function mainMacOf(split: SplitDns, peers: PeerState[]): PeerState | undefined {
+// The other machine the route names, when its node answers on any protocol: that machine is the main machine, and its node relays to every other machine (#66).
+function mainMachineOf(split: SplitDns, peers: PeerState[]): PeerState | undefined {
   return split.state === "elsewhere" && split.ips.length === 1
     ? peers.find((p) => p.ip === split.ips[0] && /-protocol$/.test(p.state))
     : undefined;
@@ -141,7 +141,7 @@ function mainMacOf(split: SplitDns, peers: PeerState[]): PeerState | undefined {
 
 // The green cases of splitDnsCheck.
 export function routeAnswers(split: SplitDns, peers: PeerState[]): boolean {
-  return split.state === "this-mac" || mainMacOf(split, peers) !== undefined;
+  return split.state === "this-machine" || mainMachineOf(split, peers) !== undefined;
 }
 
 function splitDnsCheck(
@@ -151,12 +151,12 @@ function splitDnsCheck(
   secretHeld: boolean,
   ctx: CliContext,
 ): Result {
-  if (split.state === "this-mac") {
-    return { state: "green", label: `${SPLIT_DNS_LABEL} (this Mac, ${ip})` };
+  if (split.state === "this-machine") {
+    return { state: "green", label: `${SPLIT_DNS_LABEL} (this machine, ${ip})` };
   }
-  const main = mainMacOf(split, peers);
+  const main = mainMachineOf(split, peers);
   if (main !== undefined) {
-    return { state: "green", label: `${SPLIT_DNS_LABEL} (${main.mac}, ${main.ip})` };
+    return { state: "green", label: `${SPLIT_DNS_LABEL} (${main.machine}, ${main.ip})` };
   }
   const label = SPLIT_DNS_LABEL;
   const detail = splitDnsDetail(split);
@@ -174,7 +174,7 @@ function splitDnsCheck(
       state: "red",
       label,
       detail,
-      fix: "the node writes the route once the login Keychain holds the OAuth client secret: see the check above",
+      fix: "the devsite node writes the route once the login Keychain holds the OAuth client secret: see the check above",
     };
   }
   return {
@@ -183,8 +183,8 @@ function splitDnsCheck(
     detail,
     fix:
       split.state === "none"
-        ? `the node writes the route within 10 s; its log says why it has not: ${log}`
-        : `the node takes the route over about 6 s after the Mac it names stops answering; its log says why it has not: ${log}`,
+        ? `the devsite node writes the route within 10 s; its log says why it has not: ${log}`
+        : `the devsite node takes the route over about 6 s after the machine it names stops answering; its log says why it has not: ${log}`,
   };
 }
 
@@ -209,7 +209,7 @@ function secretCheck(ctx: CliContext): Result {
   };
 }
 
-// A Mac with no Tailscale gets none: devsite runs no dnsmasq there. peers: the other Macs' nodes, as this Mac's node reaches them.
+// A machine with no Tailscale gets none: devsite runs no dnsmasq there. peers: the other machines' nodes, as this machine's node reaches them.
 export function tailscaleChecks(t: TailscaleIp, peers: PeerState[], ctx: CliContext): Result[] {
   const upLabel = "Tailscale is up";
   if (t.state === "absent") return [];

@@ -1,4 +1,4 @@
-// The connection for heartbeats between a node and the main Mac (#110), against a stand-in for one of the two nodes (tests/takeover-helpers.ts).
+// The connection for heartbeats between a node and the main machine (#110), against a stand-in for one of the two nodes (tests/takeover-helpers.ts).
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { useNodes } from "./node-helpers";
 import {
@@ -7,31 +7,31 @@ import {
   nodeBesideMain,
   routeIs,
   routeOf,
-  startMacs,
+  startMachines,
   until,
   useStandIns,
 } from "./takeover-helpers";
-import { OTHER_MAC, THIS_MAC } from "./two-macs";
+import { OTHER_MACHINE, THIS_MACHINE } from "./two-machines";
 
 useNodes();
 // Each test waits through several heartbeat intervals.
 setDefaultTimeout(15_000);
 useStandIns();
 
-test("a main Mac that no node follows finds out that the route moved", async () => {
-  const { api, here } = await startMacs([THIS_MAC.ip], { there: null });
+test("a main machine that no node follows finds out that the route moved", async () => {
+  const { api, here } = await startMachines([THIS_MACHINE.ip], { there: null });
   await Bun.sleep(3 * HEARTBEAT_MS);
-  api.state.route = [OTHER_MAC.ip];
+  api.state.route = [OTHER_MACHINE.ip];
   await Bun.sleep(18 * HEARTBEAT_MS);
   expect((await routeOf(here)).role).toBe("follower");
 });
 
-test("a main Mac that loses a follower reads the route again, and once more after Tailscale's API gave no answer", async () => {
+test("a main machine that loses a follower reads the route again, and once more after Tailscale's API gave no answer", async () => {
   const { api, here, ask } = await mainAlone({ DEVSITE_HEARTBEAT_MS: "5000" });
   const role = async () => (await routeOf(here)).role;
   const follower = await ask("/heartbeats");
   expect(follower.statusCode).toBe(200);
-  api.state.route = [OTHER_MAC.ip];
+  api.state.route = [OTHER_MACHINE.ip];
   api.state.down = true;
   follower.destroy();
   await Bun.sleep(600);
@@ -42,18 +42,18 @@ test("a main Mac that loses a follower reads the route again, and once more afte
   expect(api.state.writes).toEqual([]);
 });
 
-test("a cut connection to the main Mac moves the route after 3 missed heartbeats", async () => {
+test("a cut connection to the main machine moves the route after 3 missed heartbeats", async () => {
   const m = await nodeBesideMain();
   const lastHeartbeat = await m.heartbeat();
   m.cut();
-  await until(routeIs(m.api, OTHER_MAC.ip), 5000);
+  await until(routeIs(m.api, OTHER_MACHINE.ip), 5000);
   expect(Date.now() - lastHeartbeat).toBeGreaterThanOrEqual(3 * HEARTBEAT_MS);
   // The node counts once each interval, then asks for votes and writes.
   expect(Date.now() - lastHeartbeat).toBeLessThan(6 * HEARTBEAT_MS);
-  expect(m.api.state.writes).toEqual([[OTHER_MAC.ip]]);
+  expect(m.api.state.writes).toEqual([[OTHER_MACHINE.ip]]);
 });
 
-test("a connection to the main Mac that is cut and comes back at once moves nothing", async () => {
+test("a connection to the main machine that is cut and comes back at once moves nothing", async () => {
   const m = await nodeBesideMain();
   m.cut();
   await m.back();
@@ -62,15 +62,15 @@ test("a connection to the main Mac that is cut and comes back at once moves noth
   expect(m.api.state.writes).toEqual([]);
 });
 
-test("a node whose old main Mac still sends heartbeats finds out that the route moved, and takes over when the new main Mac is gone", async () => {
+test("a node whose old main machine still sends heartbeats finds out that the route moved, and takes over when the new main machine is gone", async () => {
   const m = await nodeBesideMain();
   // A third machine took the route over, and no node answers there.
   m.api.state.route = ["100.90.9.9"];
-  await until(routeIs(m.api, OTHER_MAC.ip), 14_000);
-  expect(m.api.state.writes).toEqual([[OTHER_MAC.ip]]);
+  await until(routeIs(m.api, OTHER_MACHINE.ip), 14_000);
+  expect(m.api.state.writes).toEqual([[OTHER_MACHINE.ip]]);
 });
 
-test("a main Mac that goes while this node reads the route moves it at once", async () => {
+test("a main machine that goes while this node reads the route moves it at once", async () => {
   const m = await nodeBesideMain();
   m.api.state.delayMs = 300;
   const read = fetch(`${m.node.url}/route`, { method: "POST" });
@@ -78,13 +78,13 @@ test("a main Mac that goes while this node reads the route moves it at once", as
   m.going();
   const went = Date.now();
   m.cut();
-  await until(routeIs(m.api, OTHER_MAC.ip), 5000);
+  await until(routeIs(m.api, OTHER_MACHINE.ip), 5000);
   // The read that runs, the read before the write, and the write.
   expect(Date.now() - went).toBeLessThan(3 * 300 + HEARTBEAT_MS);
   await read;
 });
 
-test("a main Mac that stalls for less than 3 heartbeats sends the next one at once", async () => {
+test("a main machine that stalls for less than 3 heartbeats sends the next one at once", async () => {
   const heartbeatMs = 1000;
   const { here, ask } = await mainAlone({ DEVSITE_HEARTBEAT_MS: String(heartbeatMs) });
   const heartbeats = await ask("/heartbeats");

@@ -22,7 +22,7 @@ export function nodeCommand(port: string): [string, string[]] {
   return [SWIFT_NODE, node];
 }
 
-// pause: SIGSTOP, as a Mac that hangs or loses its network: its sockets stay open and it sends nothing. resume: SIGCONT, as that Mac coming back.
+// pause: SIGSTOP, as a machine that hangs or loses its network: its sockets stay open and it sends nothing. resume: SIGCONT, as that machine coming back.
 export type TestNode = {
   url: string;
   port: number;
@@ -112,7 +112,7 @@ export async function startTestNode(
       const m = out.match(/listening on 127\.0\.0\.1:(\d+)/);
       if (m) resolve(Number(m[1]));
     });
-    child.once("exit", (code) => reject(new Error(`the node exited ${code}: ${out}`)));
+    child.once("exit", (code) => reject(new Error(`the devsite node exited ${code}: ${out}`)));
   });
   const node: TestNode = {
     url: `http://127.0.0.1:${port}`,

@@ -1,4 +1,4 @@
-// The relay (#109): a request for a name live on another Mac goes over HTTPS to that Mac's Caddy, never to its dev server, which stays on 127.0.0.1 behind the LAN guard (ADR 0002). Every Mac serves from one CA root (#104), so this Mac's root checks the other Mac's certificate. Network.framework makes the TLS connection (ADR 0006).
+// The relay (#109): a request for a name live on another machine goes over HTTPS to that machine's Caddy, never to its dev server, which stays on 127.0.0.1 behind the LAN guard (ADR 0002). Every machine serves from one CA root (#104), so this machine's root checks the other machine's certificate. Network.framework makes the TLS connection (ADR 0006).
 import Foundation
 import Network
 import NIOConcurrencyHelpers
@@ -18,10 +18,10 @@ private let adminSession = {
     return URLSession(configuration: config)
 }()
 
-/// A Mac that sleeps or left the tailnet drops the packets, so a relay whose TLS handshake does not end in this time gives up. The answer has no limit: a dev server can take long to build a page.
+/// A machine that sleeps or left the tailnet drops the packets, so a relay whose TLS handshake does not end in this time gives up. The answer has no limit: a dev server can take long to build a page.
 private let connectMilliseconds: Int64 = 1500
 
-/// noRoot: the node cannot read this Mac's CA root. root: another CA root signed the certificate. tls: the handshake failed for another reason (a name the certificate does not hold, an alert from that Caddy). unreachable: no answer. gone: that machine closed its heartbeat connection while the request waited.
+/// noRoot: the node cannot read this machine's CA root. root: another CA root signed the certificate. tls: the handshake failed for another reason (a name the certificate does not hold, an alert from that Caddy). unreachable: no answer. gone: that machine closed its heartbeat connection while the request waited.
 enum RelayFailure: Error {
     case noRoot
     case root
@@ -56,7 +56,7 @@ private func failure(ofTrust error: CFError?) -> RelayFailure {
 final class Relay: Sendable {
     private let env: [String: String]
     private let group = NIOTSEventLoopGroup(loopCount: 1)
-    /// Read once and kept until another root signs a certificate, as `init --ca -` can replace this Mac's root.
+    /// Read once and kept until another root signs a certificate, as `init --ca -` can replace this machine's root.
     private let root = NIOLockedValueBox<Data?>(nil)
     /// A page loads many modules, so the TLS connections to each Caddy stay open between requests, by IP and name.
     private let idle = NIOLockedValueBox<[String: [Channel]]>([:])
@@ -67,7 +67,7 @@ final class Relay: Sendable {
         self.env = env
     }
 
-    /// Every Mac's Caddy listens on 443; DEVSITE_PEER_CADDY_PORT gives the test's stand-in Caddy its port.
+    /// Every machine's Caddy listens on 443; DEVSITE_PEER_CADDY_PORT gives the test's stand-in Caddy its port.
     var caddyPort: Int {
         env["DEVSITE_PEER_CADDY_PORT"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil } ?? 443
     }
@@ -91,7 +91,7 @@ final class Relay: Sendable {
         return bytes
     }
 
-    /// A TLS connection to the peer's Caddy for the name the browser asked, checked against this Mac's root alone. The failure, when it comes, names why.
+    /// A TLS connection to the peer's Caddy for the name the browser asked, checked against this machine's root alone. The failure, when it comes, names why.
     func open(
         to peer: Peer, host: String, http: Bool,
     ) async -> Result<Channel, RelayFailure> {
@@ -138,7 +138,7 @@ final class Relay: Sendable {
         }
     }
 
-    /// TLS for the name the browser asked, trusting this Mac's root alone; a failed check leaves its reason in verdict.
+    /// TLS for the name the browser asked, trusting this machine's root alone; a failed check leaves its reason in verdict.
     private func tlsOptions(
         name: String, root: SecCertificate, verdict: NIOLockedValueBox<RelayFailure?>,
     ) -> NWProtocolTLS.Options {
@@ -174,7 +174,7 @@ final class Relay: Sendable {
         }
     }
 
-    /// A connection whose answer ended, for the next request to the same Mac and name; it leaves the list when that Caddy closes it.
+    /// A connection whose answer ended, for the next request to the same machine and name; it leaves the list when that Caddy closes it.
     func keep(_ channel: Channel, peer: Peer, host: String) {
         idle.withLockedValue { $0[idleKey(peer, host), default: []].append(channel) }
     }
@@ -201,19 +201,19 @@ final class Relay: Sendable {
         let address = addressOf(peer.ip, caddyPort)
         switch failure {
         case .noRoot:
-            return "devsite: \(name) runs on \(peer.mac), and this Mac's node cannot read the CA root "
-                + "from Caddy's admin API (GET /pki/ca/local), so it cannot check \(peer.mac)'s certificate.\n"
+            return "devsite: \(name) runs on \(peer.machine), and this machine's devsite node cannot read the CA root "
+                + "from Caddy's admin API (GET /pki/ca/local), so it cannot check \(peer.machine)'s certificate.\n"
         case .root:
-            return "devsite: \(name) runs on \(peer.mac), whose Caddy serves a certificate this Mac's CA root "
-                + "does not sign. Run `devsite ca export` on this Mac, and pipe its output into `devsite init --ca -` "
-                + "on \(peer.mac).\n"
+            return "devsite: \(name) runs on \(peer.machine), whose Caddy serves a certificate "
+                + "this machine's CA root does not sign. Run `devsite ca export` on this machine, "
+                + "and pipe its output into `devsite init --ca -` on \(peer.machine).\n"
         case let .tls(code):
-            return "devsite: \(name) runs on \(peer.mac), and the TLS handshake with its Caddy at \(address) "
+            return "devsite: \(name) runs on \(peer.machine), and the TLS handshake with its Caddy at \(address) "
                 + "failed (\(code)).\n"
         case .gone:
-            return "devsite: \(name) runs on \(peer.mac), which went to sleep or stopped its devsite node.\n"
+            return "devsite: \(name) runs on \(peer.machine), which went to sleep or stopped its devsite node.\n"
         case .unreachable:
-            return "devsite: \(name) runs on \(peer.mac), and its Caddy does not answer at \(address).\n"
+            return "devsite: \(name) runs on \(peer.machine), and its Caddy does not answer at \(address).\n"
         }
     }
 }

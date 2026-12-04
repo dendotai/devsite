@@ -1,4 +1,4 @@
-// The sleep of a Mac and the split DNS route (#110): the stand-in sleep listener tells the node of each sleep and wake.
+// The sleep of a machine and the split DNS route (#110): the stand-in sleep listener tells the node of each sleep and wake.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { useNodes } from "./node-helpers";
 import {
@@ -8,45 +8,53 @@ import {
   routeIs,
   routeOf,
   sleepEvents,
-  startMacs,
+  startMachines,
   until,
   useStandIns,
 } from "./takeover-helpers";
-import { OTHER_MAC, THIS_MAC } from "./two-macs";
+import { OTHER_MACHINE, THIS_MACHINE } from "./two-machines";
 
 useNodes();
 // Each test waits through several heartbeat intervals.
 setDefaultTimeout(15_000);
 useStandIns();
 
-test("a sleep of the main Mac moves the route at once, and after its wake the Mac follows the new main Mac", async () => {
+test("a sleep of the main machine moves the route at once, and after its wake the machine follows the new main machine", async () => {
   const events = sleepEvents();
-  const { api, here } = await startMacs([THIS_MAC.ip], {}, { hereEnv: events.env });
+  const { api, here } = await startMachines([THIS_MACHINE.ip], {}, { hereEnv: events.env });
   await Bun.sleep(3 * HEARTBEAT_MS);
   const slept = Date.now();
   events.send("sleep");
-  await until(routeIs(api, OTHER_MAC.ip), 5000);
+  await until(routeIs(api, OTHER_MACHINE.ip), 5000);
   expect(Date.now() - slept).toBeLessThan(2 * HEARTBEAT_MS);
   await until(events.released, 1000);
   events.send("wake");
   await Bun.sleep(3 * HEARTBEAT_MS);
-  expect(await routeOf(here)).toEqual({ role: "follower", mac: OTHER_MAC.name, ip: OTHER_MAC.ip });
-  expect(api.state.writes).toEqual([[OTHER_MAC.ip]]);
+  expect(await routeOf(here)).toEqual({
+    role: "follower",
+    machine: OTHER_MACHINE.name,
+    ip: OTHER_MACHINE.ip,
+  });
+  expect(api.state.writes).toEqual([[OTHER_MACHINE.ip]]);
 });
 
-test("a main Mac that sleeps with no Mac to take over is the main Mac again after its wake", async () => {
+test("a main machine that sleeps with no machine to take over is the main machine again after its wake", async () => {
   const events = sleepEvents();
-  const { api, here } = await startMacs([THIS_MAC.ip], { there: null }, { hereEnv: events.env });
+  const { api, here } = await startMachines(
+    [THIS_MACHINE.ip],
+    { there: null },
+    { hereEnv: events.env },
+  );
   await Bun.sleep(2 * HEARTBEAT_MS);
   events.send("sleep");
   await until(events.released, 2000);
   events.send("wake");
   await Bun.sleep(3 * HEARTBEAT_MS);
-  expect(await routeOf(here)).toEqual({ role: "main", ip: THIS_MAC.ip });
+  expect(await routeOf(here)).toEqual({ role: "main", ip: THIS_MACHINE.ip });
   expect(api.state.writes).toEqual([]);
 });
 
-test("a Mac that goes to sleep while it takes over writes no route", async () => {
+test("a machine that goes to sleep while it takes over writes no route", async () => {
   const events = sleepEvents();
   const m = await nodeBesideMain(events.env);
   m.api.state.delayMs = 1000;
@@ -63,8 +71,8 @@ test("a Mac that goes to sleep while it takes over writes no route", async () =>
   expect((await routeOf(m.node)).role).toBe("unknown");
 });
 
-// The node closes the connection before it lets the sleep go on, but the stand-in main Mac notices the close up to a millisecond after the listener notes the release, so only the close is checked.
-test("a Mac that goes to sleep closes its connection for heartbeats to the main Mac", async () => {
+// The node closes the connection before it lets the sleep go on, but the stand-in main machine notices the close up to a millisecond after the listener notes the release, so only the close is checked.
+test("a machine that goes to sleep closes its connection for heartbeats to the main machine", async () => {
   const events = sleepEvents();
   const m = await nodeBesideMain(events.env);
   events.send("sleep");
@@ -72,7 +80,7 @@ test("a Mac that goes to sleep closes its connection for heartbeats to the main 
   await until(() => m.closedAt() > 0, HEARTBEAT_MS);
 });
 
-test("a Mac that goes to sleep does not vote for itself", async () => {
+test("a machine that goes to sleep does not vote for itself", async () => {
   const events = sleepEvents();
   const { ask } = await mainAlone(events.env);
   const votes = async () => {

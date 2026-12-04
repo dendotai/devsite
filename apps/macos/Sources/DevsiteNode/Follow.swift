@@ -1,11 +1,11 @@
-// The connection a node that follows the main Mac keeps open to the main Mac's node, which carries a heartbeat each interval (#110).
+// The connection a node that follows the main machine keeps open to the main machine's node, which carries a heartbeat each interval (#110).
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 import NIOPosix
 
-/// What the connection to the main Mac's node reports, in order.
+/// What the connection to the main machine's node reports, in order.
 enum FollowEvent: Sendable {
     case connected(Channel)
     case connectFailed(timedOut: Bool)
@@ -15,7 +15,7 @@ enum FollowEvent: Sendable {
     case closed
 }
 
-/// The connection to the main Mac's node, while this node follows it.
+/// The connection to the main machine's node, while this node follows it.
 final class Follow {
     let peer: Peer
     let route: [String]
@@ -25,9 +25,9 @@ final class Follow {
     /// A connection that opens and has no answer yet.
     var pending: Channel?
     var connecting = false
-    /// A check of whether the main Mac is gone runs.
+    /// A check of whether the main machine is gone runs.
     var checking = false
-    /// The log says the main Mac is up and its node out of reach.
+    /// The log says the main machine is up and its node out of reach.
     var blockedLogged = false
 
     init(peer: Peer, route: [String]) {
@@ -36,7 +36,7 @@ final class Follow {
     }
 }
 
-/// Reads the heartbeat lines of the main Mac's answer.
+/// Reads the heartbeat lines of the main machine's answer.
 final class HeartbeatReader: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = HTTPClientResponsePart
 
@@ -79,8 +79,8 @@ final class HeartbeatReader: ChannelInboundHandler, @unchecked Sendable {
     }
 }
 
-extension MainMac {
-    /// After missed heartbeats: a node that is stopped, hung, or on a Mac that is gone loses the route. A main Mac that is up but out of this node's reach keeps it (#126): two Macs that cannot reach each other would otherwise take the route from each other in turn.
+extension MainMachine {
+    /// After missed heartbeats: a node that is stopped, hung, or on a machine that is gone loses the route. A main machine that is up but out of this node's reach keeps it (#126): two machines that cannot reach each other would otherwise take the route from each other in turn.
     func takeOverIfGone() async {
         guard let checked = follow, !checked.checking else { return }
         checked.checking = true
@@ -94,7 +94,7 @@ extension MainMac {
             return takeOver("missed \(Int(missedHeartbeats)) heartbeats")
         }
         if silence == .blocked, !checked.blockedLogged {
-            logError("\(checked.peer.mac) is up, but its node gives no answer: the split DNS route stays with it")
+            logError("\(checked.peer.machine) is up, but its node gives no answer: the split DNS route stays with it")
         }
         checked.blockedLogged = silence == .blocked
         // The connection may be one the network dropped with no word, so a new one replaces it.
@@ -104,8 +104,8 @@ extension MainMac {
         connect()
     }
 
-    /// Another program, or nothing, at the port: the main Mac's node may listen on a fallback port, which the next connect then takes.
-    func relearnMainMacPort() {
+    /// Another program, or nothing, at the port: the main machine's node may listen on a fallback port, which the next connect then takes.
+    func relearnMainMachinePort() {
         guard let peer = follow?.peer else { return }
         let caller = caller
         Task { _ = await caller.ask(peer, "/hello") }
@@ -172,7 +172,7 @@ extension MainMac {
         case let .connectFailed(timedOut):
             followed.connecting = false
             if !timedOut, follow === followed {
-                relearnMainMacPort()
+                relearnMainMachinePort()
             }
         case let .head(status, protocolValue):
             onHead(status: status, protocolValue: protocolValue, followed)
@@ -198,7 +198,7 @@ extension MainMac {
             if protocolValue != nil {
                 followed.lastHeartbeat = Date()
             } else {
-                relearnMainMacPort()
+                relearnMainMachinePort()
             }
             return channel.close(promise: nil)
         }
@@ -212,7 +212,7 @@ extension MainMac {
             followed.connecting = false
             pending.close(promise: nil)
             if follow === followed {
-                relearnMainMacPort()
+                relearnMainMachinePort()
             }
         }
         followed.conn = nil

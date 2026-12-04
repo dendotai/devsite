@@ -1,4 +1,4 @@
-// The other Macs' nodes (#66): the listeners on this Mac's Tailscale IPs, the routes other nodes call there, and the asks this node sends them.
+// The other machines' nodes (#66): the listeners on this machine's Tailscale IPs, the routes other nodes call there, and the asks this node sends them.
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -38,7 +38,7 @@ struct PeerRecord: Sendable {
     let project: PeerProject
 }
 
-/// One per Tailscale IP of this Mac: the address the node listens on for other Macs, with the error code while another program holds the port, and the fallback address it listens on meanwhile.
+/// One per Tailscale IP of this machine: the address the node listens on for other machines, with the error code while another program holds the port, and the fallback address it listens on meanwhile.
 struct TailnetListener: Encodable {
     let address: String
     let error: String?
@@ -65,7 +65,7 @@ final class PeerListener: Sendable {
     }
 }
 
-/// A live name found on another Mac is kept this long, so a page's many requests do not each ask every Mac; a name live on no Mac is asked again at the next request, so a dev server started on any Mac opens at once.
+/// A live name found on another machine is kept this long, so a page's many requests do not each ask every machine; a name live on no machine is asked again at the next request, so a dev server started on any machine opens at once.
 private let livePeerSeconds = 5.0
 
 private func errorCode(_ error: Error) -> String {
@@ -84,7 +84,7 @@ extension NodeCore {
         tailnetBox.withLockedValue { $0 }
     }
 
-    /// Each other Mac's record of a name, until one says it is live: the relay needs no more, and a Mac that sleeps costs no wait then.
+    /// Each other machine's record of a name, until one says it is live: the relay needs no more, and a machine that sleeps costs no wait then.
     func askPeersUntilLive(_ name: String, _ peers: [Peer]) async -> (live: PeerRecord?, records: [PeerRecord]) {
         guard !peers.isEmpty else { return (nil, []) }
         let caller = caller
@@ -116,7 +116,7 @@ extension NodeCore {
         }
     }
 
-    /// The Mac a request for a name not live here goes to; the peer list is the last refresh's, as this runs for each request of a page.
+    /// The machine a request for a name not live here goes to; the peer list is the last refresh's, as this runs for each request of a page.
     func findLive(_ name: String) async -> (live: Peer?, records: [PeerRecord]) {
         if let kept = livePeers.withLockedValue({ $0[name] }), kept.until > Date() {
             return (kept.peer, [])
@@ -131,14 +131,14 @@ extension NodeCore {
         livePeers.withLockedValue { $0[name] = nil }
     }
 
-    /// The name alone decides, so two repos with one devSite name meet the same refusal as one repo on two Macs.
+    /// The name alone decides, so two repos with one devSite name meet the same refusal as one repo on two machines.
     func liveElsewhere(_ name: String) async -> String? {
         guard let fresh = await readTailnet(env: env),
               let live = await askPeersUntilLive(name, fresh.peers).live else { return nil }
-        return "\(name).internal runs on \(live.peer.mac) from \(live.project.folder)"
+        return "\(name).internal runs on \(live.peer.machine) from \(live.project.folder)"
     }
 
-    /// A port another Mac's node listens on, by that Mac's IP; that Mac's peer port deletes the saved one. On the loop.
+    /// A port another machine's node listens on, by that machine's IP; that machine's peer port deletes the saved one. On the loop.
     func keepPeerPort(_ ip: String, _ port: Int) {
         let kept: Int? = port == caller.peersAt ? nil : port
         let changed = peerPorts.withLockedValue { ports in
@@ -175,7 +175,7 @@ extension NodeCore {
         return PeerListener(channel: channel, port: channel.localAddress?.port ?? port, children: children)
     }
 
-    /// Reads the tailnet again and listens on each Tailscale IP of this Mac, at the peer port, or at a fallback port while another program holds it; Tailscale can start after the node or give it a new IP.
+    /// Reads the tailnet again and listens on each Tailscale IP of this machine, at the peer port, or at a fallback port while another program holds it; Tailscale can start after the node or give it a new IP.
     func refresh() async {
         let started = refreshing.withLockedValue { busy in
             guard !busy else { return false }
@@ -224,7 +224,7 @@ extension NodeCore {
             await listenOnFallback(ip, peersAt)
         }
         // After the listen, so another node's vote reaches this one.
-        await mainMac.tick()
+        await mainMachine.tick()
         await tellPortAtRefresh()
     }
 
@@ -243,12 +243,12 @@ extension NodeCore {
                     }
                 }.get()
             }
-            logError("the other Macs reach this node on \(addressOf(ip, bound))")
+            logError("the other machines reach this node on \(addressOf(ip, bound))")
             return
         }
     }
 
-    /// Every refresh while the node is away from the peer port, as a Mac that was off or asleep missed the last one; once back, one call with the peer port, which no refresh waits on.
+    /// Every refresh while the node is away from the peer port, as a machine that was off or asleep missed the last one; once back, one call with the peer port, which no refresh waits on.
     private func tellPortAtRefresh() async {
         guard let ip = tailnet?.selfIp, let port = listeners.withLockedValue({ $0[ip]?.port }) else { return }
         let peersAt = caller.peersAt
@@ -283,7 +283,7 @@ extension NodeCore {
         }
     }
 
-    /// The macOS firewall closes every call to a program it blocks, from this Mac too, except on loopback (#126). DEVSITE_SELF_AT (host:port) names the address to call in tests, where every node listens on loopback.
+    /// The macOS firewall closes every call to a program it blocks, from this machine too, except on loopback (#126). DEVSITE_SELF_AT (host:port) names the address to call in tests, where every node listens on loopback.
     func answersOnTailnet() async -> Bool? {
         let ip: String
         let port: Int

@@ -1,4 +1,4 @@
-// Where devsite keeps its files on this Mac (ADR 0005): settings and state in Application Support, logs in ~/Library/Logs.
+// Where devsite keeps its files on this machine (ADR 0005): settings and state in Application Support, logs in ~/Library/Logs.
 import { homedir } from "node:os";
 import { join } from "node:path";
 
