@@ -3,7 +3,7 @@
  *
  * Design notes:
  *   - devsite owns the `devsite.d/` directory next to the Caddyfile: the route for every devsite name (`node.caddy`) and the guard snippet a site of the user's own can import (`guard.caddy`). The user's Caddyfile gets a single `import devsite.d/*.caddy # devsite` line, once. devsite keeps the storage Caddy already uses: with no `storage` line it pins that storage in the Caddyfile's global options block, beside the `on_demand_tls` ask that lets Caddy sign a certificate only for a name the node knows. It creates the block (once) when the user has none, or adds its lines into the user's block (once). A block the user has touched is never rewritten — later runs only presence-check; a block that is purely devsite's own rendering re-renders fresh.
- *   - State-driven: init runs doctor's checks first and plans a fix only for each red one, so on a set-up Mac it asks nothing, runs no sudo, and leaves Caddy's live routes alone. Every plan shows one multi-file diff and asks first. The first Caddyfile write ever saves `Caddyfile.pre-devsite` and no code path touches it again; `.bak` holds the Caddyfile before the latest run.
+ *   - State-driven: init runs doctor's checks first and plans a fix only for each red one, so on a set-up Mac it asks nothing, runs no sudo, and leaves Caddy's live routes alone. Every plan shows one multi-file diff and asks first. Each write keeps one backup of the user's config file (a Caddyfile or a JSON file) when it has text: the first write ever saves `Caddyfile.pre-devsite`, which no code path touches again, and each later write saves `.bak`.
  *   - Every step that needs root runs in one sudo call, so one password prompt covers the run whatever sudo's `timestamp_timeout` is.
  *
  * Run it as yourself, from any folder; a run as root is refused:
@@ -17,14 +17,16 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { BlockList, isIP } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 // bun-types types every .html import as an HTMLBundle for Bun.serve; the text attribute gives the file's text, which `bun build` inlines into dist, so the package ships no asset file.
 import nodeDownPage from "../../assets/node-down.html" with { type: "text" };
@@ -405,20 +407,27 @@ type StepPlan = {
   nodeRuntime: string | null;
 };
 
-// first: the Caddyfile before devsite ever touched it — created once, never written again. last: the Caddyfile before the latest write.
+// first: the Caddyfile before devsite ever touched it — created once, never written again. last: the Caddyfile before the latest write after the first.
 export const caddyfileBackups = (userFile: string) => ({
   first: `${userFile}.pre-devsite`,
   last: `${userFile}.bak`,
 });
 
+// The one backup this write makes: none for an empty file, which the diff shows as new. A file that already holds devsite's lines is past its first write, even when an empty first one left no .pre-devsite.
+function backupOf(changes: Change[], userFile: string | null): { from: string; to: string } | null {
+  if (userFile === null || !changes.some((c) => c.abs === userFile)) return null;
+  const text = existsSync(userFile) ? readFileSync(userFile, "utf8") : "";
+  if (text.trim() === "") return null;
+  const { first, last } = caddyfileBackups(userFile);
+  const touched = existsSync(first) || IMPORT_RE.test(text) || text.includes('"@id": "devsite.');
+  return { from: userFile, to: touched ? last : first };
+}
+
 // Under a root Caddy its files are root-owned: each file is staged in the temp dir and copied into place with sudo.
 function rootWriteCommands(changes: Change[], userFile: string | null) {
   const commands: string[][] = [];
-  if (userFile !== null && changes.some((c) => c.abs === userFile) && existsSync(userFile)) {
-    const { first, last } = caddyfileBackups(userFile);
-    if (!existsSync(first)) commands.push(["cp", userFile, first]);
-    commands.push(["cp", userFile, last]);
-  }
+  const backup = backupOf(changes, userFile);
+  if (backup !== null) commands.push(["cp", backup.from, backup.to]);
   for (const dir of dirsToMake(changes, userFile)) commands.push(["mkdir", "-p", dir]);
   for (const c of changes) {
     commands.push(c.next === null ? ["rm", "-f", c.abs] : ["cp", writeTmp(c.next), c.abs]);
@@ -517,9 +526,46 @@ function allRoutes(servers: Servers): CaddyRoute[] {
   return Object.values(servers).flatMap((s) => s.routes ?? []);
 }
 
-// A load replaces the live config with the adapted Caddyfile, or with the JSON file, so it drops each route another tool added through the admin API at runtime.
+// The Caddyfile's dir as the write leaves it, in a temp dir: each changed file written, every other entry a symlink to the real one. `caddy adapt` resolves a relative import against the importing file's dir, so the staged Caddyfile imports the staged devsite.d; its imports that leave the dir (../shared) are made absolute, so they still reach the real files.
+function stageAfterWrite(caddyfile: string, changes: Change[]): { file: string; dir: string } {
+  const dir = mkdtempSync(join(tmpdir(), "devsite-after-write-"));
+  const mirror = (real: string, into: string) => {
+    const inside = (path: string) => (path.endsWith(sep) ? path : path + sep);
+    const under = changes.filter((c) => c.abs.startsWith(inside(real)));
+    let names = new Set<string>();
+    try {
+      names = new Set(readdirSync(real));
+    } catch {}
+    for (const c of under) names.add(relative(real, c.abs).split(sep)[0] as string);
+    for (const name of names) {
+      const from = join(real, name);
+      const to = join(into, name);
+      const change = under.find((c) => c.abs === from);
+      if (change !== undefined) {
+        if (change.next !== null) writeFileSync(to, change.next);
+      } else if (under.some((c) => c.abs.startsWith(inside(from)))) {
+        mkdirSync(to);
+        mirror(from, to);
+      } else {
+        symlinkSync(from, to);
+      }
+    }
+  };
+  const real = dirname(caddyfile);
+  mirror(real, dir);
+  const file = join(dir, basename(caddyfile));
+  const next = changes.find((c) => c.abs === caddyfile)?.next ?? readFileSync(caddyfile, "utf8");
+  rmSync(file, { force: true });
+  writeFileSync(
+    file,
+    next.replace(/^([ \t]*import[ \t]+)(\.\.\/\S*)/gm, (_, head, path) => head + join(real, path)),
+  );
+  return { file, dir };
+}
+
+// A load replaces the live config with the adapted Caddyfile, or with the JSON file, as the write leaves them, so it drops each route another tool added through the admin API at runtime.
 async function droppedRoutes(
-  from: { caddyfile: string } | { json: unknown },
+  from: { caddyfile: string; changes: Change[] } | { json: unknown },
   ctx: CliContext,
 ): Promise<string[]> {
   const live = await readServers();
@@ -528,17 +574,22 @@ async function droppedRoutes(
   if ("json" in from) {
     const json = from.json as { apps?: { http?: { servers?: Servers } } };
     adapted = allRoutes(json.apps?.http?.servers ?? {});
-  } else if (existsSync(from.caddyfile)) {
-    const config = from.caddyfile;
-    const adapt = ["adapt", "--config", config, "--adapter", "caddyfile"];
-    const r = exec("caddy", adapt, ctx, true);
+  } else {
+    const staged = stageAfterWrite(from.caddyfile, from.changes);
+    const adapt = ["adapt", "--config", staged.file, "--adapter", "caddyfile"];
+    let r: ReturnType<typeof exec>;
+    try {
+      r = exec("caddy", adapt, ctx, true);
+    } finally {
+      rmSync(staged.dir, { recursive: true, force: true });
+    }
     let parsed: { apps?: { http?: { servers?: Servers } } } | null = null;
     try {
       parsed = r.status === 0 ? JSON.parse(r.out) : null;
     } catch {}
     if (parsed === null) {
       return [
-        `cannot list the routes this load drops: \`caddy ${adapt.join(" ")}\` failed; run it to see why`,
+        "cannot list the routes this load drops: `caddy adapt` fails on the Caddyfile as the write leaves it, and the load step shows Caddy's error",
       ];
     }
     adapted = allRoutes(parsed.apps?.http?.servers ?? {});
@@ -558,8 +609,18 @@ async function droppedRoutes(
     if (lost.length === 0) return [];
     const what =
       hosts.length > 0 ? `the route for ${lost.join(", ")}` : "a route that matches every host";
-    return [`drops ${what}, added at runtime by another tool`];
+    const source = isSiteBlock(route)
+      ? "from a Caddyfile site block that no file holds now (a file deleted since Caddy loaded it)"
+      : "added at runtime by another tool";
+    return [`drops ${what}, ${source}`];
   });
+}
+
+// Caddy keeps no source file per route. `caddy adapt` makes each Caddyfile site block one terminal route with a single subroute handler, so a live route of that shape that no config file holds came from a file deleted since Caddy loaded it.
+function isSiteBlock(route: CaddyRoute): boolean {
+  return (
+    route.terminal === true && route.handle?.length === 1 && route.handle[0]?.handler === "subroute"
+  );
 }
 
 // The steps in the order they run: the user's steps, then the root steps (one sudo call, so it runs back to back after the plan's y), then the steps a setting hands to the user.
@@ -904,11 +965,8 @@ async function readHidden(question: string, ctx: CliContext): Promise<string | n
 }
 
 function applyChanges(changes: Change[], userFile: string | null) {
-  if (userFile !== null && changes.some((c) => c.abs === userFile) && existsSync(userFile)) {
-    const { first, last } = caddyfileBackups(userFile);
-    if (!existsSync(first)) copyFileSync(userFile, first);
-    copyFileSync(userFile, last);
-  }
+  const backup = backupOf(changes, userFile);
+  if (backup !== null) copyFileSync(backup.from, backup.to);
   for (const dir of dirsToMake(changes, userFile)) mkdirSync(dir, { recursive: true });
   for (const c of changes) {
     if (c.next === null) rmSync(c.abs);
@@ -1477,7 +1535,7 @@ async function runInit(
     repairs.has("run-dnsmasq") && dns.dnsmasq !== null ? planDnsmasq(dns.dnsmasq) : null;
   const dropped = loadsConfig(userFile, repairs, changes)
     ? await droppedRoutes(
-        caddyfilePath !== null ? { caddyfile: caddyfilePath } : { json: nextJson },
+        caddyfilePath !== null ? { caddyfile: caddyfilePath, changes } : { json: nextJson },
         ctx,
       )
     : [];

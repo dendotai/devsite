@@ -523,6 +523,8 @@ test("a file devsite generates whole shows as one line in init, and in full with
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE, devsiteFiles: false });
   const r = await init(m.caddyfile, { stdin: fakeStdin("n", true) });
   expect(r.stdout).toContain("devsite.d/node.caddy — devsite's route to the node, new");
+  // The load reads node.caddy as the write leaves it, so devsite's route stays.
+  expect(r.stdout).not.toContain("drops the route");
   expect(r.stdout).not.toContain("+\thandle_errors 502 503 504 {");
   const dry = await init(m.caddyfile, { argv: ["init", "--dry-run"] });
   expect(dry.stdout).toContain("+\thandle_errors 502 503 504 {");
@@ -682,7 +684,9 @@ test("a runtime route of another tool: the load step names its hosts, in the pla
   const dry = await init(m.caddyfile, { argv: ["init", "--dry-run"], answers });
   expect(dry.stdout).toContain("Step 2 of 2: load the Caddy config through Caddy's admin API");
   expect(dry.stdout).toContain(DROP_LINE);
-  expect(dry.ran).toContain(`caddy adapt --config ${m.caddyfile} --adapter caddyfile`);
+  expect(dry.ran).toContainEqual(
+    expect.stringMatching(/^caddy adapt --config \S+\/Caddyfile --adapter caddyfile$/),
+  );
   const r = await init(m.caddyfile, { answers });
   expect(r.stdout).toContain(DROP_LINE);
   expect(r.status).toBe(0);
@@ -705,7 +709,7 @@ test("a Caddyfile that does not adapt: the load step says it cannot list the dro
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const r = await init(m.caddyfile, { argv: ["init", "--dry-run"], answers: { adapted: null } });
   expect(r.stdout).toContain(
-    `cannot list the routes this load drops: \`caddy adapt --config ${m.caddyfile} --adapter caddyfile\` failed; run it to see why`,
+    "cannot list the routes this load drops: `caddy adapt` fails on the Caddyfile as the write leaves it, and the load step shows Caddy's error",
   );
   expect(r.status).toBe(0);
 });
@@ -721,6 +725,41 @@ test("a runtime route with a match set that has no host matcher: named as a rout
   expect(r.stdout).toContain(
     "drops a route that matches every host, added at runtime by another tool",
   );
+  expect(r.status).toBe(0);
+});
+
+test("a route Caddy loaded from a 1.x site file deleted since: named as a route from a deleted file", async () => {
+  // The route `caddy adapt` makes of a 1.x devsite.d/web.internal.caddy site block.
+  const fromDeletedFile = {
+    match: [{ host: ["web.internal", "web.localhost"] }],
+    handle: [{ handler: "subroute", routes: [] }],
+    terminal: true,
+  };
+  await mockAdmin([nodeRoute(), fromDeletedFile]);
+  const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
+  const r = await init(m.caddyfile, { argv: ["init", "--dry-run"] });
+  expect(r.stdout).toContain(
+    "drops the route for web.internal, web.localhost, from a Caddyfile site block that no file holds now (a file deleted since Caddy loaded it)",
+  );
+  expect(r.stdout).not.toContain("added at runtime");
+  expect(r.status).toBe(0);
+});
+
+test("a Caddyfile that imports a file outside its folder: the load keeps that file's route", async () => {
+  const shared = { match: [{ host: ["shared.localhost"] }], handle: [], terminal: true };
+  await mockAdmin([nodeRoute(), shared]);
+  const m = staleRoute(
+    setUpMachine({ caddyfile: `${SET_UP_CADDYFILE}\nimport ../shared/*.caddy\n` }),
+  );
+  mkdirSync(join(dirname(m.dir), "shared"));
+  writeFileSync(
+    join(dirname(m.dir), "shared", "site.caddy"),
+    'shared.localhost {\n\trespond "x"\n}\n',
+  );
+  const r = await init(m.caddyfile, { argv: ["init", "--dry-run"] });
+  expect(r.stdout).toContain("load the Caddy config through Caddy's admin API");
+  expect(r.stdout).not.toContain("drops the route");
+  expect(r.stdout).not.toContain("cannot list");
   expect(r.status).toBe(0);
 });
 
