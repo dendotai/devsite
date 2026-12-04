@@ -1,11 +1,14 @@
 // Round-trip tests pinning `devsite init`'s ownership contract (#27, #47): everything devsite does not own survives a re-init byte-for-byte, and devsite's own state lives in devsite.d/ — the user's Caddyfile carries one import line and nothing else of devsite's.
 //
 // The suite observes init only through its public surface — an in-process run(["init", "--dry-run"]) and the multi-file unified diff it prints — applies that diff to a scratch tree with patch(1), and asserts the resulting tree's bytes. No init internals are imported, so the suite survives (and guards) an ownership rewrite. patch(1) is exact: the patched tree holds the same bytes a confirmed real run would write.
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cli, makeRepo, scratchCaddyfile } from "./helpers";
+
+// A test runs init up to four times, which passes 5 s while the other suites run beside it.
+setDefaultTimeout(15_000);
 
 // Run a dry-run and extract its unified diff; null = already up to date.
 async function dryRunDiff(cwd: string, caddyfile: string): Promise<string | null> {
