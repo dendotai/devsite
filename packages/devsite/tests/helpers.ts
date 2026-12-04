@@ -180,20 +180,43 @@ export async function runAndRecordScenario(argv: string[], ctx: CliContext): Pro
     const piped = argv.includes("--ca") || argv.includes("--tailscale-secret");
     const keyed = piped ? ctx.terminal() : ctx.stdin;
     const keys = (keyed as { keys?: string[] } | null)?.keys?.filter((k) => k !== "");
-    const text = [
-      `## ${scenario}`,
-      "",
-      "```text",
+    const block = [
       `$ devsite ${argv.join(" ")}${keys?.length ? `   (keys: ${keys.map((k) => JSON.stringify(k)).join(" ")})` : ""}`,
       (ctx.stdout as ReturnType<typeof sink>).text?.() ?? "",
       (ctx.stderr as ReturnType<typeof sink>).text?.() ?? "",
       `(exit ${status})`,
-      "```",
-      "",
     ].join("\n");
-    appendFileSync(out, readablePaths(adminAsCaddyDefault(text)));
+    recordScenario(out, scenario, readablePaths(adminAsCaddyDefault(block)));
   }
   return status;
+}
+
+const SAME_OUTPUT_HEADING = "The same output in:\n";
+const FENCE = "```text\n";
+
+// Adds one run's record to the scenarios file. A run whose output an earlier record shows, the node's pid aside, adds its title to that record's list instead, so the file shows each output once.
+export function recordScenario(file: string, title: string, block: string) {
+  const fence = `${FENCE}${block}\n\`\`\`\n`;
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  // A record starts after the closing fence of the one before, so a printed line that starts with ## stays inside its record.
+  const records = text.split(/(?<=^```\n)(?=## )/m).filter((r) => r !== "");
+  const withoutNodePid = (s: string) => s.replace(/(— devsite \S+, pid )\d+/g, "$1");
+  const i = records.findIndex(
+    (r) => withoutNodePid(r.slice(r.indexOf(FENCE))).trimEnd() === withoutNodePid(fence).trimEnd(),
+  );
+  const record = records[i];
+  if (record === undefined) {
+    appendFileSync(file, `## ${title}\n\n${fence}`);
+    return;
+  }
+  const at = record.indexOf(FENCE);
+  const titles = record.slice(0, at);
+  if (titles.startsWith(`## ${title}\n`) || titles.includes(`\n- ${title}\n`)) return;
+  const head = titles.includes(SAME_OUTPUT_HEADING)
+    ? titles.slice(0, -1)
+    : `${titles}${SAME_OUTPUT_HEADING}`;
+  records[i] = `${head}- ${title}\n\n${record.slice(at)}`;
+  writeFileSync(file, records.join(""));
 }
 
 // The title of the test that is running, read from its source: bun:test exposes no test name. The outermost frame in a test file is the test's own callback; the nearest `test(` above that line holds the title.
