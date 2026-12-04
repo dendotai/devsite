@@ -35,7 +35,11 @@ export type Result =
   | { state: "red"; label: string; detail?: string; fix: string; repair?: Repair }
   | { state: "skipped"; label: string; detail: string; repair?: Repair };
 
-export type CaddyRoute = { match?: { host?: string[] }[]; handle?: unknown[] };
+export type CaddyRoute = {
+  match?: { host?: string[] }[];
+  handle?: { handler?: string }[];
+  terminal?: boolean;
+};
 export type Servers = Record<string, { routes?: CaddyRoute[] }>;
 
 export async function readServers(): Promise<

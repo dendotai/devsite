@@ -108,6 +108,7 @@ test("a storage line of the user's own: init writes no pin and keeps it", async 
   expect(text.match(/storage file_system/g)).toHaveLength(1);
   expect(text).toContain(`root "${m.storage}"`);
   expect(text).toContain("import devsite.d/*.caddy # devsite");
+  expect(r.stdout).not.toContain("added at runtime");
   expect(r.ran.some((c) => c.startsWith("ps -E"))).toBe(false);
   expect(r.status).toBe(0);
 });
@@ -131,6 +132,9 @@ test("no storage line and a Caddy whose environment ps hides: no pin, and the ph
   const r = await devsite(["init"], m.caddyfile, { caddy: running(m, "root"), trusted: false });
   // A root Caddy's files are copied into place with sudo, so the plan's diff shows what lands.
   expect(r.stdout).toContain("+import devsite.d/*.caddy # devsite");
+  // The Caddyfile is empty, so the diff shows it as new and the write backs nothing up.
+  expect(r.stdout).not.toContain(`${m.caddyfile}.pre-devsite`);
+  expect(r.stdout).not.toContain(`${m.caddyfile}.bak`);
   expect(r.stdout).not.toContain("storage file_system");
   expect(r.stdout).toContain("that CA is trusted in the keychain — the CA Caddy's admin API gives");
   expect(r.stdout).toContain(join(support, "caddy-root.crt"));
@@ -142,6 +146,17 @@ test("no storage line and a Caddy whose environment ps hides: no pin, and the ph
     "Caddy storage: not read by devsite (the running Caddy's data dir: Caddy runs as ",
   );
   expect(d.stdout).not.toContain("which devsite cannot read");
+});
+
+test("a Caddyfile devsite wrote before with no Caddyfile.pre-devsite: the write keeps only Caddyfile.bak", async () => {
+  await mockAdmin([nodeRoute()]);
+  // An empty Caddyfile on devsite's first write left no Caddyfile.pre-devsite.
+  const m = setUpMachine({ caddyfile: "import devsite.d/*.caddy # devsite\n" });
+  const r = await devsite(["init"], m.caddyfile, { caddy: running(m) });
+  expect(readFileSync(m.caddyfile, "utf8")).toContain("on_demand_tls");
+  expect(readFileSync(`${m.caddyfile}.bak`, "utf8")).toBe("import devsite.d/*.caddy # devsite\n");
+  expect(existsSync(`${m.caddyfile}.pre-devsite`)).toBe(false);
+  expect(r.status).toBe(0);
 });
 
 // --- default_bind: deleted only when no site of the user's own needs it ---
@@ -274,7 +289,7 @@ function jsonMachine() {
   return { m, json, user, caddy };
 }
 
-test("a JSON config: init adds devsite's objects to the file, shows its diff, keeps copies, and reloads it", async () => {
+test("a JSON config: init adds devsite's objects to the file, shows its diff, keeps one copy, and reloads it", async () => {
   const { m, json, user, caddy } = jsonMachine();
   await mockAdmin([], { config: user });
   const r = await devsite(["init"], m.caddyfile, { caddy });
@@ -283,7 +298,7 @@ test("a JSON config: init adds devsite's objects to the file, shows its diff, ke
   expect(r.stdout).toContain("load the Caddy config through Caddy's admin API");
   expect(r.ran).toContain(`caddy reload --config ${json}`);
   expect(readFileSync(`${json}.pre-devsite`, "utf8")).toBe(`${JSON.stringify(user, null, 2)}\n`);
-  expect(existsSync(`${json}.bak`)).toBe(true);
+  expect(existsSync(`${json}.bak`)).toBe(false);
   const file = JSON.parse(readFileSync(json, "utf8"));
   expect(file.apps.http.servers.mine.routes[0]["@id"]).toBe("devsite.node.mine");
   expect(file.apps.http.servers.mine.routes[1]).toEqual(user.apps.http.servers.mine.routes[0]);
