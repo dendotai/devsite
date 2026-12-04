@@ -6,9 +6,9 @@ Accepted (2026-12-03).
 
 ## Context
 
-The npm package `@den-ai/devsite` installs the node: `init` copies or downloads it, sets up the Mac, and is the only thing that updates it (ADR 0005). Since #112 the node is the signed devsite.app, and #179 has `init` download the app of its own devsite version. Three faults follow from the npm package owning the node:
+The npm package `@den-ai/devsite` installs the devsite node: `init` copies or downloads it, sets up the machine, and is the only thing that updates it (ADR 0005). Since #112 the node is the signed devsite.app, and #179 has `init` download the app of its own devsite version. Three faults follow from the npm package owning the node:
 
-- A dev dependency of one project installs an app for the whole Mac, with a Login Items row and a menu bar part to come.
+- A dev dependency of one project installs an app for the whole machine, with a Login Items row and a menu bar part to come.
 - The node updates only when someone runs `init`. Renovate updates `@den-ai/devsite` in each project on its own schedule, so a project soon runs a newer devsite than the node, and `doctor` turns red.
 - The setup lives in the TypeScript CLI, while the program it sets up is Swift, so a later setup screen in the app would need a second copy of the steps.
 
@@ -18,8 +18,8 @@ The npm package `@den-ai/devsite` installs the node: `init` copies or downloads 
 - The app holds the setup: every step `init` does today (the node's registration, Caddy's route, the dnsmasq LaunchDaemon, the CA root import and its trust, the Tailscale secret) is Swift code in the app, written once. Two things start it:
   - The app's first launch, with the admin password asked by macOS.
   - The app's command line, `devsite.app/Contents/MacOS/devsite setup`, in a terminal, with `sudo` there.
-- `bunx devsite init` stays as one command that sets up a Mac from a terminal, over SSH included (`ssh -t <mac> bunx devsite init`): when the app is missing, it downloads it, checks that devsite's Team ID signed it, and installs it; then it runs the app's `setup` in the same terminal. `init` holds no setup step of its own.
-- macOS refuses a change to certificate trust with no one at the Mac's screen (#122), so over SSH the setup does every other step and ends by naming the trust as the one step left for that Mac's screen. `doctor` on that Mac shows the CA as not trusted, with the fix; the menu bar part shows it too once it exists.
+- `bunx devsite init` stays as one command that sets up a machine from a terminal, over SSH included (`ssh -t <machine> bunx devsite init`): when the app is missing, it downloads it, checks that devsite's Team ID signed it, and installs it; then it runs the app's `setup` in the same terminal. `init` holds no setup step of its own.
+- macOS refuses a change to certificate trust with no one at the machine's screen (#122), so over SSH the setup does every other step and ends by naming the trust as the one step left for that machine's screen. `doctor` on that machine shows the CA as not trusted, with the fix; the menu bar part shows it too once it exists.
 - The app updates itself with Sparkle, set up as the io app sets it up, with one change: the feed lives at `https://releases.den.ai/devsite/appcast.xml`, served from one R2 bucket for every app, because an installed app keeps the feed address it shipped with, so an address on GitHub's domain could never move. The release workflow uploads the app and `appcast.xml` there, the app reads the feed about once a day, each update is signed with an EdDSA key whose private half is `SPARKLE_EDDSA_PRIVATE_KEY` in the secret store and the repo's CI secrets, and only a published build starts the updater.
 - The npm package is a client: the CLI (`init`, `doctor`, `uninstall`, `ca`) and the Vite plugin. Renovate updates it in each project, and the app updates itself; the two meet only at the node's HTTP API. The node is the newest release, so it is at least as new as any project's devsite.
 
@@ -33,13 +33,13 @@ The npm package `@den-ai/devsite` installs the node: `init` copies or downloads 
 
 ## Rejected
 
-- **The npm package installs and updates the node (#112, #179 as written):** a project's dev dependency installs a Mac-wide app, and the node updates only on `init`.
-- **Setup only at the app's first launch:** a Mac could no longer be set up over SSH.
+- **The npm package installs and updates the node (#112, #179 as written):** a project's dev dependency installs a machine-wide app, and the node updates only on `init`.
+- **Setup only at the app's first launch:** a machine could no longer be set up over SSH.
 - **The feed on GitHub's release address:** it can never move for copies already installed.
 - **`releases.den.ai` as a redirect to GitHub's release files:** free with no upload step, but it cannot serve a private product's files without a GitHub login, and every app should get its updates one way.
 - **Setup in both the CLI and the app:** two copies of the same steps drift apart.
 
 ## Open
 
-- Whether these steps work over SSH, decided by a run on a second Mac before the setup moves: storing the Tailscale secret in the login Keychain, registering the app as a login item from a terminal, and the macOS firewall prompt for incoming connections, which may show only on the Mac's screen.
+- Whether these steps work over SSH, decided by a run on a second machine before the setup moves: storing the Tailscale secret in the login Keychain, registering the app as a login item from a terminal, and the macOS firewall prompt for incoming connections, which may show only on the machine's screen.
 - What `doctor` and the Vite plugin say when a project runs a newer devsite than the node, in the hours before the app's daily check.
