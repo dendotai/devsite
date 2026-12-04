@@ -16,7 +16,17 @@ const SPLIT_DNS_LABEL =
 const SECRET_LABEL =
   "the login Keychain holds the Tailscale OAuth client secret, so the node can write the split DNS route";
 
-export type TailscaleIp = { state: "absent" } | { state: "no-ip" } | { state: "ip"; ip: string };
+// why and fix: the detail every check that needs the IP prints, and the fix line of the "Tailscale is up" check.
+export type TailscaleIp =
+  | { state: "absent" }
+  | { state: "no-ip"; why: string; fix: string }
+  | { state: "ip"; ip: string };
+
+const NO_IP: TailscaleIp = {
+  state: "no-ip",
+  why: "Tailscale is down (no IP)",
+  fix: "start Tailscale and log in",
+};
 
 // The Mac App Store and standalone Tailscale apps put no `tailscale` on PATH; their CLI sits inside the app.
 function tailscale(args: string[], ctx: CliContext) {
@@ -32,13 +42,27 @@ export function tailscaleIp(ctx: CliContext): TailscaleIp {
   try {
     status = JSON.parse(r.out);
   } catch {
-    return { state: "no-ip" };
+    return NO_IP;
+  }
+  if (status.BackendState === "Stopped") {
+    return {
+      state: "no-ip",
+      why: "Tailscale is switched off",
+      fix: "switch Tailscale on in its menu, or run `tailscale up`",
+    };
+  }
+  if (status.BackendState === "NeedsLogin" || status.BackendState === "NeedsMachineAuth") {
+    return { state: "no-ip", why: "Tailscale needs a login", fix: "log in to Tailscale" };
   }
   const ips = Array.isArray(status.Self?.TailscaleIPs) ? status.Self.TailscaleIPs : [];
   const ip = ips.find((a): a is string => typeof a === "string" && IPV4.test(a));
-  return status.BackendState !== "Running" || ip === undefined
-    ? { state: "no-ip" }
-    : { state: "ip", ip };
+  return status.BackendState !== "Running" || ip === undefined ? NO_IP : { state: "ip", ip };
+}
+
+// The `'Use Tailscale DNS' status` section of `tailscale dns status`: with it off (`--accept-dns=false`), this Mac sends no lookup through the split DNS routes. A Tailscale that prints no such section counts as on.
+export function tailscaleDnsOff(ctx: CliContext): boolean {
+  const r = tailscale(["dns", "status"], ctx);
+  return r.status === 0 && r.out.split("\n").some((l) => l.trim() === "Tailscale DNS: disabled.");
 }
 
 // The nameservers of the `internal` route, or null when `tailscale dns status` gives no answer. Its section reads `Split DNS Routes:`, then one `  - <domain> -> <nameserver>` line per nameserver; Tailscale marks the format as preliminary.
@@ -108,7 +132,18 @@ export function splitDnsDetail(split: Exclude<SplitDns, { state: "this-mac" }>):
   }
 }
 
-// The route may name this Mac or another Mac of this user whose node answers, on any protocol: that Mac is the main Mac, and its node relays to every other Mac (#66).
+// The other Mac the route names, when its node answers on any protocol: that Mac is the main Mac, and its node relays to every other Mac (#66).
+function mainMacOf(split: SplitDns, peers: PeerState[]): PeerState | undefined {
+  return split.state === "elsewhere" && split.ips.length === 1
+    ? peers.find((p) => p.ip === split.ips[0] && /-protocol$/.test(p.state))
+    : undefined;
+}
+
+// The green cases of splitDnsCheck.
+export function routeAnswers(split: SplitDns, peers: PeerState[]): boolean {
+  return split.state === "this-mac" || mainMacOf(split, peers) !== undefined;
+}
+
 function splitDnsCheck(
   ip: string,
   split: SplitDns,
@@ -119,10 +154,7 @@ function splitDnsCheck(
   if (split.state === "this-mac") {
     return { state: "green", label: `${SPLIT_DNS_LABEL} (this Mac, ${ip})` };
   }
-  const main =
-    split.state === "elsewhere" && split.ips.length === 1
-      ? peers.find((p) => p.ip === split.ips[0] && /-protocol$/.test(p.state))
-      : undefined;
+  const main = mainMacOf(split, peers);
   if (main !== undefined) {
     return { state: "green", label: `${SPLIT_DNS_LABEL} (${main.mac}, ${main.ip})` };
   }
@@ -183,17 +215,8 @@ export function tailscaleChecks(t: TailscaleIp, peers: PeerState[], ctx: CliCont
   if (t.state === "absent") return [];
   if (t.state === "no-ip") {
     return [
-      {
-        state: "red",
-        label: upLabel,
-        detail: "Tailscale is down (no IP)",
-        fix: "start Tailscale and log in",
-      },
-      {
-        state: "skipped",
-        label: SPLIT_DNS_LABEL,
-        detail: "Tailscale is down (no IP)",
-      },
+      { state: "red", label: upLabel, detail: t.why, fix: t.fix },
+      { state: "skipped", label: SPLIT_DNS_LABEL, detail: t.why },
     ];
   }
   const split = readSplitDns(t.ip, ctx);

@@ -477,7 +477,9 @@ test("a guard that allows fewer sources still keeps the LAN out: green", async (
 test("a guard that lets the LAN in: red", async () => {
   await mockAdmin([routeAllowing(["127.0.0.1", "192.168.0.0/16"])]);
   const r = await doctor(setUpMachine());
-  expect(r.stdout).toContain("✗ devsite's route starts with the LAN guard");
+  expect(r.stdout).toContain(
+    "✗ devsite's route starts with the LAN guard — the guard lets 192.168.0.0/16 in, so the LAN reaches the dev servers",
+  );
   expect(r.status).toBe(1);
 });
 

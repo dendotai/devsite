@@ -47,6 +47,10 @@ type Net = {
   onPath?: boolean;
   // Tailscale is switched off (`tailscale down`): it still reports its IP, with BackendState Stopped.
   stopped?: boolean;
+  // Tailscale waits for a login: BackendState NeedsLogin, with no IP.
+  needsLogin?: boolean;
+  // Use Tailscale DNS is off (`tailscale set --accept-dns=false`).
+  noAcceptDns?: boolean;
   dig?: string | null;
   digAfter?: string | null;
   mac?: string | null;
@@ -116,8 +120,12 @@ async function setUp(
 }
 
 // `tailscale dns status` with one `internal` line per nameserver.
-function dnsStatus(...nameservers: string[]): string {
+function dnsStatus(acceptDns: boolean, ...nameservers: string[]): string {
   return [
+    "=== 'Use Tailscale DNS' status ===",
+    "",
+    `Tailscale DNS: ${acceptDns ? "enabled" : "disabled"}.`,
+    "",
     "=== MagicDNS configuration ===",
     "",
     "Split DNS Routes:",
@@ -158,11 +166,11 @@ function runner(net: Net) {
       if (net.tailscale === "absent") return MISSING;
       if (net.tailscale === "no-ip") return { status: 1 };
       if (c.args[0] === "status" && c.args[1] === "--json") {
-        const BackendState = net.stopped ? "Stopped" : "Running";
+        const BackendState = net.needsLogin ? "NeedsLogin" : net.stopped ? "Stopped" : "Running";
         return {
           stdout: JSON.stringify({
             BackendState,
-            Self: { TailscaleIPs: [net.tailscale, "fd7a::1"] },
+            Self: { TailscaleIPs: net.needsLogin ? [] : [net.tailscale, "fd7a::1"] },
           }),
         };
       }
@@ -170,12 +178,12 @@ function runner(net: Net) {
       if (c.args[0] === "dns") {
         const route = shownRoute();
         if (route === null) return { status: 1 };
-        return { stdout: dnsStatus(...route) };
+        return { stdout: dnsStatus(!net.noAcceptDns, ...route) };
       }
       return { stdout: `${net.tailscale}\n` };
     }
     if (c.cmd === "dig") {
-      const answer = sudoRan && net.digAfter !== undefined ? net.digAfter : net.dig;
+      const answer = digNow();
       if (answer == null) {
         return { status: 9, stdout: ";; connection timed out; no servers could be reached\n" };
       }
@@ -189,10 +197,13 @@ function runner(net: Net) {
         ].join("\n"),
       };
     }
-    // With no split DNS route for .internal, the Mac's resolver has nowhere to ask, so it gives no address.
+    // With no split DNS route for .internal, the Mac's resolver has nowhere to ask, so it gives no address. With no mac given, a route to this Mac alone gets what dnsmasq answers on the Tailscale IP.
     if (c.cmd === "dscacheutil") {
-      const routed = (shownRoute() ?? []).length > 0;
-      return { stdout: net.mac == null || !routed ? "" : `name: x\nip_address: ${net.mac}\n\n` };
+      const route = shownRoute() ?? [];
+      const heard = digNow();
+      const own = route.length === 1 && route[0] === net.tailscale && /^[\d.]+$/.test(heard ?? "");
+      const mac = net.mac !== undefined ? net.mac : own ? heard : null;
+      return { stdout: mac == null || route.length === 0 ? "" : `name: x\nip_address: ${mac}\n\n` };
     }
     if (c.cmd === "launchctl") return { status: net.loaded ? 0 : 113 };
     if (c.cmd === "sudo") {
@@ -201,6 +212,10 @@ function runner(net: Net) {
     }
     return {};
   });
+
+  function digNow(): string | null | undefined {
+    return sudoRan && net.digAfter !== undefined ? net.digAfter : net.dig;
+  }
 
   // The nameservers `tailscale dns status` lists for .internal, or null when it fails.
   function shownRoute(): string[] | null {
@@ -356,11 +371,25 @@ test("a fresh install: init installs dnsmasq, writes devsite's config and Launch
   expect(script).not.toContain("kickstart");
   // The run ends with the checks again: dnsmasq answers, and the Mac's lookup goes where the split DNS route sends it.
   expect(r.stdout).toContain(`✓ dnsmasq on the Tailscale IP (${IP}) answers .internal with it`);
-  expect(r.stdout).toContain(`✗ this Mac resolves .internal to ${IP} — no answer`);
-  expect(r.stdout).toContain(
-    "fix: the Tailscale split DNS route decides where this Mac asks: see the Tailscale checks",
-  );
+  expect(r.stdout).toContain(`✓ this Mac resolves .internal to ${IP}`);
   expect(r.status).toBe(0);
+});
+
+test("the split DNS route and dnsmasq work but this Mac's lookup fails: the fix line names this Mac's resolver, not the Tailscale checks", async () => {
+  const m = await setUp({ dnsmasq: true, files: IP });
+  const net: Net = { tailscale: IP, dig: IP, mac: null, loaded: true };
+  const d = await devsite(["doctor"], m, net);
+  expect(d.stdout).toContain(`✓ ${ROUTE_LABEL} (this Mac, ${IP})`);
+  expect(d.stdout).toContain(`✗ this Mac resolves .internal to ${IP} — no answer`);
+  expect(d.stdout).toContain(
+    "fix: the split DNS route and dnsmasq both work, so this Mac answers .internal another way: delete an /etc/resolver/internal file, or run `sudo killall -HUP mDNSResponder` to drop an earlier failed lookup",
+  );
+  expect(d.stdout).not.toContain("see the Tailscale checks");
+
+  const off = await devsite(["doctor"], m, { ...net, noAcceptDns: true });
+  expect(off.stdout).toContain(
+    "fix: Use Tailscale DNS is off, so this Mac sends no lookup through the split DNS route: run `tailscale set --accept-dns=true`",
+  );
 });
 
 test("a LaunchDaemon file that names another dnsmasq: init unloads it, waits until launchd drops it, and loads the new one", async () => {
@@ -582,7 +611,7 @@ test("dnsmasq.run is manual: doctor names what must be true, and init installs a
   expect(i.status).toBe(0);
 });
 
-test("a settings file with a dnsmasq.run devsite cannot use, or an unknown section, stops doctor", async () => {
+test("a settings file with a dnsmasq.run devsite cannot use, or an unknown setting, stops doctor", async () => {
   const m = await setUp();
   const bad = await devsite(
     ["doctor"],
@@ -596,7 +625,7 @@ test("a settings file with a dnsmasq.run devsite cannot use, or an unknown secti
   expect(bad.status).toBe(1);
   const unknown = await devsite(["doctor"], m, { tailscale: IP }, { settings: { dns: {} } });
   expect(unknown.stderr).toContain(
-    "unknown section dns (known: caddy.config, caddy.user, caddy.run, dnsmasq.run)",
+    "unknown setting dns (known: caddy.config, caddy.user, caddy.run, dnsmasq.run)",
   );
   expect(unknown.status).toBe(1);
 });
@@ -1030,14 +1059,24 @@ test("a command past its time limit is stopped and reads as failed", () => {
   expect(r.status).not.toBe(0);
 });
 
-test("Tailscale is switched off but still reports its IP: doctor reads it as down, and init runs no sudo", async () => {
+test("Tailscale is switched off but still reports its IP: doctor reads it as switched off, and init runs no sudo", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const net = { tailscale: IP, stopped: true, dig: null, mac: null, loaded: true };
   const d = await devsite(["doctor"], m, net);
-  expect(d.stdout).toContain("✗ Tailscale is up — Tailscale is down (no IP)");
+  expect(d.stdout).toContain("✗ Tailscale is up — Tailscale is switched off");
+  expect(d.stdout).toContain("fix: switch Tailscale on in its menu, or run `tailscale up`");
+  expect(d.stdout).toContain("dnsmasq: none, Tailscale is switched off");
   expect(d.stdout).not.toContain("✗ dnsmasq on the Tailscale IP");
   expect(d.ran).not.toContain("dscacheutil -q host -a name devsite-check.internal");
   const i = await devsite(["init"], m, net);
   expect(i.stdout).toContain("Nothing to do: init changed nothing.");
   expect(i.sudo).toEqual([]);
+});
+
+test("Tailscale waits for a login: doctor reads it as needing a login", async () => {
+  const m = await setUp({ dnsmasq: true, files: IP });
+  const d = await devsite(["doctor"], m, { tailscale: IP, needsLogin: true, loaded: true });
+  expect(d.stdout).toContain("✗ Tailscale is up — Tailscale needs a login");
+  expect(d.stdout).toContain("fix: log in to Tailscale");
+  expect(d.stdout).toContain("dnsmasq: none, Tailscale needs a login");
 });

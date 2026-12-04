@@ -5,9 +5,16 @@ import { INIT, type Result } from "./checks";
 import type { CliContext } from "./context";
 import { brewPrefix } from "./install";
 import { exec, type RootCommand, xml } from "./io";
+import type { PeerState } from "./node-api";
 import { systemPath } from "./paths";
 import { type Settings, settingsPath } from "./settings";
-import { readSplitDns, type TailscaleIp, tailscaleIp } from "./tailscale";
+import {
+  readSplitDns,
+  routeAnswers,
+  type TailscaleIp,
+  tailscaleDnsOff,
+  tailscaleIp,
+} from "./tailscale";
 
 const LABEL = "ai.den.devsite.dnsmasq";
 // Any name answers: devsite's config answers every `.internal` name.
@@ -248,7 +255,7 @@ function answerCheck(d: Dnsmasq, answer: string | null, manual: string | null): 
 }
 
 // With Tailscale on, the Mac asks through the split DNS route, which reaches the main Mac's dnsmasq, and it answers with its own IP: this Mac's IP when this Mac is the main Mac. With no reply from the dnsmasq above, this Mac's lookup could only time out.
-function macCheck(d: Dnsmasq, answer: string | null, ctx: CliContext): Result {
+function macCheck(d: Dnsmasq, answer: string | null, peers: PeerState[], ctx: CliContext): Result {
   const split = readSplitDns(d.ip, ctx);
   const main = split.state === "elsewhere" && split.ips.length === 1 ? split.ips[0] : d.ip;
   const label = `this Mac resolves .internal to ${main}`;
@@ -261,17 +268,32 @@ function macCheck(d: Dnsmasq, answer: string | null, ctx: CliContext): Result {
     state: "red",
     label,
     detail: mac === null ? "no answer" : `resolves to ${mac}`,
-    fix:
-      answer === d.ip
-        ? "the Tailscale split DNS route decides where this Mac asks: see the Tailscale checks"
-        : "see the dnsmasq check above",
+    fix: macFix(answer === d.ip, routeAnswers(split, peers), ctx),
   };
 }
 
-export type DnsmasqProbe = { tailscale: TailscaleIp; dnsmasq: Dnsmasq | null; checks: Result[] };
+function macFix(dnsmasqAnswers: boolean, routed: boolean, ctx: CliContext): string {
+  if (!dnsmasqAnswers) return "see the dnsmasq check above";
+  if (!routed) {
+    return "the Tailscale split DNS route decides where this Mac asks: see the Tailscale checks";
+  }
+  if (tailscaleDnsOff(ctx)) {
+    return "Use Tailscale DNS is off, so this Mac sends no lookup through the split DNS route: run `tailscale set --accept-dns=true`";
+  }
+  return "the split DNS route and dnsmasq both work, so this Mac answers .internal another way: delete an /etc/resolver/internal file, or run `sudo killall -HUP mDNSResponder` to drop an earlier failed lookup";
+}
+
+export type DnsmasqProbe =
+  | { tailscale: Exclude<TailscaleIp, { state: "ip" }>; dnsmasq: null; checks: Result[] }
+  | { tailscale: Extract<TailscaleIp, { state: "ip" }>; dnsmasq: Dnsmasq; checks: Result[] };
 
 // With no Tailscale IP, devsite runs no dnsmasq: a Mac with no Tailscale gets no checks, a stopped Tailscale one skipped check.
-export function probeDnsmasq(settings: Settings, ctx: CliContext): DnsmasqProbe {
+// peers: the other Macs' nodes, as this Mac's node reaches them.
+export function probeDnsmasq(
+  settings: Settings,
+  peers: PeerState[],
+  ctx: CliContext,
+): DnsmasqProbe {
   const tailscale = tailscaleIp(ctx);
   if (tailscale.state === "absent") return { tailscale, dnsmasq: null, checks: [] };
   if (tailscale.state === "no-ip") {
@@ -279,7 +301,7 @@ export function probeDnsmasq(settings: Settings, ctx: CliContext): DnsmasqProbe 
       {
         state: "skipped",
         label: "dnsmasq on the Tailscale IP answers .internal with it",
-        detail: "Tailscale is down (no IP)",
+        detail: tailscale.why,
       },
     ];
     return { tailscale, dnsmasq: null, checks };
@@ -291,14 +313,17 @@ export function probeDnsmasq(settings: Settings, ctx: CliContext): DnsmasqProbe 
   return {
     tailscale,
     dnsmasq,
-    checks: [answer, macCheck(dnsmasq, heard, ctx)],
+    checks: [answer, macCheck(dnsmasq, heard, peers, ctx)],
   };
 }
 
 export function describeDnsmasq(p: DnsmasqProbe): string {
-  if (p.tailscale.state === "absent") return "none, Tailscale is not on this Mac";
+  if (p.dnsmasq === null) {
+    return p.tailscale.state === "absent"
+      ? "none, Tailscale is not on this Mac"
+      : `none, ${p.tailscale.why}`;
+  }
   const d = p.dnsmasq;
-  if (d === null) return "none, Tailscale is down (no IP)";
   if (d.conf.current === null) {
     return `devsite's config ${d.conf.abs} is not written; the Tailscale IP is ${d.ip}`;
   }

@@ -6,11 +6,12 @@ export function guardCaddyfileLines() {
 }
 
 /**
- * Whether a route from Caddy's live config starts the way Caddy's adapter makes guardCaddyfileLines(): a subroute whose first route aborts every request from outside the allowed sources. A guard that allows fewer sources still keeps the LAN out, so it passes.
+ * The sources outside ALLOWED_SOURCES that the guard of a route from Caddy's live config lets in, or null when the route starts with no guard. A guard starts the way Caddy's adapter makes guardCaddyfileLines(): a subroute whose first route aborts every request from outside the sources it lists. A guard that allows fewer sources still keeps the LAN out, so it lets in none.
  *
  * @param {{ handle?: unknown[] }} route
+ * @returns {string[] | null}
  */
-export function startsWithGuard(route) {
+export function sourcesGuardLetsIn(route) {
   const sub =
     /** @type {{ handler?: string; routes?: { match?: unknown[]; handle?: unknown[] }[] } | undefined} */ (
       route.handle?.[0]
@@ -23,12 +24,11 @@ export function startsWithGuard(route) {
   const abort = /** @type {{ handler?: string; abort?: boolean } | undefined} */ (
     first?.handle?.[0]
   );
-  return (
+  const guard =
     first?.match?.length === 1 &&
     ranges !== undefined &&
-    ranges.every((r) => ALLOWED_SOURCES.includes(r)) &&
     first.handle?.length === 1 &&
     abort?.handler === "static_response" &&
-    abort.abort === true
-  );
+    abort.abort === true;
+  return guard ? ranges.filter((r) => !ALLOWED_SOURCES.includes(r)) : null;
 }

@@ -215,6 +215,9 @@ test("the write step points at the diff in the plan only, not while it runs", as
   expect(plan).toContain(", as the diff below shows");
   expect(run).toContain("write 1 file in ");
   expect(run).not.toContain("as the diff below shows");
+  expect(run).toContain("✗ the served certificate chains to the CA in Caddy's storage — no CA at ");
+  expect(run).toContain("Caddy makes its CA when it first serves a project");
+  expect(run).not.toMatch(/^ {6}\S*root\.crt$/m);
 });
 
 test("no node: init installs devsite.app as you, before the one sudo call, and the checks after go green", async () => {
