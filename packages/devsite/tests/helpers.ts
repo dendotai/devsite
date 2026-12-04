@@ -261,10 +261,13 @@ function readablePaths(text: string): string {
   };
   return text
     .replace(
-      /(?:\/private)?\/(?:var\/folders\/[^/\s]+\/[^/\s]+\/T|tmp)\/devsite-([a-z]+)(?:-default)?-[A-Za-z0-9]+/g,
+      /(?:\/private)?\/(?:var\/folders\/[^/\s]+\/[^/\s]+\/T|tmp)\/(?:devsite-run-[A-Za-z0-9]+\/)?devsite-([a-z]+)(?:-default)?-[A-Za-z0-9]+/g,
       (_, kind: string) => names[kind] ?? `<${kind}>`,
     )
-    .replace(/(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/T\//g, "$TMPDIR/");
+    .replace(
+      /(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/T\/(?:devsite-run-[A-Za-z0-9]+\/)?/g,
+      "$TMPDIR/",
+    );
 }
 
 // A throwaway repo whose apps/web/package.json declares a devSite name.
