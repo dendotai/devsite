@@ -12,6 +12,7 @@ import { describeKind, type KnownInstall } from "./install";
 import { BOLD, DIM, exec, GREEN, type Paint, RED } from "./io";
 import { type PeerState, PROTOCOL, TAILNET_REFRESH_MS, type TailnetListener } from "./node-api";
 import { nodeLog } from "./paths";
+import { manualNote } from "./settings";
 import { caRootFile, type Storage } from "./storage";
 import { isOlder } from "./version";
 
@@ -31,7 +32,7 @@ export type Repair =
   | "write";
 
 export type Result =
-  | { state: "green"; label: string; detail?: string }
+  | { state: "green"; label: string; detail?: string; repair?: Repair }
   | { state: "red"; label: string; detail?: string; fix: string; repair?: Repair }
   | { state: "skipped"; label: string; detail: string; repair?: Repair };
 
@@ -110,9 +111,9 @@ function routeChecks(servers: Servers): Result[] {
   const guardFault =
     letsIn === null ? "the guard is missing" : `the guard lets ${letsIn.join(", ")} in`;
   const results: Result[] = [
-    { state: "green", label: routeLabel },
+    { state: "green", label: routeLabel, repair: "load" },
     letsIn?.length === 0
-      ? { state: "green", label: guardLabel }
+      ? { state: "green", label: guardLabel, repair: "load" }
       : {
           state: "red",
           label: guardLabel,
@@ -128,7 +129,7 @@ function routeChecks(servers: Servers): Result[] {
   const shadow = routes[before];
   results.push(
     shadow === undefined
-      ? { state: "green", label: shadowLabel }
+      ? { state: "green", label: shadowLabel, repair: "load" }
       : {
           state: "red",
           label: shadowLabel,
@@ -260,7 +261,7 @@ async function certChecksOf(
       repair: "load",
     });
   } else if (chainsTo(served, root)) {
-    results.push({ state: "green", label: chainLabel, detail: host });
+    results.push({ state: "green", label: chainLabel, detail: host, repair: "load" });
   } else {
     results.push({
       state: "red",
@@ -274,8 +275,8 @@ async function certChecksOf(
   return results;
 }
 
-// Who starts a Caddy whose admin API is down: init, for a Homebrew Caddy that does not run; the user, for a Caddy that runs (its admin API sits elsewhere or is off), one of a kind devsite does not know, or one the caddy.run setting hands over. runManual: the settings file, when caddy.run is manual.
-function adminDown(install: KnownInstall, why: string, runManual: string | null): Result {
+// Who starts a Caddy whose admin API is down: init, for a Homebrew Caddy that does not run; the user, for a Caddy that runs (its admin API sits elsewhere or is off), one of a kind devsite does not know, or one the caddy.run setting hands over.
+function adminDown(install: KnownInstall, why: string, runManual: boolean): Result {
   const label = "Caddy's admin API answers";
   if (install.running !== null) {
     return {
@@ -288,10 +289,9 @@ function adminDown(install: KnownInstall, why: string, runManual: string | null)
   if (install.kind !== "homebrew") {
     return { state: "red", label, detail: why, fix: "start Caddy the way you run it" };
   }
-  const fix =
-    runManual === null
-      ? INIT
-      : `start Caddy the way you run it, so its admin API answers on ${adminBase()}: caddy.run is manual in ${runManual}, so init does not start Caddy`;
+  const fix = !runManual
+    ? INIT
+    : `start Caddy the way you run it, with its admin API on ${adminBase()}; ${manualNote("caddy.run")}, so init does not start Caddy`;
   return { state: "red", label, detail: why, fix, repair: "start" };
 }
 
@@ -315,11 +315,7 @@ export async function caddyChecks(
   install: KnownInstall,
   storage: Storage,
   ctx: CliContext,
-  {
-    cert,
-    runManual = null,
-    jsonFix,
-  }: { cert: CertTarget; runManual?: string | null; jsonFix?: string },
+  { cert, runManual = false, jsonFix }: { cert: CertTarget; runManual?: boolean; jsonFix?: string },
 ): Promise<Result[]> {
   const results: Result[] = [installCheck(install)];
   const admin = await readServers();

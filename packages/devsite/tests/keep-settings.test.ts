@@ -312,7 +312,7 @@ test("a JSON config: init adds devsite's objects to the file, shows its diff, ke
   expect(again.stdout).toContain("Nothing to do: init changed nothing.");
 });
 
-test("a JSON config and caddy.run manual: init edits the file and hands the reload to you", async () => {
+test("a JSON config and caddy.run manual: init edits the file, hands the reload to you, and fails until it runs", async () => {
   const { m, json, user, caddy } = jsonMachine();
   await mockAdmin([], { config: user });
   const r = await devsite(
@@ -324,10 +324,15 @@ test("a JSON config and caddy.run manual: init edits the file and hands the relo
   expect(r.stdout).toContain("+++ caddy.json");
   expect(r.ran.filter((c) => c.startsWith("caddy reload"))).toEqual([]);
   expect(r.stdout).toContain(
-    `reload Caddy yourself, so it reads the files written above\n  caddy reload --config ${json}\n`,
+    `\nNext steps\n  Step 2 of 2: reload Caddy yourself, so it reads the files written above\n`,
+  );
+  expect(r.stdout).toContain(`\n     caddy reload --config ${json}\n`);
+  // Caddy has no route of devsite's until the reload, so init fails until the user runs it.
+  expect(r.stdout).toContain(
+    "✗ Caddy has devsite's route for *.internal and *.localhost — no route names *.internal and *.localhost\n      fix: do step 2 below\n",
   );
   expect(r.stdout).not.toContain("as JSON");
-  expect(r.status).toBe(0);
+  expect(r.status).toBe(1);
 });
 
 test("a config file that is not JSON: init prints the JSON, with the one-line answer, and leaves the file", async () => {

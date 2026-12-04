@@ -24,10 +24,11 @@ import {
   secretState,
 } from "../keychain";
 import { nodeLog, supportDir } from "../paths";
-import { readSettings } from "../settings";
+import { manualNote, readSettings } from "../settings";
 import { makeSplitDnsApi } from "../split-dns-api";
 import {
   confirm,
+  printNextSteps,
   printSteps,
   runInTerminal,
   runSteps,
@@ -122,7 +123,7 @@ async function planCaddy(ctx: CliContext): Promise<CaddyPlan | string | null> {
       for (const op of ops) {
         steps.push({
           text: `${op.planLine.replace(/^deletes/, "delete")} yourself`,
-          details: ["caddy.run is manual in your devsite settings, so uninstall does not do it"],
+          details: [`${manualNote("caddy.run")}, so uninstall does not do it`],
           handedToUser: ["curl", "-X", "DELETE", `${adminBase()}${op.path}`],
         });
       }
@@ -200,7 +201,7 @@ async function planCaddy(ctx: CliContext): Promise<CaddyPlan | string | null> {
     if (manual) {
       steps.push({
         text: "reload Caddy yourself, so it stops serving devsite's route",
-        details: ["caddy.run is manual in your devsite settings, so uninstall does not reload it"],
+        details: [`${manualNote("caddy.run")}, so uninstall does not reload it`],
         handedToUser: reload,
       });
     } else if (asRoot) {
@@ -457,6 +458,7 @@ async function runUninstall(ctx: CliContext): Promise<number> {
     }
     if (shared.route !== null) routeOk = await askItem(shared.route, paint, ctx);
     await runSteps(steps, paint, ctx);
+    printNextSteps(steps, paint, ctx);
     ctx.stdout.write(`\n${paint(GREEN, "devsite's own files are removed from this Mac.")}\n`);
   }
   if (typeof caddy === "string") {
@@ -465,7 +467,12 @@ async function runUninstall(ctx: CliContext): Promise<number> {
     printCaddyPlan(caddy, paint, ctx);
     if (await confirm(`\n${paint(BOLD, "Remove devsite's part of your Caddy config?")}`, ctx)) {
       await runSteps(caddy.steps, paint, ctx);
-      ctx.stdout.write(`\n${paint(GREEN, "devsite's part of your Caddy config is removed.")}\n`);
+      printNextSteps(caddy.steps, paint, ctx);
+      ctx.stdout.write(
+        caddy.steps.some((s) => s.handedToUser !== undefined)
+          ? "\nDo the next steps above to remove devsite's part of your Caddy config.\n"
+          : `\n${paint(GREEN, "devsite's part of your Caddy config is removed.")}\n`,
+      );
     } else {
       ctx.stdout.write("Your Caddy config stays as it is.\n");
     }

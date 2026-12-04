@@ -24,6 +24,11 @@ export function settingsPath(ctx: CliContext): string {
   return settingsFile(ctx.env);
 }
 
+// The plan, the steps handed to the user, and the fix lines name a manual setting in these words, so the user looks for it once.
+export function manualNote(key: "caddy.run" | "dnsmasq.run"): string {
+  return `${key} is manual in your devsite settings`;
+}
+
 type Rule = { valid: (v: unknown) => boolean; expected: string };
 
 const RULES: { [S in keyof Settings]: Record<keyof Settings[S], Rule> } = {

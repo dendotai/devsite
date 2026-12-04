@@ -30,7 +30,7 @@ export function sudoAll(commands: string[][], ctx: CliContext) {
   runInTerminal("sudo", ["-p", "\n  Password for sudo (%u): ", "sh", "-c", script], ctx);
 }
 
-// A root step's commands join the run's one sudo call. A step handed to the user is printed after the run instead of running it, because a setting handed that change to the user: a command, or what must be true when devsite cannot know the command.
+// A root step's commands join the run's one sudo call. A step handed to the user is printed under Next steps instead of running it, because a setting handed that change to the user: a command, or what must be true when devsite cannot know the command.
 // afterRoot: runs after the sudo call, so a root step can still use what it deletes.
 // A manual step is one only the user can do, in a web page; the run guides it after the root steps.
 // repair: the red check this step fixes, so a check still red after the run names the step.
@@ -135,10 +135,19 @@ export async function runSteps(
     for (const d of s.details ?? []) ctx.stdout.write(`  ${d}\n`);
     await s.manual();
   }
-  for (const [i, s] of steps.entries()) {
-    const handed = s.handedToUser;
-    if (handed === undefined) continue;
-    const line = typeof handed === "string" ? handed : handed.map(shellQuote).join(" ");
-    ctx.stdout.write(`\n${stepLine(s, i, steps.length, paint)}\n  ${line}\n`);
+}
+
+// The steps handed to the user, after what the run did, so none reads as a step that ran; each one's details (a route it drops) come before its command.
+export function printNextSteps(steps: Step[], paint: Paint, ctx: CliContext) {
+  const handed = steps.flatMap((s, i) =>
+    s.handedToUser === undefined ? [] : [{ s, i, command: s.handedToUser }],
+  );
+  if (handed.length === 0) return;
+  ctx.stdout.write(`\n${paint(BOLD, "Next steps")}\n`);
+  for (const { s, i, command } of handed) {
+    const line = typeof command === "string" ? command : command.map(shellQuote).join(" ");
+    ctx.stdout.write(`  ${stepLine(s, i, steps.length, paint)}\n`);
+    for (const d of s.details ?? []) ctx.stdout.write(`     ${paint(DIM, d)}\n`);
+    ctx.stdout.write(`     ${line}\n`);
   }
 }

@@ -598,7 +598,7 @@ test("dnsmasq.run is manual: doctor names what must be true, and init installs a
   );
   expect(d.stdout).toMatch(
     new RegExp(
-      `fix: make a DNS server on ${IP}:53 answer \\.internal with ${IP}: dnsmasq\\.run is manual in .+config\\.json, so init runs no dnsmasq`,
+      `fix: make a DNS server on ${IP}:53 answer \\.internal with ${IP}; dnsmasq\\.run is manual in your devsite settings, so init runs no dnsmasq\n`,
     ),
   );
   expect(d.status).toBe(1);
