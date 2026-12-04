@@ -66,9 +66,10 @@ import { BOLD, CYAN, exec, GREEN, type Paint, painter, plural, RED, type RootCom
 import { limitSecret, SECRET_RE, storeSecret } from "../keychain";
 import { RELAYED_HEADER, type RouteState } from "../node-api";
 import { nodeLog, supportDir } from "../paths";
-import { readSettings, type Settings, settingsPath } from "../settings";
+import { manualNote, readSettings, type Settings, settingsPath } from "../settings";
 import {
   confirm,
+  printNextSteps,
   printSteps,
   runInTerminal,
   runSteps,
@@ -702,11 +703,12 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
   }
   const caddyManual = p.settings.caddy.run === "manual";
   const handedDetail = (action: string) =>
-    `caddy.run is manual in your devsite settings, so init does not ${action} it`;
+    `${manualNote("caddy.run")}, so init does not ${action} it`;
   if (repairs.has("start") && caddyManual) {
     steps.push({
       text: "start Caddy yourself, so it reads devsite's files",
       details: [handedDetail("start")],
+      repair: "start",
       handedToUser: `make Caddy's admin API answer on ${adminBase()}`,
     });
   } else if (repairs.has("start")) {
@@ -742,6 +744,7 @@ function planSteps(p: StepPlan, ctx: CliContext): Step[] {
       steps.push({
         text: "reload Caddy yourself, so it reads the files written above",
         details: [handedDetail("reload"), ...p.dropped],
+        repair: "load",
         handedToUser: reload,
       });
     } else if (asRoot) {
@@ -1394,7 +1397,7 @@ async function runInit(
     return 1;
   }
   const settings = read.settings;
-  const runManual = settings.caddy.run === "manual" ? settingsPath(ctx) : null;
+  const runManual = settings.caddy.run === "manual";
   const install = findCaddy(settings, ctx);
   if (install.kind === "unknown") {
     ctx.stderr.write(
@@ -1414,7 +1417,7 @@ async function runInit(
         ? `devsite cannot read Caddy's storage (${storage.source})`
         : install.user === "root"
           ? "init --ca imports only into a Caddy that runs as you; this one runs as root"
-          : install.running !== null && install.manager !== "brew services" && runManual === null
+          : install.running !== null && install.manager !== "brew services" && !runManual
             ? `Caddy runs under ${install.manager}, which init cannot restart: stop Caddy, run init --ca - again, then start Caddy; or set caddy.run to "manual" in ${settingsPath(ctx)} to restart Caddy yourself`
             : null;
     if (storage.root === null || refusal !== null) {
@@ -1662,10 +1665,24 @@ async function runInit(
     ...dnsAfter.checks,
   ];
   // A check the run just tried to fix points at that step: its fix line would send the user back to this same run. A manual step that failed stopped the run, so one that is still red was skipped and keeps its fix.
+  // A check that waits on a step handed to the user reports that step: a green one reads the config Caddy had before the run.
   const ran = new Map(
-    steps.flatMap((s) => (s.repair && !s.manual ? [[s.repair, s.text] as const] : [])),
+    steps.flatMap((s) =>
+      s.repair && !s.manual && s.handedToUser === undefined ? [[s.repair, s.text] as const] : [],
+    ),
+  );
+  const handedStepOf = new Map(
+    steps.flatMap((s, i) =>
+      s.repair && s.handedToUser !== undefined ? [[s.repair, i + 1] as const] : [],
+    ),
   );
   const stillRed = checksAfter.map((r): Result => {
+    const waitsOn = r.repair ? handedStepOf.get(r.repair) : undefined;
+    if (waitsOn !== undefined) {
+      return r.state === "red"
+        ? { ...r, fix: `do step ${waitsOn} below` }
+        : { state: "skipped", label: r.label, detail: `waits on step ${waitsOn} below` };
+    }
     const step = r.state === "red" && r.repair ? ran.get(r.repair) : undefined;
     if (r.state !== "red" || step === undefined) return r;
     return {
@@ -1674,6 +1691,7 @@ async function runInit(
     };
   });
   printSection("Checks after this run", stillRed, paint, ctx);
+  printNextSteps(steps, paint, ctx);
   ctx.stdout.write(jsonHelp);
   if (steps.some((s) => s.repair === "trust") || caImport?.replaces) {
     const phoneRoot = join(supportDir(ctx.env), "caddy-root.crt");
@@ -1685,8 +1703,15 @@ async function runInit(
         : await caRootFile({ ...storageAfter, root: null }, phoneRoot);
     printPhoneSteps(caRoot, ctx);
   }
-  if (stillRed.every((r) => r.state !== "red")) {
+  if (
+    steps.every((s) => s.handedToUser === undefined) &&
+    stillRed.every((r) => r.state !== "red")
+  ) {
     ctx.stdout.write("\nFrom now on, run `bun dev` in any project; it needs no sudo.\n");
   }
-  return 0;
+  // A script that runs init sees the failure while a red check waits on the user.
+  const waitsOnUser = stillRed.some(
+    (r) => r.state === "red" && r.repair && handedStepOf.has(r.repair),
+  );
+  return waitsOnUser ? 1 : 0;
 }

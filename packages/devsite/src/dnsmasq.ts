@@ -7,7 +7,7 @@ import { brewPrefix } from "./install";
 import { exec, type RootCommand, xml } from "./io";
 import type { PeerState } from "./node-api";
 import { systemPath } from "./paths";
-import { type Settings, settingsPath } from "./settings";
+import { manualNote, type Settings } from "./settings";
 import {
   readSplitDns,
   routeAnswers,
@@ -212,7 +212,7 @@ function macAnswer(ctx: CliContext): string | null {
 
 const changed = (f: DnsFile) => f.current !== f.next;
 
-function answerCheck(d: Dnsmasq, answer: string | null, manual: string | null): Result {
+function answerCheck(d: Dnsmasq, answer: string | null, manual: boolean): Result {
   const label = `dnsmasq on the Tailscale IP (${d.ip}) answers .internal with it`;
   if (answer === d.ip) return { state: "green", label };
   const heard = answer === null ? "no answer" : `answers ${answer}`;
@@ -225,12 +225,12 @@ function answerCheck(d: Dnsmasq, answer: string | null, manual: string | null): 
       fix: `if it is your own dnsmasq, make it answer \`address=/internal/${d.ip}\`, or stop it listening on ${d.ip}`,
     };
   }
-  if (manual !== null) {
+  if (manual) {
     return {
       state: "red",
       label,
       detail: heard,
-      fix: `make a DNS server on ${d.ip}:53 answer .internal with ${d.ip}: dnsmasq.run is manual in ${manual}, so init runs no dnsmasq`,
+      fix: `make a DNS server on ${d.ip}:53 answer .internal with ${d.ip}; ${manualNote("dnsmasq.run")}, so init runs no dnsmasq`,
     };
   }
   if (d.binary === null) {
@@ -307,7 +307,7 @@ export function probeDnsmasq(
     return { tailscale, dnsmasq: null, checks };
   }
   const dnsmasq = findDnsmasq(tailscale.ip, ctx);
-  const manual = settings.dnsmasq.run === "manual" ? settingsPath(ctx) : null;
+  const manual = settings.dnsmasq.run === "manual";
   const heard = digAnswer(dnsmasq.ip, ctx);
   const answer = answerCheck(dnsmasq, heard, manual);
   return {

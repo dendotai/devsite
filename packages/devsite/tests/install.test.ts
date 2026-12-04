@@ -374,10 +374,21 @@ test("caddy.run manual: init writes the files, does not reload, and prints the r
   expect(r.stdout).toContain(
     "caddy.run is manual in your devsite settings, so init does not reload it",
   );
-  expect(r.stdout).toContain(
-    "drops the route for api.example.internal, added at runtime by another tool",
+  const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
+  expect(after).toContain(
+    "– Caddy has devsite's route for *.internal and *.localhost — waits on step 2 below",
   );
-  expect(r.stdout).toContain(`\n  caddy reload --config ${m.caddyfile} --adapter caddyfile\n`);
+  expect(after).not.toContain("✓ Caddy has devsite's route");
+  const next = after.slice(after.indexOf("\nNext steps\n"));
+  expect(next).toStartWith(
+    "\nNext steps\n  Step 2 of 2: reload Caddy yourself, so it reads the files written above\n",
+  );
+  expect(next.indexOf("drops the route for api.example.internal")).toBeGreaterThan(0);
+  expect(next.indexOf("drops the route for api.example.internal")).toBeLessThan(
+    next.indexOf(`\n     caddy reload --config ${m.caddyfile} --adapter caddyfile\n`),
+  );
+  expect(r.stdout).not.toContain("\nStep 2 of 2:");
+  expect(r.stdout).not.toContain("From now on");
   expect(r.ran.filter((c) => c.startsWith("caddy ") && !c.startsWith("caddy adapt "))).toEqual([]);
   expect(readFileSync(join(m.dir, "devsite.d", "node.caddy"), "utf8")).toContain(
     "*.internal, *.localhost {",
@@ -406,7 +417,7 @@ test("the old caddy.reload key stops init and doctor with the known keys", async
   }
 });
 
-test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services and hands the start to you; doctor names the setting", async () => {
+test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services, hands the start to you, and fails; doctor names the setting", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const settings = { caddy: { run: "manual" } };
   const r = await devsite(["init"], { caddyfile: m.caddyfile, settings });
@@ -416,12 +427,18 @@ test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services 
   expect(r.stdout).toContain(
     "caddy.run is manual in your devsite settings, so init does not start it",
   );
-  expect(r.stdout).toContain("\n  make Caddy's admin API answer on http://127.0.0.1:");
-  expect(r.status).toBe(0);
+  expect(r.stdout).not.toContain("\nStep 1 of 1:");
+  const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
+  expect(after).toContain("✗ Caddy's admin API answers — no answer\n      fix: do step 1 below\n");
+  expect(after).toContain(
+    "\nNext steps\n  Step 1 of 1: start Caddy yourself, so it reads devsite's files\n",
+  );
+  expect(after).toContain("\n     make Caddy's admin API answer on http://127.0.0.1:");
+  expect(r.status).toBe(1);
 
   const d = await devsite(["doctor"], { caddyfile: m.caddyfile, settings });
   expect(d.stdout).toMatch(
-    /fix: start Caddy the way you run it, so its admin API answers on http:\/\/127\.0\.0\.1:\d+: caddy\.run is manual in .+config\.json, so init does not start Caddy/,
+    /fix: start Caddy the way you run it, with its admin API on http:\/\/127\.0\.0\.1:\d+; caddy\.run is manual in your devsite settings, so init does not start Caddy\n/,
   );
   expect(d.stdout).not.toContain("fix: run `bunx devsite init`\n");
   expect(d.status).toBe(1);

@@ -614,8 +614,16 @@ test("uninstall hands the reload to the user when caddy.run is manual", async ()
   caddyRuns(mac);
   const r = await uninstall(mac);
   expect(r.status).toBe(0);
-  expect(r.stdout).toContain("reload Caddy yourself, so it stops serving devsite's route");
-  expect(r.stdout).toContain(`caddy reload --config ${mac.caddy.caddyfile} --adapter caddyfile`);
+  expect(r.stdout).toContain(
+    "\nNext steps\n  Step 3 of 3: reload Caddy yourself, so it stops serving devsite's route\n     caddy.run is manual in your devsite settings, so uninstall does not reload it\n",
+  );
+  expect(r.stdout).toContain(
+    `\n     caddy reload --config ${mac.caddy.caddyfile} --adapter caddyfile\n`,
+  );
+  expect(r.stdout).toContain(
+    "Do the next steps above to remove devsite's part of your Caddy config.",
+  );
+  expect(r.stdout).not.toContain("devsite's part of your Caddy config is removed.");
   expect(r.calls.some((c) => c.cmd === "caddy")).toBe(false);
   expect(caddyText(mac)).toBe("");
 });

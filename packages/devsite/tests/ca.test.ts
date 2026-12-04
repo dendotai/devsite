@@ -344,7 +344,7 @@ test("init --ca - with caddy.run manual: imports the root, runs no brew services
     "caddy.run is manual in your devsite settings, so init does not restart it",
   );
   expect(r.stdout).toContain(
-    "\n  restart Caddy: a reload keeps serving the certificates Caddy holds in memory\n",
+    "\n     restart Caddy: a reload keeps serving the certificates Caddy holds in memory\n",
   );
   expect(r.status).toBe(0);
 });
