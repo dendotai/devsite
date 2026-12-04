@@ -220,11 +220,16 @@ const CADDY_QUESTION = "Remove devsite's part of your Caddy config? [Y/n]";
 // Enter takes each question's default.
 const ENTERS = ["\r", "\r", "\r", "\r", "\r"];
 
-test("uninstall prints its plan, and one y stops the node and removes devsite's own files", async () => {
+test("uninstall prints its plan, and one y stops the node, removes devsite's files and dnsmasq in one sudo call, deletes the secret last, and links the Trust credentials page", async () => {
   const mac = devsiteMac();
   const env = { DEVSITE_USER_HOME: mac.home };
-  const r = await uninstall(mac);
+  const api = fakeSplitDnsApi(null);
+  const r = await uninstall(mac, { api });
   expect(r.status).toBe(0);
+  // The route names no Mac, and this Mac trusts no CA.
+  expect(r.stdout).not.toContain(ROUTE_QUESTION);
+  expect(r.stdout).not.toContain(TRUST_QUESTION);
+  expect(r.stdout).toContain(TRUST_CREDENTIALS_URL);
   const plan = r.stdout.slice(0, r.stdout.indexOf("Remove devsite from this Mac?"));
   expect(plan).toContain("Step 1 of 4: stop the node, unregister it, and remove devsite.app");
   expect(plan).toContain("Step 2 of 4: remove devsite's files in your home folder");
@@ -242,11 +247,6 @@ test("uninstall prints its plan, and one y stops the node and removes devsite's 
     false,
   );
   expect(r.stdout).toContain("devsite's own files are removed from this Mac.");
-});
-
-test("uninstall stops devsite's dnsmasq and removes its root files in one sudo call", async () => {
-  const mac = devsiteMac();
-  const r = await uninstall(mac);
   expect(r.calls.filter((c) => c.cmd === "sudo")).toHaveLength(1);
   const script = sudoScript(r.calls) ?? "";
   const root = join(mac.system, "Library");
@@ -254,19 +254,6 @@ test("uninstall stops devsite's dnsmasq and removes its root files in one sudo c
   expect(script).toContain(`rm -f ${join(root, "LaunchDaemons", "ai.den.devsite.dnsmasq.plist")}`);
   expect(script).toContain(`rm -rf '${join(root, "Application Support", "devsite")}'`);
   expect(script.indexOf("bootout")).toBeLessThan(script.indexOf("rm -f"));
-});
-
-test("uninstall removes the root files of a dnsmasq launchd has not loaded, with no bootout", async () => {
-  const mac = devsiteMac({ dnsmasqLoaded: false });
-  const r = await uninstall(mac);
-  expect(r.status).toBe(0);
-  expect(sudoScript(r.calls)).not.toContain("bootout");
-  expect(sudoScript(r.calls)).toContain("rm -f");
-});
-
-test("uninstall deletes the Tailscale secret as its last step, after the sudo call", async () => {
-  const mac = devsiteMac();
-  const r = await uninstall(mac);
   const commands = r.calls.map(line);
   const deleted = commands.indexOf(
     "security delete-generic-password -s devsite -a tailscale-oauth-client-secret",
@@ -276,6 +263,16 @@ test("uninstall deletes the Tailscale secret as its last step, after the sudo ca
   const after = r.calls.slice(deleted + 1).filter((c) => !["security", "diff"].includes(c.cmd));
   expect(after).toEqual([]);
   expect(mac.secret).toBe(false);
+  expect(api.state.reads).toBe(1);
+  expect(api.state.clears).toBe(0);
+});
+
+test("uninstall removes the root files of a dnsmasq launchd has not loaded, with no bootout", async () => {
+  const mac = devsiteMac({ dnsmasqLoaded: false });
+  const r = await uninstall(mac);
+  expect(r.status).toBe(0);
+  expect(sudoScript(r.calls)).not.toContain("bootout");
+  expect(sudoScript(r.calls)).toContain("rm -f");
 });
 
 test("uninstall on a Mac with only the node's files runs no sudo", async () => {
@@ -647,7 +644,7 @@ async function macsWithRoute(route: Route, otherMac: boolean) {
   return { api, node: here };
 }
 
-test("uninstall on the last Mac asks before it deletes the split DNS route, and a y clears it with the stored secret", async () => {
+test("uninstall on the last Mac asks before it deletes the split DNS route, and on a y devsite.app deletes it before the steps remove devsite.app and the secret, with no read of the secret", async () => {
   const mac = devsiteMac();
   const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
   const r = await uninstall(mac, { node, api });
@@ -658,13 +655,6 @@ test("uninstall on the last Mac asks before it deletes the split DNS route, and 
   expect(api.state.clears).toBe(1);
   expect(r.stdout).toContain("The internal split DNS route is deleted.");
   expect(mac.secret).toBe(false);
-});
-
-test("devsite.app deletes the route after the y to the plan and before the steps remove devsite.app and the secret, with no read of the secret", async () => {
-  const mac = devsiteMac();
-  const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
-  const r = await uninstall(mac, { node, api });
-  expect(r.status).toBe(0);
   const plan = r.stdout.indexOf("Remove devsite from this Mac?");
   const question = r.stdout.indexOf(ROUTE_QUESTION);
   expect(question).toBeGreaterThan(plan);
@@ -679,7 +669,6 @@ test("devsite.app deletes the route after the y to the plan and before the steps
     ran.findIndex((c) => c.startsWith("security delete-generic-password")),
   );
   expect(ran.filter((c) => c.includes("find-generic-password") && c.includes("-w"))).toEqual([]);
-  expect(api.state.clears).toBe(1);
 });
 
 test("a secret stored before devsite.app stored it: uninstall reads it through security and deletes the route itself", async () => {
@@ -724,15 +713,6 @@ test("uninstall leaves the split DNS route to the takeover and asks nothing when
   expect(api.state.clears).toBe(0);
 });
 
-test("uninstall asks nothing about a split DNS route that names no Mac", async () => {
-  const mac = devsiteMac();
-  const { api, node } = await macsWithRoute(null, false);
-  const r = await uninstall(mac, { node, api });
-  expect(r.status).toBe(0);
-  expect(r.stdout).not.toContain(ROUTE_QUESTION);
-  expect(api.state.clears).toBe(0);
-});
-
 test("uninstall says it leaves the route when Tailscale's API gives no answer, and names the admin console", async () => {
   const mac = devsiteMac();
   const { api, node } = await macsWithRoute([THIS_MAC.ip], false);
@@ -746,11 +726,7 @@ test("uninstall says it leaves the route when Tailscale's API gives no answer, a
   expect(r.stdout).toContain("https://login.tailscale.com/admin/dns");
 });
 
-test("uninstall prints the Trust credentials page link for the OAuth client it cannot delete", async () => {
-  const mac = devsiteMac();
-  const r = await uninstall(mac);
-  expect(r.status).toBe(0);
-  expect(r.stdout).toContain(TRUST_CREDENTIALS_URL);
+test("uninstall with no stored secret prints no Trust credentials page link", async () => {
   const none = devsiteMac({ secret: false });
   expect((await uninstall(none)).stdout).not.toContain(TRUST_CREDENTIALS_URL);
 });
@@ -774,12 +750,6 @@ test("uninstall answered y at the CA question runs caddy untrust with sudo on th
   expect(sudoScripts(r.calls)).toEqual([`caddy untrust --cert ${root}`]);
   expect(existsSync(root)).toBe(true);
   expect(r.stdout).toContain("This Mac no longer trusts Caddy's local CA.");
-});
-
-test("uninstall asks nothing about a CA this Mac does not trust", async () => {
-  const mac = devsiteMac();
-  const r = await uninstall(mac);
-  expect(r.stdout).not.toContain(TRUST_QUESTION);
 });
 
 const BREW_QUESTIONS = [

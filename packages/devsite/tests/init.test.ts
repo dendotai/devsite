@@ -143,7 +143,7 @@ test("a set-up Mac: no prompt, no sudo, no reload, nothing written, exit 0", asy
   expect(r.status).toBe(0);
 });
 
-test("a changed route file with Caddy running: write it and load the config, no sudo", async () => {
+test("a changed route file with Caddy running: write it and load the config, no sudo, no phone steps, and prints the bun dev line", async () => {
   await mockAdmin([nodeRoute()]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const r = await init(m.caddyfile);
@@ -155,6 +155,8 @@ test("a changed route file with Caddy running: write it and load the config, no 
   expect(readFileSync(join(m.dir, "devsite.d", "node.caddy"), "utf8")).toContain(
     "reverse_proxy 127.0.0.1:47380",
   );
+  expect(r.stdout).not.toContain("Manual, per-device");
+  expect(r.stdout).toContain("From now on, run `bun dev` in any project; it needs no sudo.");
   expect(r.status).toBe(0);
 });
 
@@ -180,7 +182,7 @@ test("a macOS firewall that blocks the node's runtime: one step unblocks it in t
   expect(r.status).toBe(0);
 });
 
-test("an untrusted CA: one step, one sudo call, no write and no reload", async () => {
+test("an untrusted CA: one step, one sudo call, no write and no reload; the check still red after it names that step, and the phone steps show with no bun dev line", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, { answers: { trusted: false } });
@@ -190,35 +192,14 @@ test("an untrusted CA: one step, one sudo call, no write and no reload", async (
   ]);
   expect(r.acted.filter((c) => c.startsWith("caddy") || c.startsWith("brew"))).toEqual([]);
   expect(r.status).toBe(0);
-});
-
-test("a check still red after the step that fixes it ran: its fix names that step, not init", async () => {
-  await mockAdmin([nodeRoute()]);
-  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
-  const r = await init(m.caddyfile, { answers: { trusted: false } });
   const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
   expect(after).toContain(
     '      fix: read the output of the step "trust Caddy\'s local CA" above: it ran and this is still red',
   );
   expect(after).not.toContain("fix: run `bunx devsite init`");
-});
-
-test("a run that trusts the CA shows the phone steps; a red check left keeps the bun dev line out", async () => {
-  await mockAdmin([nodeRoute()]);
-  const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
-  const r = await init(m.caddyfile, { answers: { trusted: false } });
   expect(r.stdout).toContain("install and trust the CA root");
   expect(r.stdout).toContain("(iOS: install the profile, then turn it on in Settings");
   expect(r.stdout).not.toContain("bun dev");
-});
-
-test("a run that does not touch the CA: no phone steps, and all green gives the bun dev line", async () => {
-  await mockAdmin([nodeRoute()]);
-  const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
-  const r = await init(m.caddyfile);
-  expect(r.stdout).not.toContain("Manual, per-device");
-  expect(r.stdout).toContain("From now on, run `bun dev` in any project; it needs no sudo.");
-  expect(r.status).toBe(0);
 });
 
 test("the write step points at the diff in the plan only, not while it runs", async () => {

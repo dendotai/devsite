@@ -175,7 +175,7 @@ test("init --ca - over a different root: names what it replaces, asks, and n cha
   expect(r.status).toBe(1);
 });
 
-test("init --ca - over a different root, y: replaces it, deletes what the old root signed, and restarts Caddy", async () => {
+test("init --ca - over a different root, y: replaces it, deletes what the old root signed, and restarts Caddy; doctor's certificate checks then pass against the imported root", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   caddyHasServed(m);
@@ -190,6 +190,9 @@ test("init --ca - over a different root, y: replaces it, deletes what the old ro
   expect(existsSync(join(m.storage, "certificates", "local"))).toBe(false);
   expect(r.acted).toContain("brew services restart caddy");
   expect(r.status).toBe(0);
+  const d = await devsite(["doctor"], m);
+  expect(d.stdout).toContain("✓ the served certificate chains to the CA in Caddy's storage");
+  expect(d.stdout).toContain("✓ that CA is trusted in the keychain");
 });
 
 test("init --ca - with an untrusted imported root: trusts it after Caddy restarts", async () => {
@@ -252,19 +255,6 @@ test("init --ca with a value other than -: exit 1", async () => {
   const r = await devsite(["init", "--ca", "root.pem"], m, { terminal: null });
   expect(r.stderr).toContain("--ca takes only -, which reads the CA root from standard input");
   expect(r.status).toBe(1);
-});
-
-test("after an import, doctor's certificate checks pass against the imported root", async () => {
-  await mockAdmin([nodeRoute()]);
-  const m = setUpMachine({ caddyfile: USER_CADDYFILE });
-  caddyHasServed(m);
-  await devsite(["init", "--ca", "-"], m, {
-    stdin: importText(),
-    answers: { brewServices: true },
-  });
-  const r = await devsite(["doctor"], m);
-  expect(r.stdout).toContain("✓ the served certificate chains to the CA in Caddy's storage");
-  expect(r.stdout).toContain("✓ that CA is trusted in the keychain");
 });
 
 test("init --ca - with no terminal to ask on: refuses the replace, nothing changed", async () => {
