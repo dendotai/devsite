@@ -20,6 +20,7 @@ import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
 import { SECRET_COMMENT } from "../src/keychain";
 import { run } from "../src/run";
+import { runningCaddy } from "./machine";
 import { testNodeProgram } from "./node-helpers";
 
 export function sink() {
@@ -82,21 +83,25 @@ export function writeApp(app: string, version: string, node = testNodeProgram())
 export function makeIo(opts: IoOpts = {}) {
   const stdout = sink();
   const stderr = sink();
+  const env: CliContext["env"] = {
+    DEVSITE_BREW_PREFIX: dirname(dirname(opts.caddyfile ?? scratchCaddyfile())),
+    DEVSITE_USER_HOME: opts.home ?? process.env.DEVSITE_USER_HOME,
+    DEVSITE_RELEASE_URL: process.env.DEVSITE_RELEASE_URL,
+    // The root-owned paths (devsite's dnsmasq files, /Applications) point at a scratch dir, so no run reads this Mac's real /Library or apps.
+    DEVSITE_SYSTEM_ROOT: makeSystemRoot(),
+    ...opts.env,
+  };
   const ctx: CliContext = {
     stdout,
     stderr,
     stdin: opts.stdin ?? fakeStdin("", false),
     terminal: () => opts.terminal ?? null,
     cwd: opts.cwd ?? makeEmptyRepo(),
-    env: {
-      DEVSITE_BREW_PREFIX: dirname(dirname(opts.caddyfile ?? scratchCaddyfile())),
-      DEVSITE_USER_HOME: opts.home ?? process.env.DEVSITE_USER_HOME,
-      DEVSITE_RELEASE_URL: process.env.DEVSITE_RELEASE_URL,
-      // The root-owned paths (devsite's dnsmasq files, /Applications) point at a scratch dir, so no run reads this Mac's real /Library or apps.
-      DEVSITE_SYSTEM_ROOT: makeSystemRoot(),
-      ...opts.env,
-    },
-    runCommand: signedApps(opts.runCommand ?? quietRunner().runCommand, opts.signed),
+    env,
+    runCommand: runningCaddy(
+      signedApps(opts.runCommand ?? quietRunner().runCommand, opts.signed),
+      env,
+    ),
   };
   const root = ctx.env.DEVSITE_SYSTEM_ROOT as string;
   if (opts.app !== false && !existsSync(join(root, "Applications", "devsite.app"))) makeApp(root);
@@ -186,7 +191,7 @@ export async function runAndRecordScenario(argv: string[], ctx: CliContext): Pro
       "```",
       "",
     ].join("\n");
-    appendFileSync(out, readablePaths(text));
+    appendFileSync(out, readablePaths(adminAsCaddyDefault(text)));
   }
   return status;
 }
@@ -209,6 +214,17 @@ function currentTest(): string | undefined {
     return `${basename(file)}: ${title}`;
   }
   return undefined;
+}
+
+// The admin API a test points at (a mock's port, or setup.ts's closed one) reads as the address Caddy's admin API takes by default.
+function adminAsCaddyDefault(text: string): string {
+  const admin = process.env.DEVSITE_CADDY_ADMIN;
+  return admin === undefined
+    ? text
+    : text.replace(
+        new RegExp(`${admin.replaceAll(".", "\\.")}(?!\\d)`, "g"),
+        "http://localhost:2019",
+      );
 }
 
 // Scratch dirs read as the Mac paths they stand for.

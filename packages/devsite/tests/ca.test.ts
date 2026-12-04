@@ -18,6 +18,7 @@ import {
   mockAdmin,
   nodeRoute,
   pki,
+  servedWhileUp,
   setUpMachine,
   snapshot,
   USER_CADDYFILE,
@@ -71,7 +72,7 @@ function runner(m: Machine, a: Answers = {}) {
       return { stdout: JSON.stringify([{ name: "caddy", pid: a.brewServices ? 774 : null }]) };
     }
     if (c.cmd === "openssl" && c.args[0] === "s_client")
-      return { stdout: a.served ?? servedNow(m) };
+      return servedWhileUp(a.served ?? servedNow(m));
     if (c.cmd === "security") return { status: a.trusted === false && !trustRan ? 1 : 0 };
     if (/(?:^|\/)tailscale$/i.test(c.cmd)) return MISSING;
     if (c.cmd === "caddy" && c.args[0] === "adapt") {

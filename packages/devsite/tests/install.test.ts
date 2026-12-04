@@ -17,6 +17,7 @@ import {
   mockAdmin,
   nodeRoute,
   pki,
+  servedWhileUp,
   setUpMachine,
   staleRoute,
   USER_CADDYFILE,
@@ -34,11 +35,19 @@ type Answers = {
   brewPrefix?: string | null;
   brewServicePid?: number;
   trusted?: boolean;
+  // What the one sudo call brings up.
+  onSudo?: () => void;
 };
 
 function runner(a: Answers = {}) {
   return scriptedRunner((c: CommandCall) => {
     if (c.cmd === "diff") return processRunner(c.cmd, c.args, { capture: c.capture });
+    // ps shows the environment of the user's own processes only, so of a Caddy that runs as root, none.
+    if (c.cmd === "ps" && c.args[0] === "-E") {
+      const p = a.caddy;
+      const home = process.env.DEVSITE_USER_HOME;
+      return { stdout: p && p.user !== "root" ? `${p.args} HOME=${home}\n` : "" };
+    }
     if (c.cmd === "ps") {
       const p = a.caddy;
       return {
@@ -55,11 +64,12 @@ function runner(a: Answers = {}) {
         stdout: JSON.stringify([{ name: "caddy", pid: a.brewServicePid ?? null, log_path: null }]),
       };
     }
-    if (c.cmd === "openssl") return { stdout: pki.served };
+    if (c.cmd === "openssl") return servedWhileUp(pki.served);
     if (c.cmd === "security") return { status: a.trusted === false ? 1 : 0 };
     if (c.cmd === "caddy" && c.args[0] === "adapt") {
       return processRunner(c.cmd, c.args, { capture: c.capture });
     }
+    if (c.cmd === "sudo") a.onSudo?.();
     return {};
   });
 }
@@ -102,19 +112,27 @@ async function devsite(
 
 // --- the Homebrew prefix comes from `brew --prefix` ---
 
-for (const prefix of ["/opt/homebrew", "/usr/local"]) {
-  test(`brew --prefix ${prefix}: doctor reads Caddy's paths under it`, async () => {
-    const r = await devsite(["doctor"], {
-      noPrefixOverride: true,
-      answers: { brewPrefix: prefix },
-    });
-    expect(r.ran).toContain("brew --prefix");
-    expect(r.stdout).toContain(`Caddy: Homebrew at ${prefix}`);
-    expect(r.stdout).toContain(`Caddy config: ${prefix}/etc/Caddyfile (Homebrew's default)`);
-    expect(r.stdout).toContain(`devsite's Caddy config: ${prefix}/etc/devsite.d`);
-    expect(r.stdout).toContain(`Caddy log: ${prefix}/var/log/caddy.log`);
-  });
+function expectPathsUnder(stdout: string, prefix: string) {
+  expect(stdout).toContain(`Caddy: Homebrew at ${prefix}`);
+  expect(stdout).toContain(`Caddy config: ${prefix}/etc/Caddyfile (Homebrew's default)`);
+  expect(stdout).toContain(`devsite's Caddy config: ${prefix}/etc/devsite.d`);
+  expect(stdout).toContain(`Caddy log: ${prefix}/var/log/caddy.log`);
 }
+
+// One test per prefix, each titled with its prefix as a literal: the scenario record reads a title from the source.
+test("brew --prefix /opt/homebrew: doctor reads Caddy's paths under it", async () => {
+  const brewPrefix = "/opt/homebrew";
+  const r = await devsite(["doctor"], { noPrefixOverride: true, answers: { brewPrefix } });
+  expect(r.ran).toContain("brew --prefix");
+  expectPathsUnder(r.stdout, brewPrefix);
+});
+
+test("brew --prefix /usr/local: doctor reads Caddy's paths under it", async () => {
+  const brewPrefix = "/usr/local";
+  const r = await devsite(["doctor"], { noPrefixOverride: true, answers: { brewPrefix } });
+  expect(r.ran).toContain("brew --prefix");
+  expectPathsUnder(r.stdout, brewPrefix);
+});
 
 // --- a running Caddy keeps its config and its service manager ---
 
@@ -202,11 +220,29 @@ test("a root Caddy: write, reload, and trust run in exactly one sudo call", asyn
 
 test("caddy.user root with Caddy stopped: start, wait for the admin API, and trust in one sudo call", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE, root: null });
+  const answers: Answers = {};
+  // The sudo call starts Caddy as root, which makes its CA in the pinned storage.
+  answers.onSudo = () => {
+    answers.caddy = {
+      user: "root",
+      args: `${m.prefix}/opt/caddy/bin/caddy run --config ${m.caddyfile}`,
+    };
+    answers.brewServicePid = 774;
+    mkdirSync(join(m.storage, "pki", "authorities", "local"), { recursive: true });
+    writeFileSync(join(m.storage, "pki", "authorities", "local", "root.crt"), pki.root);
+    void mockAdmin([nodeRoute()]);
+  };
   const r = await devsite(["init"], {
     caddyfile: m.caddyfile,
+    answers,
     settings: { caddy: { user: "root" } },
   });
   expect(r.stdout).toContain("start Caddy as root  [sudo]");
+  const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
+  expect(after).toContain("✓ Caddy's admin API answers");
+  expect(after).toContain(
+    `✓ that CA is trusted in the keychain — ${join(m.storage, "pki", "authorities", "local", "root.crt")}`,
+  );
   expect(r.sudo).toHaveLength(1);
   expect(r.sudo[0]).toContain('If you run Caddy another way, set caddy.run to "manual" in ');
   expect(r.sudo[0]).toContain("sh -c brew services start caddy && sh -c 'i=0; until curl");
