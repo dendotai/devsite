@@ -1,5 +1,5 @@
 /**
- * devsite ca export — prints this Mac's CA root certificate and key, for the user to pipe into a secret store; writes no file.
+ * devsite ca export — prints this machine's CA root certificate and key, for the user to pipe into a secret store; writes no file.
  */
 import { readCaRoot } from "../ca";
 import { type CliContext, processContext } from "../context";
@@ -18,7 +18,7 @@ export async function caExport(ctx: CliContext = processContext()): Promise<numb
   const install = findCaddy(read.settings, ctx);
   if (install.kind === "unknown") {
     ctx.stderr.write(
-      `This Mac's Caddy is an install devsite does not know: ${install.why}.\nTo use it anyway, ${unknownFix(ctx)}.\n`,
+      `This machine's Caddy is an install devsite does not know: ${install.why}.\nTo use it anyway, ${unknownFix(ctx)}.\n`,
     );
     return 1;
   }

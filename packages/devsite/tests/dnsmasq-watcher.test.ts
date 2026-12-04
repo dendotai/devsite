@@ -1,4 +1,4 @@
-// devsite's root dnsmasq watcher (#75): the script runs under zsh with a fake scutil that plays a scripted notification sequence, a fake ifconfig that shows the Mac's addresses at that moment, and a fake dnsmasq that logs each start and stop. Each test reads that log and the watcher's exit code.
+// devsite's root dnsmasq watcher (#75): the script runs under zsh with a fake scutil that plays a scripted notification sequence, a fake ifconfig that shows the machine's addresses at that moment, and a fake dnsmasq that logs each start and stop. Each test reads that log and the watcher's exit code.
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ const LAN = "\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1.255";
 // In 100.0.0.0/8 but outside Tailscale's 100.64.0.0/10.
 const OTHER_100 = "\tinet 100.20.1.2 netmask 0xffffff00";
 
-// up / down / other: the Mac's addresses from then on; event: scutil prints a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst. The watcher looks once per settled burst, so a test waits on that look, not on a time a loaded machine can miss.
+// up / down / other: the machine's addresses from then on; event: scutil prints a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst. The watcher looks once per settled burst, so a test waits on that look, not on a time a loaded machine can miss.
 type Step = "up" | "down" | "other" | "event" | "settled" | number;
 
 // Before the steps, scutil waits for the watcher's first look. After them it logs "end" and exits, as a lost scutil would; FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it.

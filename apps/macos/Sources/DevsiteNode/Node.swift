@@ -1,4 +1,4 @@
-// The node (ADR 0005, ADR 0006): the devsite server that stays on, one per Mac. Caddy proxies every `*.internal` and `*.localhost` request here, and the node sends it to the project's dev server, relays it to the Mac where the name is live, or answers the offline page; clients register projects through its API on the same port.
+// The node (ADR 0005, ADR 0006): the devsite server that stays on, one per machine. Caddy proxies every `*.internal` and `*.localhost` request here, and the node sends it to the project's dev server, relays it to the machine where the name is live, or answers the offline page; clients register projects through its API on the same port.
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -19,22 +19,22 @@ final class NodeCore: @unchecked Sendable {
     let loop: EventLoop
     let env: [String: String]
     let file: String
-    let mac: String
+    let machine: String
     var state: NodeState
     /// The port the loopback listener binds; it differs from the port asked for only when that is 0.
     var boundPort = 0
     let tailnetBox = NIOLockedValueBox<Tailnet?>(nil)
     let peerPorts: PeerPorts
     let caller: PeerCaller
-    let mainMac: MainMac
+    let mainMachine: MainMachine
     let relay: Relay
     let livePeers = NIOLockedValueBox<[String: (peer: Peer, until: Date)]>([:])
-    /// The listener for other Macs on each Tailscale IP, at the peer port or a fallback port.
+    /// The listener for other machines on each Tailscale IP, at the peer port or a fallback port.
     let listeners = NIOLockedValueBox<[String: PeerListener]>([:])
     /// A bind that fails is logged once per IP, as each refresh tries it again; the code stays for `GET /status`.
     let failedIps = NIOLockedValueBox<[String: String]>([:])
     let refreshing = NIOLockedValueBox(false)
-    /// Whether another Mac may hold a port other than the peer port for this node: true at the start, as an earlier run may have told one.
+    /// Whether another machine may hold a port other than the peer port for this node: true at the start, as an earlier run may have told one.
     let away = NIOLockedValueBox(true)
 
     init(loop: EventLoop, env: [String: String]) {
@@ -47,12 +47,12 @@ final class NodeCore: @unchecked Sendable {
         let saveLater = NIOLockedValueBox<(@Sendable () -> Void)?>(nil)
         caller = PeerCaller(loop: loop, ports: ports) { saveLater.withLockedValue { $0 }?() }
         let lastRead = tailnetBox
-        mainMac = MainMac(env: env, tailnet: { lastRead.withLockedValue { $0 } }, caller: caller)
+        mainMachine = MainMachine(env: env, tailnet: { lastRead.withLockedValue { $0 } }, caller: caller)
         relay = Relay(env: env)
         var name = [CChar](repeating: 0, count: 256)
         gethostname(&name, name.count)
         let host = name.withUnsafeBufferPointer { $0.baseAddress.flatMap(String.init(validatingCString:)) } ?? ""
-        mac = host.hasSuffix(".local") ? String(host.dropLast(".local".count)) : host
+        machine = host.hasSuffix(".local") ? String(host.dropLast(".local".count)) : host
         if removeUnused(&state) {
             save()
         }
@@ -97,11 +97,12 @@ final class NodeCore: @unchecked Sendable {
         folder == home || folder.hasPrefix("\(home)/") ? "~" + folder.dropFirst(home.count) : folder
     }
 
-    /// The newest run of a name, from this Mac's state or another Mac's node.
+    /// The newest run of a name, from this machine's state or another machine's node.
     func lastRun(_ name: String, others: [PeerRecord]) -> LastRun? {
         var newest = state.projects[name].map { here in
             LastRun(
-                project: here.project, folder: here.folder, mac: here.mac, live: here.live, lastUsed: here.lastUsed,
+                project: here.project, folder: here.folder, machine: here.machine, live: here.live,
+                lastUsed: here.lastUsed,
                 startLine: here.startCommand.map { startLine(of: $0, shown: shownFolder) },
             )
         }
@@ -111,7 +112,7 @@ final class NodeCore: @unchecked Sendable {
                 continue
             }
             newest = LastRun(
-                project: record.project.project ?? name, folder: record.project.folder, mac: record.peer.mac,
+                project: record.project.project ?? name, folder: record.project.folder, machine: record.peer.machine,
                 live: record.project.live, lastUsed: lastUsed, startLine: record.project.startLine,
             )
         }
@@ -168,12 +169,12 @@ public final class RunningNode: Sendable {
     /// The port the OS gave when the node asked for 0.
     public let port: Int
     let channel: Channel
-    let mainMac: MainMac
+    let mainMachine: MainMachine
 
-    init(port: Int, channel: Channel, mainMac: MainMac) {
+    init(port: Int, channel: Channel, mainMachine: MainMachine) {
         self.port = port
         self.channel = channel
-        self.mainMac = mainMac
+        self.mainMachine = mainMachine
     }
 
     /// Runs the main thread's run loop, where macOS posts sleep and wake, until SIGTERM or SIGINT: the node then tells the nodes that follow it that it is going, and the process ends.
@@ -187,7 +188,7 @@ public final class RunningNode: Sendable {
                     return first
                 }) else { return }
                 stopSleepListener()
-                let routeKeeper = self.mainMac
+                let routeKeeper = self.mainMachine
                 let done = DispatchSemaphore(value: 0)
                 Task {
                     await routeKeeper.close()
@@ -230,7 +231,7 @@ private func blocking<T: Sendable>(_ work: @escaping @Sendable () async -> T) ->
     return value
 }
 
-/// Loads the state, reads the tailnet, and listens on 127.0.0.1 at the port (0 takes one the OS gives) and on this Mac's Tailscale IPs at the peer port. Every Mac's node listens for the other nodes at one port, the loopback port; peerPort differs from it only in tests.
+/// Loads the state, reads the tailnet, and listens on 127.0.0.1 at the port (0 takes one the OS gives) and on this machine's Tailscale IPs at the peer port. Every machine's node listens for the other nodes at one port, the loopback port; peerPort differs from it only in tests.
 public func startNode(port: Int, peerPort: Int?, env: [String: String]) throws -> RunningNode {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     let core = NodeCore(loop: group.next(), env: env)
@@ -261,7 +262,7 @@ public func startNode(port: Int, peerPort: Int?, env: [String: String]) throws -
     try core.loop.submit { core.boundPort = bound }.wait()
     core.caller.peersAt = peerPort ?? bound
     blocking { await core.refresh() }
-    blocking { await core.mainMac.start() }
+    blocking { await core.mainMachine.start() }
     let every = Double(env["DEVSITE_TAILNET_REFRESH_MS"].flatMap(Int.init) ?? tailnetRefreshMilliseconds) / 1000
     Task {
         while true {
@@ -269,8 +270,8 @@ public func startNode(port: Int, peerPort: Int?, env: [String: String]) throws -
             await core.refresh()
         }
     }
-    listenForSleep(env: env, mainMac: core.mainMac)
-    return RunningNode(port: bound, channel: channel, mainMac: core.mainMac)
+    listenForSleep(env: env, mainMachine: core.mainMachine)
+    return RunningNode(port: bound, channel: channel, mainMachine: core.mainMachine)
 }
 
 /// The signal sources live as long as the process.

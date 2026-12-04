@@ -1,4 +1,4 @@
-// A Mac as init and doctor see it: a scratch Caddy dir, a test CA, a local mock of Caddy's admin API, and a real node in its own process.
+// A machine as init and doctor see it: a scratch Caddy dir, a test CA, a local mock of Caddy's admin API, and a real node in its own process.
 import { afterEach, beforeAll } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
@@ -21,7 +21,7 @@ import { startTestNode, type TestNode } from "./node-helpers";
 
 export const HOST = "web.internal";
 
-// The other CA comes with its key and its own served chain, so a test can import it as a second Mac's root.
+// The other CA comes with its key and its own served chain, so a test can import it as a second machine's root.
 export type Pki = {
   root: string;
   rootKey: string;
@@ -217,7 +217,7 @@ export function adminUp(): boolean {
 
 const BREW_CADDY_PID = 701;
 
-// A Mac whose Caddy admin API answers runs Caddy: where the test's runner shows no Caddy, ps shows Homebrew's Caddy as `brew services` runs it, as the user, with the environment its formula sets, and `brew services info` names its pid.
+// A machine whose Caddy admin API answers runs Caddy: where the test's runner shows no Caddy, ps shows Homebrew's Caddy as `brew services` runs it, as the user, with the environment its formula sets, and `brew services info` names its pid.
 export function runningCaddy(
   inner: CliContext["runCommand"],
   env: CliContext["env"],
@@ -379,7 +379,7 @@ export const USER_CADDYFILE = [
   "",
 ].join("\n");
 
-// The Caddyfile init writes on a Mac with no Caddyfile and Caddy's storage at STORAGE.
+// The Caddyfile init writes on a machine with no Caddyfile and Caddy's storage at STORAGE.
 export const SET_UP_CADDYFILE = [
   "{",
   "\t# Pin PKI storage so Caddy's local CA is the SAME no matter how Caddy runs",

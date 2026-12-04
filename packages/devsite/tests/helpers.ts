@@ -87,7 +87,7 @@ export function makeIo(opts: IoOpts = {}) {
     DEVSITE_BREW_PREFIX: dirname(dirname(opts.caddyfile ?? scratchCaddyfile())),
     DEVSITE_USER_HOME: opts.home ?? process.env.DEVSITE_USER_HOME,
     DEVSITE_RELEASE_URL: process.env.DEVSITE_RELEASE_URL,
-    // The root-owned paths (devsite's dnsmasq files, /Applications) point at a scratch dir, so no run reads this Mac's real /Library or apps.
+    // The root-owned paths (devsite's dnsmasq files, /Applications) point at a scratch dir, so no run reads this machine's real /Library or apps.
     DEVSITE_SYSTEM_ROOT: makeSystemRoot(),
     ...opts.env,
   };
@@ -140,7 +140,7 @@ export const MISSING: Partial<CommandResult> = {
   error: Object.assign(new Error("spawnSync ENOENT"), { code: "ENOENT" }),
 };
 
-// diff runs for real; every other command fails as if missing, so no test reads this Mac's processes, Homebrew, or Caddy.
+// diff runs for real; every other command fails as if missing, so no test reads this machine's processes, Homebrew, or Caddy.
 export function quietRunner(
   answer: (call: CommandCall) => Partial<CommandResult> | null = () => null,
 ) {
@@ -250,7 +250,7 @@ function adminAsCaddyDefault(text: string): string {
       );
 }
 
-// Scratch dirs read as the Mac paths they stand for.
+// Scratch dirs read as the machine paths they stand for.
 function readablePaths(text: string): string {
   const names: Record<string, string> = {
     prefix: "/opt/homebrew",

@@ -52,7 +52,7 @@ function adapt(page?: string): Config {
   return JSON.parse(r.stdout);
 }
 
-// The handlers of the last error route: the node did not answer, and the request went to no main Mac (tests/pass-to-main.test.ts).
+// The handlers of the last error route: the node did not answer, and the request went to no main machine (tests/pass-to-main.test.ts).
 const downHandlers = (c: Config) =>
   server(c).errors.routes[0]?.handle[0]?.routes[0]?.handle[0]?.routes.at(-1)?.handle[0]?.routes[0]
     ?.handle ?? [];
@@ -140,7 +140,7 @@ test("a page with a line equal to the heredoc marker is refused", () => {
 test("the JSON printed for a Caddy with no Caddyfile answers in one line of text, not the page", () => {
   const file = renderNodeRoute(null);
   expect(file).toContain(
-    '\t\trespond "devsite: the node does not answer — run bunx devsite doctor" 502',
+    '\t\trespond "devsite: the devsite node does not answer — run bunx devsite doctor" 502',
   );
   expect(file).toContain("\t\t\tConnection close");
   expect(file).not.toContain("<html");

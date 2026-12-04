@@ -1,9 +1,9 @@
-// The requests for a name not live on this Mac: each goes to the Mac where the name is live, through that Mac's Caddy (the relay).
+// The requests for a name not live on this machine: each goes to the machine where the name is live, through that machine's Caddy (the relay).
 import NIOCore
 import NIOHTTP1
 
 extension RequestHandler {
-    /// A name not live here: a relayed request is served from this Mac's projects only; any other goes to the Mac where the name is live, found before the request's body is read.
+    /// A name not live here: a relayed request is served from this machine's projects only; any other goes to the machine where the name is live, found before the request's body is read.
     func relay(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
         if head.headers.contains(name: relayedHeader) {
             return respondOffline(context: context, head: head, name: name, others: [])
@@ -56,7 +56,7 @@ extension RequestHandler {
         }
         start(exchange)
         resumeRead()
-        // Parts read while the Mac was looked for.
+        // Parts read while the machine was looked for.
         for part in held {
             switch part {
             case let .body(chunk): exchange.sendUp(.body(.byteBuffer(chunk)))

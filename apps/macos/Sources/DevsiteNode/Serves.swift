@@ -1,8 +1,8 @@
-// Whether this Mac can serve `.internal` names (#110): a Mac whose node answers but whose dnsmasq or Caddy does not would take every name down by taking the route.
+// Whether this machine can serve `.internal` names (#110): a machine whose node answers but whose dnsmasq or Caddy does not would take every name down by taking the route.
 import Foundation
 import NIOCore
 
-/// The name dnsmasq answers with this Mac's own IP, as `doctor` asks it (src/dnsmasq.ts).
+/// The name dnsmasq answers with this machine's own IP, as `doctor` asks it (src/dnsmasq.ts).
 private let probeName = "devsite-check.internal"
 private let dnsSeconds = 0.5
 private let caddySeconds = 0.5

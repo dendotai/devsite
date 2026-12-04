@@ -31,7 +31,7 @@ import {
 } from "./machine";
 import { serving } from "./serving";
 import { fakeSplitDnsApi, type Route, SECRET } from "./split-dns-api";
-import { freePort, statusJson } from "./two-macs";
+import { freePort, statusJson } from "./two-machines";
 
 useMachine();
 
@@ -41,7 +41,7 @@ const LABEL = "ai.den.devsite.dnsmasq";
 const SET_UP_CADDYFILE = USER_CADDYFILE;
 const USER_CONF = "address=/lan/192.168.1.10\n";
 
-// tailscale: what Tailscale's app CLI gives; onPath: a `tailscale` on PATH gives the same. dig: what answers .internal on the Tailscale IP before init's sudo call and after it: an address, a reply status with no address (NXDOMAIN), or null for no reply. mac: what the Mac's resolver gives.
+// tailscale: what Tailscale's app CLI gives; onPath: a `tailscale` on PATH gives the same. dig: what answers .internal on the Tailscale IP before init's sudo call and after it: an address, a reply status with no address (NXDOMAIN), or null for no reply. resolver: what this machine's resolver gives.
 type Net = {
   tailscale: "absent" | "no-ip" | string;
   onPath?: boolean;
@@ -53,9 +53,9 @@ type Net = {
   noAcceptDns?: boolean;
   dig?: string | null;
   digAfter?: string | null;
-  mac?: string | null;
+  resolver?: string | null;
   loaded?: boolean;
-  // The nameservers of the split DNS route for .internal (default: this Mac's IP), or null when `tailscale dns status` fails. devices: what `tailscale status` lists.
+  // The nameservers of the split DNS route for .internal (default: this machine's IP), or null when `tailscale dns status` fails. devices: what `tailscale status` lists.
   route?: string[] | null;
   devices?: string;
   // The login Keychain holds no OAuth client secret until init stores one (default: it holds one). keychain: the folder the node's stand-in `security` reads, where init's store lands. api: the fake split DNS API, whose route `tailscale dns status` then shows.
@@ -72,7 +72,7 @@ type Net = {
   onStore?: () => void;
 };
 
-type Mac = {
+type DnsmasqMachine = {
   prefix: string;
   dir: string;
   caddyfile: string;
@@ -86,7 +86,7 @@ type Mac = {
 // A set-up Caddy, a scratch root for devsite's root-owned files, and a dnsmasq of the user's own config in the Homebrew prefix. dnsmasq: the formula is installed; files: devsite's dnsmasq files as init writes them for that IP; oldBinary: the LaunchDaemon names that dnsmasq binary instead; noWatcher: the watcher file is missing.
 async function setUp(
   opts: { dnsmasq?: boolean; files?: string; oldBinary?: string; noWatcher?: boolean } = {},
-): Promise<Mac> {
+): Promise<DnsmasqMachine> {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const systemRoot = mkdtempSync(join(tmpdir(), "devsite-system-"));
@@ -197,13 +197,16 @@ function runner(net: Net) {
         ].join("\n"),
       };
     }
-    // With no split DNS route for .internal, the Mac's resolver has nowhere to ask, so it gives no address. With no mac given, a route to this Mac alone gets what dnsmasq answers on the Tailscale IP.
+    // With no split DNS route for .internal, the machine's resolver has nowhere to ask, so it gives no address. With no resolver given, a route to this machine alone gets what dnsmasq answers on the Tailscale IP.
     if (c.cmd === "dscacheutil") {
       const route = shownRoute() ?? [];
       const heard = digNow();
       const own = route.length === 1 && route[0] === net.tailscale && /^[\d.]+$/.test(heard ?? "");
-      const mac = net.mac !== undefined ? net.mac : own ? heard : null;
-      return { stdout: mac == null || route.length === 0 ? "" : `name: x\nip_address: ${mac}\n\n` };
+      const resolved = net.resolver !== undefined ? net.resolver : own ? heard : null;
+      return {
+        stdout:
+          resolved == null || route.length === 0 ? "" : `name: x\nip_address: ${resolved}\n\n`,
+      };
     }
     if (c.cmd === "launchctl") return { status: net.loaded ? 0 : 113 };
     if (c.cmd === "sudo") {
@@ -236,10 +239,10 @@ function runner(net: Net) {
   }
 }
 
-// noBrew: `brew --prefix` gives nothing, as on a Mac with no Homebrew. settings: the content of devsite's settings file.
+// noBrew: `brew --prefix` gives nothing, as on a machine with no Homebrew. settings: the content of devsite's settings file.
 async function devsite(
   argv: string[],
-  m: Mac,
+  m: DnsmasqMachine,
   net: Net,
   opts: {
     noBrew?: boolean;
@@ -248,7 +251,7 @@ async function devsite(
     tty?: boolean;
     // Standard input carries this text; the keys are pressed on the terminal.
     piped?: string;
-    // The port the node calls other Macs' nodes on.
+    // The port the node calls other machines' nodes on.
     peerPort?: number;
   } = {},
 ) {
@@ -289,7 +292,7 @@ test("no Tailscale: doctor has no dnsmasq checks, and init installs nothing", as
   const m = await setUp();
   const before = snapshot(m.systemRoot);
   const d = await devsite(["doctor"], m, { tailscale: "absent" });
-  expect(d.stdout).toContain("dnsmasq: none, Tailscale is not on this Mac");
+  expect(d.stdout).toContain("dnsmasq: none, Tailscale is not on this machine");
   expect(d.stdout).not.toContain("dnsmasq on the Tailscale IP");
   expect(d.ran.some((c) => c.startsWith("dig"))).toBe(false);
   expect(d.status).toBe(0);
@@ -312,7 +315,7 @@ test("Tailscale gives no IP: the dnsmasq check is skipped, and init installs not
   expect(d.stdout).toContain("✗ Tailscale is up — Tailscale is down (no IP)");
   expect(d.stdout).toContain("fix: start Tailscale and log in");
   expect(d.stdout).toContain(
-    "– the Tailscale split DNS route for .internal points to a Mac whose node answers — Tailscale is down",
+    "– the Tailscale split DNS route for .internal points to a machine whose node answers — Tailscale is down",
   );
   expect(d.status).toBe(1);
   const i = await devsite(["init"], m, { tailscale: "no-ip" });
@@ -331,9 +334,9 @@ test("a fresh install: doctor is red with init as the fix", async () => {
   expect(d.stdout).toContain(
     `✗ dnsmasq on the Tailscale IP (${IP}) answers .internal with it — no answer`,
   );
-  // The Mac asks through the split DNS route, which reaches the dnsmasq that does not answer yet: macOS's resolver would wait about a minute for it.
+  // The machine asks through the split DNS route, which reaches the dnsmasq that does not answer yet: macOS's resolver would wait about a minute for it.
   expect(d.stdout).toContain(
-    `– this Mac resolves .internal to ${IP} — nothing answers on ${IP} yet`,
+    `– this machine resolves .internal to ${IP} — nothing answers on ${IP} yet`,
   );
   expect(d.ran).toContain(`dig @${IP} +time=1 +tries=1 devsite-check.internal A`);
   expect(d.ran).not.toContain("dscacheutil -q host -a name devsite-check.internal");
@@ -352,7 +355,7 @@ test("a fresh install: init installs dnsmasq, writes devsite's config and Launch
   expect(r.stdout).toContain("Step 1 of 2: install dnsmasq with Homebrew");
   expect(r.stdout).toContain(`Step 2 of 2: run devsite's dnsmasq on ${IP}  [sudo]`);
   expect(r.stdout).toContain(
-    `devsite's LaunchDaemon ${m.plist} runs dnsmasq as root with ${m.conf} while this Mac has a Tailscale IP: it listens on ${IP} only and answers .internal with ${IP}`,
+    `devsite's LaunchDaemon ${m.plist} runs dnsmasq as root with ${m.conf} while this machine has a Tailscale IP: it listens on ${IP} only and answers .internal with ${IP}`,
   );
   expect(dry.stdout).toContain(`+listen-address=${IP}`);
   expect(dry.stdout).toContain(`+address=/internal/${IP}`);
@@ -369,26 +372,26 @@ test("a fresh install: init installs dnsmasq, writes devsite's config and Launch
   expect(script).toContain(` ${m.plist} && launchctl bootstrap system ${m.plist}`);
   expect(script).not.toContain("bootout");
   expect(script).not.toContain("kickstart");
-  // The run ends with the checks again: dnsmasq answers, and the Mac's lookup goes where the split DNS route sends it.
+  // The run ends with the checks again: dnsmasq answers, and the machine's lookup goes where the split DNS route sends it.
   expect(r.stdout).toContain(`✓ dnsmasq on the Tailscale IP (${IP}) answers .internal with it`);
-  expect(r.stdout).toContain(`✓ this Mac resolves .internal to ${IP}`);
+  expect(r.stdout).toContain(`✓ this machine resolves .internal to ${IP}`);
   expect(r.status).toBe(0);
 });
 
-test("the split DNS route and dnsmasq work but this Mac's lookup fails: the fix line names this Mac's resolver, not the Tailscale checks", async () => {
+test("the split DNS route and dnsmasq work but this machine's lookup fails: the fix line names this machine's resolver, not the Tailscale checks", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
-  const net: Net = { tailscale: IP, dig: IP, mac: null, loaded: true };
+  const net: Net = { tailscale: IP, dig: IP, resolver: null, loaded: true };
   const d = await devsite(["doctor"], m, net);
-  expect(d.stdout).toContain(`✓ ${ROUTE_LABEL} (this Mac, ${IP})`);
-  expect(d.stdout).toContain(`✗ this Mac resolves .internal to ${IP} — no answer`);
+  expect(d.stdout).toContain(`✓ ${ROUTE_LABEL} (this machine, ${IP})`);
+  expect(d.stdout).toContain(`✗ this machine resolves .internal to ${IP} — no answer`);
   expect(d.stdout).toContain(
-    "fix: the split DNS route and dnsmasq both work, so this Mac answers .internal another way: delete an /etc/resolver/internal file, or run `sudo killall -HUP mDNSResponder` to drop an earlier failed lookup",
+    "fix: the split DNS route and dnsmasq both work, so this machine answers .internal another way: delete an /etc/resolver/internal file, or run `sudo killall -HUP mDNSResponder` to drop an earlier failed lookup",
   );
   expect(d.stdout).not.toContain("see the Tailscale checks");
 
   const off = await devsite(["doctor"], m, { ...net, noAcceptDns: true });
   expect(off.stdout).toContain(
-    "fix: Use Tailscale DNS is off, so this Mac sends no lookup through the split DNS route: run `tailscale set --accept-dns=true`",
+    "fix: Use Tailscale DNS is off, so this machine sends no lookup through the split DNS route: run `tailscale set --accept-dns=true`",
   );
 });
 
@@ -402,13 +405,13 @@ test("a LaunchDaemon file that names another dnsmasq: init unloads it, waits unt
     tailscale: IP,
     dig: null,
     digAfter: IP,
-    mac: IP,
+    resolver: IP,
     loaded: true,
   });
   const dry = await devsite(["init", "--dry-run"], m, {
     tailscale: IP,
     dig: null,
-    mac: IP,
+    resolver: IP,
     loaded: true,
   });
   expect(r.stdout).toContain(`${m.plist} — devsite's dnsmasq LaunchDaemon, rewritten`);
@@ -423,18 +426,18 @@ test("a LaunchDaemon file that names another dnsmasq: init unloads it, waits unt
   expect(r.status).toBe(0);
 });
 
-// --- a set-up Mac ---
+// --- a set-up machine ---
 
-test("a set-up Mac: doctor is green, and init asks nothing and runs no sudo", async () => {
+test("a set-up machine: doctor is green, and init asks nothing and runs no sudo", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
-  const net: Net = { tailscale: IP, dig: IP, mac: IP, loaded: true };
+  const net: Net = { tailscale: IP, dig: IP, resolver: IP, loaded: true };
   const d = await devsite(["doctor"], m, net);
   expect(d.stdout).toContain(`dnsmasq: devsite's config ${m.conf}, listens on ${IP}`);
   expect(d.stdout).toContain(`✓ dnsmasq on the Tailscale IP (${IP}) answers .internal with it`);
-  expect(d.stdout).toContain(`✓ this Mac resolves .internal to ${IP}`);
+  expect(d.stdout).toContain(`✓ this machine resolves .internal to ${IP}`);
   expect(d.stdout).toContain(`✓ Tailscale is up, with IP ${IP}`);
   expect(d.stdout).toContain(
-    `✓ the Tailscale split DNS route for .internal points to a Mac whose node answers (this Mac, ${IP})`,
+    `✓ the Tailscale split DNS route for .internal points to a machine whose node answers (this machine, ${IP})`,
   );
   expect(d.ran).toContain("tailscale dns status");
   expect(d.stdout).toContain("Every check is green.");
@@ -453,7 +456,7 @@ test("a set-up Mac: doctor is green, and init asks nothing and runs no sudo", as
 
 test("a changed Tailscale IP: doctor names the old IP, and init rewrites the config and restarts dnsmasq", async () => {
   const m = await setUp({ dnsmasq: true, files: OLD_IP });
-  const net: Net = { tailscale: IP, dig: null, digAfter: IP, mac: null, loaded: true };
+  const net: Net = { tailscale: IP, dig: null, digAfter: IP, resolver: null, loaded: true };
   const d = await devsite(["doctor"], m, net);
   expect(d.stdout).toContain(`dnsmasq: devsite's config ${m.conf}, listens on ${OLD_IP}`);
   expect(d.stdout).toContain(
@@ -486,7 +489,7 @@ test("devsite's files are current but dnsmasq gives no answer: init restarts it,
     tailscale: IP,
     dig: null,
     digAfter: IP,
-    mac: IP,
+    resolver: IP,
     loaded: true,
   });
   expect(r.stdout).toContain(`Step 1 of 1: restart devsite's dnsmasq on ${IP}  [sudo]`);
@@ -502,7 +505,7 @@ test("the watcher file is missing: init writes it and restarts the loaded Launch
     tailscale: IP,
     dig: null,
     digAfter: IP,
-    mac: IP,
+    resolver: IP,
     loaded: true,
   });
   expect(r.stdout).toContain(`Step 1 of 1: run devsite's dnsmasq on ${IP}  [sudo]`);
@@ -518,7 +521,7 @@ test("the watcher file is missing: init writes it and restarts the loaded Launch
 
 test("a user dnsmasq answers .internal with the Tailscale IP: doctor is green, and init adds no dnsmasq", async () => {
   const m = await setUp({ dnsmasq: true });
-  const net: Net = { tailscale: IP, dig: IP, mac: IP };
+  const net: Net = { tailscale: IP, dig: IP, resolver: IP };
   const d = await devsite(["doctor"], m, net);
   expect(d.stdout).toContain(`✓ dnsmasq on the Tailscale IP (${IP}) answers .internal with it`);
   expect(d.status).toBe(0);
@@ -531,7 +534,7 @@ test("a user dnsmasq answers .internal with the Tailscale IP: doctor is green, a
 
 test("a user dnsmasq answers .internal with another IP: doctor names the fix in the user's dnsmasq, and init leaves it", async () => {
   const m = await setUp({ dnsmasq: true });
-  const net: Net = { tailscale: IP, dig: "127.0.0.1", mac: "127.0.0.1" };
+  const net: Net = { tailscale: IP, dig: "127.0.0.1", resolver: "127.0.0.1" };
   const d = await devsite(["doctor"], m, net);
   expect(d.stdout).toContain(
     `✗ dnsmasq on the Tailscale IP (${IP}) answers .internal with it — answers 127.0.0.1, from a DNS server that is not devsite's`,
@@ -539,7 +542,7 @@ test("a user dnsmasq answers .internal with another IP: doctor names the fix in 
   expect(d.stdout).toContain(
     `fix: if it is your own dnsmasq, make it answer \`address=/internal/${IP}\`, or stop it listening on ${IP}`,
   );
-  expect(d.stdout).toContain(`✗ this Mac resolves .internal to ${IP} — resolves to 127.0.0.1`);
+  expect(d.stdout).toContain(`✗ this machine resolves .internal to ${IP} — resolves to 127.0.0.1`);
   expect(d.status).toBe(1);
   const i = await devsite(["init"], m, net);
   expect(i.stdout).toContain("Nothing to do: init changed nothing.");
@@ -549,13 +552,13 @@ test("a user dnsmasq answers .internal with another IP: doctor names the fix in 
 
 test("a user dnsmasq answers .internal with NXDOMAIN: doctor names the fix in the user's dnsmasq, and init runs no sudo", async () => {
   const m = await setUp({ dnsmasq: true });
-  const net: Net = { tailscale: IP, dig: "NXDOMAIN", mac: null };
+  const net: Net = { tailscale: IP, dig: "NXDOMAIN", resolver: null };
   const d = await devsite(["doctor"], m, net);
   expect(d.stdout).toContain(
     `✗ dnsmasq on the Tailscale IP (${IP}) answers .internal with it — answers NXDOMAIN, from a DNS server that is not devsite's`,
   );
   expect(d.stdout).toContain(
-    `✗ this Mac resolves .internal to ${IP} — no answer\n      fix: see the dnsmasq check above\n`,
+    `✗ this machine resolves .internal to ${IP} — no answer\n      fix: see the dnsmasq check above\n`,
   );
   expect(d.status).toBe(1);
   const i = await devsite(["init"], m, net);
@@ -569,7 +572,7 @@ test("a tailscale on PATH: its IP is used, and the app's CLI is not asked", asyn
     tailscale: IP,
     onPath: true,
     dig: IP,
-    mac: IP,
+    resolver: IP,
     loaded: true,
   });
   expect(d.stdout).toContain(`✓ dnsmasq on the Tailscale IP (${IP}) answers .internal with it`);
@@ -581,7 +584,7 @@ test("no Homebrew and nothing answers: doctor names Homebrew as the fix, with no
   const m = await setUp();
   const d = await devsite(["doctor"], m, { tailscale: IP }, { noBrew: true });
   expect(d.stdout).toContain(
-    `✗ dnsmasq on the Tailscale IP (${IP}) answers .internal with it — no answer, and devsite finds dnsmasq through Homebrew, which is not on this Mac`,
+    `✗ dnsmasq on the Tailscale IP (${IP}) answers .internal with it — no answer, and devsite finds dnsmasq through Homebrew, which is not on this machine`,
   );
   expect(d.stdout).toContain("fix: install Homebrew, then run `bunx devsite init`");
   expect(d.status).toBe(1);
@@ -633,13 +636,13 @@ test("a settings file with a dnsmasq.run devsite cannot use, or an unknown setti
 // --- the split DNS route: the node writes it with the OAuth client secret init stores (#110) ---
 
 const OTHER_IP = "100.90.7.7";
-const SET_UP: Net = { tailscale: IP, dig: IP, mac: IP, loaded: true };
+const SET_UP: Net = { tailscale: IP, dig: IP, resolver: IP, loaded: true };
 const SECRET_LABEL =
-  "the login Keychain holds the Tailscale OAuth client secret, so the node can write the split DNS route";
+  "the login Keychain holds the Tailscale OAuth client secret, so the devsite node can write the split DNS route";
 const ROUTE_LABEL =
-  "the Tailscale split DNS route for .internal points to a Mac whose node answers";
+  "the Tailscale split DNS route for .internal points to a machine whose node answers";
 const SECRET_STEP =
-  "store the Tailscale OAuth client secret in the login Keychain, so the node writes the split DNS route";
+  "store the Tailscale OAuth client secret in the login Keychain, so the devsite node writes the split DNS route";
 
 const nodeEnvKeys = [
   "DEVSITE_FAKE_TAILSCALE",
@@ -653,7 +656,7 @@ afterEach(() => {
   for (const k of nodeEnvKeys) process.env[k] = savedNodeEnv[k];
 });
 
-// The node init talks to sees this Mac (MacBook Pro at IP) and `peers` in its tailnet, reads its secret from an empty Keychain folder that init's store fills, and calls a fake split DNS API with `route`. dns: what this Mac's dnsmasq answers, IP when left out.
+// The node init talks to sees this machine (MacBook Pro at IP) and `peers` in its tailnet, reads its secret from an empty Keychain folder that init's store fills, and calls a fake split DNS API with `route`. dns: what this machine's dnsmasq answers, IP when left out.
 async function nodeTailnet(
   route: Route,
   peers: { name: string; ip: string }[] = [],
@@ -682,7 +685,7 @@ test("no secret in the login Keychain: doctor is red with init as the fix", asyn
   );
   expect(d.stdout).toContain(`✗ ${ROUTE_LABEL} — no route`);
   expect(d.stdout).toContain(
-    "fix: the node writes the route once the login Keychain holds the OAuth client secret: see the check above",
+    "fix: the devsite node writes the route once the login Keychain holds the OAuth client secret: see the check above",
   );
   expect(d.status).toBe(1);
 });
@@ -698,7 +701,7 @@ test("no secret: --dry-run names the step that asks for it, and asks nothing", a
   expect(r.status).toBe(0);
 });
 
-test("the secret typed at the prompt goes to the login Keychain through stdin, never an argument, and the node writes this Mac's IP into the route", async () => {
+test("the secret typed at the prompt goes to the login Keychain through stdin, never an argument, and the node writes this machine's IP into the route", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   const r = await devsite(
@@ -713,10 +716,10 @@ test("the secret typed at the prompt goes to the login Keychain through stdin, n
   expect(storesSecret(r.ran)).toHaveLength(1);
   for (const c of r.ran) expect(c).not.toContain(SECRET);
   expect(r.stdout).toContain("Stored in the login Keychain.");
-  expect(r.stdout).toContain(`The split DNS route for .internal names this Mac (${IP}).`);
+  expect(r.stdout).toContain(`The split DNS route for .internal names this machine (${IP}).`);
   expect(api.state.writes).toEqual([[IP]]);
   expect(r.stdout).toContain(`✓ ${SECRET_LABEL}`);
-  expect(r.stdout).toContain(`✓ ${ROUTE_LABEL} (this Mac, ${IP})`);
+  expect(r.stdout).toContain(`✓ ${ROUTE_LABEL} (this machine, ${IP})`);
   expect(r.status).toBe(0);
 });
 
@@ -754,7 +757,7 @@ test("a secret stored before devsite.app stored it: init deletes it and has devs
   expect(deleted).toBeGreaterThan(-1);
   expect(stored).toBeGreaterThan(deleted);
   expect(r.stdout).toContain("Stored in the login Keychain.");
-  expect(r.stdout).toContain(`The split DNS route for .internal names this Mac (${IP}).`);
+  expect(r.stdout).toContain(`The split DNS route for .internal names this machine (${IP}).`);
   expect(api.state.writes).toEqual([[IP]]);
   expect(r.stdout).toContain(`✓ ${SECRET_LABEL}`);
   expect(r.status).toBe(0);
@@ -791,7 +794,7 @@ test("a typed value that is no OAuth client secret asks again, and an empty line
   );
   expect(r.stdout.match(/Tailscale OAuth client secret: /g)).toHaveLength(2);
   expect(r.stdout).toContain(
-    "Skipped. This Mac won't write the .internal route until you add the secret.",
+    "Skipped. This machine won't write the .internal route until you add the secret.",
   );
   expect(r.stdout).not.toContain("it ran and this is still red");
   expect(storesSecret(r.ran)).toEqual([]);
@@ -811,7 +814,7 @@ test("--tailscale-secret - reads the secret from standard input and stores it, a
   expect(r.stdout).toContain("Apply these changes? [Y/n]");
   expect(r.stdout).toContain("Stored in the login Keychain.");
   expect(r.stdout).toContain(
-    `The split DNS route for .internal names ${OTHER_IP}, which is none of your Macs; this Mac takes it over in about 6 s if no node answers there.`,
+    `The split DNS route for .internal names ${OTHER_IP}, which is none of your machines; this machine takes it over in about 6 s if no node answers there.`,
   );
   expect(storesSecret(r.ran)).toHaveLength(1);
   for (const c of r.ran) expect(c).not.toContain(SECRET);
@@ -854,7 +857,7 @@ test("--tailscale-secret - with no secret on standard input, or with a terminal 
 
 const PIPE_SECRET_AND_APPLY = { piped: `${SECRET}\n`, keys: ["y"] };
 
-test("a piped secret while the route names another Mac: init names that Mac, and writes nothing", async () => {
+test("a piped secret while the route names another machine: init names that machine, and writes nothing", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(["::1"], [{ name: "Mac mini", ip: "::1" }]);
   const r = await devsite(
@@ -864,7 +867,7 @@ test("a piped secret while the route names another Mac: init names that Mac, and
     { ...PIPE_SECRET_AND_APPLY, peerPort: await freePort() },
   );
   expect(r.stdout).toContain(
-    "  The split DNS route for .internal names Mac mini (::1); another Mac takes it over when Mac mini goes.\n",
+    "  The split DNS route for .internal names Mac mini (::1); another machine takes it over when Mac mini goes.\n",
   );
   expect(api.state.writes).toEqual([]);
 });
@@ -880,7 +883,9 @@ test("a stored secret the node does not read: init says so and names the node's 
     PIPE_SECRET_AND_APPLY,
   );
   expect(r.stdout).toContain("Stored in the login Keychain.");
-  expect(r.stdout).toMatch(/ {2}The node reads no secret from the login Keychain; its log: \S+\n/);
+  expect(r.stdout).toMatch(
+    / {2}The devsite node reads no secret from the login Keychain; its log: \S+\n/,
+  );
   expect(api.state.writes).toEqual([]);
 });
 
@@ -901,7 +906,7 @@ test("a node that does not answer after the store: init says so and names the no
     },
     PIPE_SECRET_AND_APPLY,
   );
-  expect(r.stdout).toMatch(/ {2}The node did not answer; its log: \S+\n/);
+  expect(r.stdout).toMatch(/ {2}The devsite node did not answer; its log: \S+\n/);
 });
 
 test("Tailscale's API gives the node no answer: init names why the node did not write the route", async () => {
@@ -915,11 +920,11 @@ test("Tailscale's API gives the node no answer: init names why the node did not 
     PIPE_SECRET_AND_APPLY,
   );
   expect(r.stdout).toMatch(
-    / {2}The node did not write the route: Tailscale's API gave no answer\. Its log: \S+\n/,
+    / {2}The devsite node did not write the route: Tailscale's API gave no answer\. Its log: \S+\n/,
   );
 });
 
-test("a piped secret on a fresh Mac: init reports the route after the sudo step that starts dnsmasq, so the node can take it", async () => {
+test("a piped secret on a fresh machine: init reports the route after the sudo step that starts dnsmasq, so the node can take it", async () => {
   const m = await setUp({ dnsmasq: true });
   let dnsmasqRuns = false;
   const { api, keychain } = await nodeTailnet(null, [], () => (dnsmasqRuns ? IP : null));
@@ -944,13 +949,13 @@ test("a piped secret on a fresh Mac: init reports the route after the sudo step 
   expect(sudo).toBeGreaterThan(stored);
   const reports = [...r.stdout.matchAll(/^ {2}The (?:split DNS route for|node ).*$/gm)];
   expect(reports.map((match) => match[0])).toEqual([
-    `  The split DNS route for .internal names this Mac (${IP}).`,
+    `  The split DNS route for .internal names this machine (${IP}).`,
   ]);
   expect(reports[0]?.index).toBeGreaterThan(sudo);
   expect(api.state.writes).toEqual([[IP]]);
 });
 
-test("init waits for Tailscale to hand this Mac its new route before the checks after the run", async () => {
+test("init waits for Tailscale to hand this machine its new route before the checks after the run", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   const r = await devsite(
@@ -960,10 +965,10 @@ test("init waits for Tailscale to hand this Mac its new route before the checks 
     PIPE_SECRET_AND_APPLY,
   );
   expect(api.state.writes).toEqual([[IP]]);
-  expect(r.stdout).toContain(`✓ ${ROUTE_LABEL} (this Mac, ${IP})`);
+  expect(r.stdout).toContain(`✓ ${ROUTE_LABEL} (this machine, ${IP})`);
 });
 
-test("init waits at most 10 s for Tailscale to hand this Mac its new route", async () => {
+test("init waits at most 10 s for Tailscale to hand this machine its new route", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   let stored = 0;
@@ -987,7 +992,7 @@ test("init waits at most 10 s for Tailscale to hand this Mac its new route", asy
   expect(r.status).toBe(0);
 }, 20_000);
 
-test("the route names another Mac whose node answers: doctor is green on this Mac, and this Mac resolves .internal to that Mac", async () => {
+test("the route names another machine whose node answers: doctor is green on this machine, and this machine resolves .internal to that machine", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const peerPort = await freePort();
   await nodeTailnet(["::1"], [{ name: "Mac mini", ip: "::1" }]);
@@ -997,33 +1002,38 @@ test("the route names another Mac whose node answers: doctor is green on this Ma
   });
   await new Promise<void>((r) => other.listen(peerPort, "::1", r));
   try {
-    const d = await devsite(["doctor"], m, { ...SET_UP, route: ["::1"], mac: "::1" }, { peerPort });
+    const d = await devsite(
+      ["doctor"],
+      m,
+      { ...SET_UP, route: ["::1"], resolver: "::1" },
+      { peerPort },
+    );
     expect(d.stdout).toContain(`✓ ${ROUTE_LABEL} (Mac mini, ::1)`);
-    expect(d.stdout).toContain("✓ this Mac resolves .internal to ::1");
-    // The one red check is the node's listen on IP, an address this test Mac does not have.
+    expect(d.stdout).toContain("✓ this machine resolves .internal to ::1");
+    // The one red check is the node's listen on IP, an address this test machine does not have.
     expect(d.stdout.match(/✗ /g)).toHaveLength(1);
-    expect(d.stdout).toContain(`✗ the node listens for other Macs on ${IP}:`);
+    expect(d.stdout).toContain(`✗ the devsite node listens for other machines on ${IP}:`);
   } finally {
     other.closeAllConnections();
     other.close();
   }
 });
 
-test("the route names a Mac whose node does not answer: doctor is red and names where the node logs why", async () => {
+test("the route names a machine whose node does not answer: doctor is red and names where the node logs why", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const net: Net = {
     ...SET_UP,
     route: [OTHER_IP],
-    // That Mac is off, so the lookup the route sends there gets no answer.
-    mac: null,
-    devices: `${IP}  this-mac  dev@  macOS  -\n${OTHER_IP}  other-mac  dev@  macOS  -\n`,
+    // That machine is off, so the lookup the route sends there gets no answer.
+    resolver: null,
+    devices: `${IP}  this-machine  dev@  macOS  -\n${OTHER_IP}  other-machine  dev@  macOS  -\n`,
   };
   const d = await devsite(["doctor"], m, net);
   expect(d.stdout).toContain(
-    `✗ ${ROUTE_LABEL} — it points to ${OTHER_IP}, the Tailscale IP of other-mac`,
+    `✗ ${ROUTE_LABEL} — it points to ${OTHER_IP}, the Tailscale IP of other-machine`,
   );
   expect(d.stdout).toContain(
-    "fix: the node takes the route over about 6 s after the Mac it names stops answering; its log says why it has not:",
+    "fix: the devsite node takes the route over about 6 s after the machine it names stops answering; its log says why it has not:",
   );
   expect(d.status).toBe(1);
 });
@@ -1038,14 +1048,14 @@ test("`tailscale dns status` gives no answer: doctor names the Tailscale update"
   expect(d.status).toBe(1);
 });
 
-test("the Mac's lookup gets a time limit, so a split DNS route to a Mac that is off cannot stall init", async () => {
+test("the machine's lookup gets a time limit, so a split DNS route to a machine that is off cannot stall init", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
-  // The route names a Mac that is off, so the lookup it sends there gets no answer.
+  // The route names a machine that is off, so the lookup it sends there gets no answer.
   const net: Net = {
     ...SET_UP,
     route: [OTHER_IP],
-    mac: null,
-    devices: `${IP}  this-mac  dev@  macOS  -\n${OTHER_IP}  other-mac  dev@  macOS  -\n`,
+    resolver: null,
+    devices: `${IP}  this-machine  dev@  macOS  -\n${OTHER_IP}  other-machine  dev@  macOS  -\n`,
   };
   const r = await devsite(["init"], m, net);
   const lookup = r.calls.find((c) => c.cmd === "dscacheutil");
@@ -1061,7 +1071,7 @@ test("a command past its time limit is stopped and reads as failed", () => {
 
 test("Tailscale is switched off but still reports its IP: doctor reads it as switched off, and init runs no sudo", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
-  const net = { tailscale: IP, stopped: true, dig: null, mac: null, loaded: true };
+  const net = { tailscale: IP, stopped: true, dig: null, resolver: null, loaded: true };
   const d = await devsite(["doctor"], m, net);
   expect(d.stdout).toContain("✗ Tailscale is up — Tailscale is switched off");
   expect(d.stdout).toContain("fix: switch Tailscale on in its menu, or run `tailscale up`");

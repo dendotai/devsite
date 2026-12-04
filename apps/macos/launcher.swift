@@ -8,12 +8,12 @@ let agent = SMAppService.agent(plistName: "ai.den.devsite.app.node.plist")
 switch CommandLine.arguments.dropFirst().first ?? "register" {
 case "register":
     do { try agent.register() } catch {
-        FileHandle.standardError.write(Data("devsite: could not register the node: \(error)\n".utf8))
+        FileHandle.standardError.write(Data("devsite: could not register the devsite node: \(error)\n".utf8))
         exit(1)
     }
 case "unregister":
     do { try agent.unregister() } catch {
-        FileHandle.standardError.write(Data("devsite: could not unregister the node: \(error)\n".utf8))
+        FileHandle.standardError.write(Data("devsite: could not unregister the devsite node: \(error)\n".utf8))
         exit(1)
     }
 default:

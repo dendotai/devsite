@@ -1,4 +1,4 @@
-// Nodes on two Macs of one tailnet (#66), as two real nodes on loopback: this Mac's Tailscale IP is 127.0.0.1 and the other Mac's is ::1, both on one peer port, as every Mac uses one fixed port. The fake tailscale gives each node its own `status --json` and `whois --json` answers.
+// Nodes on two machines of one tailnet (#66), as two real nodes on loopback: this machine's Tailscale IP is 127.0.0.1 and the other machine's is ::1, both on one peer port, as every machine uses one fixed port. The fake tailscale gives each node its own `status --json` and `whois --json` answers.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect, createServer as createNetServer } from "node:net";
@@ -9,8 +9,8 @@ import { fallbackPorts, startTestNode } from "./node-helpers";
 
 export const ME = 1001;
 export const SOMEONE_ELSE = 2002;
-export const THIS_MAC = { ip: "127.0.0.1", name: "MacBook Pro" };
-export const OTHER_MAC = { ip: "::1", name: "Mac mini" };
+export const THIS_MACHINE = { ip: "127.0.0.1", name: "MacBook Pro" };
+export const OTHER_MACHINE = { ip: "::1", name: "Mac mini" };
 
 type Device = { ip: string; name: string };
 
@@ -46,7 +46,7 @@ const isFree = (port: number, host: string) =>
     s.listen(port, host, () => s.close(() => resolve(true)));
   });
 
-// Under `bun test --parallel`, each worker (BUN_TEST_WORKER_ID, from 1) picks from its own slice of the range, so two workers never pick one port between the check and the listen. A Mac with more than 16 workers shares slices.
+// Under `bun test --parallel`, each worker (BUN_TEST_WORKER_ID, from 1) picks from its own slice of the range, so two workers never pick one port between the check and the listen. A machine with more than 16 workers shares slices.
 const RANGE_START = 20_000;
 const RANGE_SIZE = 12_000;
 const WORKER_SLICES = 16;
@@ -59,11 +59,11 @@ const [sliceStart, sliceSize] =
         RANGE_SIZE / WORKER_SLICES,
       ];
 
-// A test picks its ports before anything listens on them (the relay tests pick the other Mac's Caddy port before the nodes start), so a port given out still looks free: the recent picks stay out of the next ones.
+// A test picks its ports before anything listens on them (the relay tests pick the other machine's Caddy port before the nodes start), so a port given out still looks free: the recent picks stay out of the next ones.
 const RECENT_PICKS_KEPT = 32;
 let recentPicks = new Set<number>();
 
-// A port free on both loopback addresses, for a port every Mac shares, with its fallback ports free too. It lies below the ephemeral range of macOS (49152 up) and of Linux (32768 up), as the node's peer port (NODE_PORT) does: the OS gives a port 0 server or an outgoing connection a port from that range, so a port there can be taken between this check and the listen.
+// A port free on both loopback addresses, for a port every machine shares, with its fallback ports free too. It lies below the ephemeral range of macOS (49152 up) and of Linux (32768 up), as the node's peer port (NODE_PORT) does: the OS gives a port 0 server or an outgoing connection a port from that range, so a port there can be taken between this check and the listen.
 export async function freePort(): Promise<number> {
   for (;;) {
     const port = sliceStart + Math.floor(Math.random() * (sliceSize - fallbackPorts(0).length));
@@ -105,7 +105,7 @@ export function savedState(home: string): {
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 }
 
-// A home whose state file holds the ports other Macs' nodes told, as an earlier node left them.
+// A home whose state file holds the ports other machines' nodes told, as an earlier node left them.
 export function homeWithPeerPorts(peerPorts: Record<string, number>): string {
   const home = mkdtempSync(join(tmpdir(), "devsite-home-"));
   const file = stateFile({ DEVSITE_USER_HOME: home });
@@ -138,8 +138,8 @@ export const refused = (port: number, ip: string) =>
     socket.once("error", () => resolve(true));
   });
 
-// This Mac's node and the other Mac's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other Mac's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this Mac's node's home, for a state file the test wrote. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two Macs that are up. beforeThere: what the test waits for before the other Mac's node starts, for a Mac that starts later.
-export async function twoMacs(
+// This machine's node and the other machine's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other machine's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this machine's node's home, for a state file the test wrote. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two machines that are up. beforeThere: what the test waits for before the other machine's node starts, for a machine that starts later.
+export async function twoMachines(
   opts: {
     otherSeesCaller?: number;
     hereEnv?: Record<string, string>;
@@ -155,9 +155,9 @@ export async function twoMacs(
     peerPort,
     env: opts.hereEnv,
     tailnet: {
-      status: statusJson(THIS_MAC, [OTHER_MAC]),
-      whois: { [THIS_MAC.ip]: whois(ME, OTHER_MAC) },
-      pongs: opts.up ? [OTHER_MAC.ip] : [],
+      status: statusJson(THIS_MACHINE, [OTHER_MACHINE]),
+      whois: { [THIS_MACHINE.ip]: whois(ME, OTHER_MACHINE) },
+      pongs: opts.up ? [OTHER_MACHINE.ip] : [],
     },
   });
   await opts.beforeThere?.();
@@ -165,9 +165,9 @@ export async function twoMacs(
     peerPort,
     env: opts.thereEnv,
     tailnet: {
-      status: statusJson(OTHER_MAC, [THIS_MAC]),
-      whois: { [OTHER_MAC.ip]: whois(opts.otherSeesCaller ?? ME, THIS_MAC) },
-      pongs: opts.up ? [THIS_MAC.ip] : [],
+      status: statusJson(OTHER_MACHINE, [THIS_MACHINE]),
+      whois: { [OTHER_MACHINE.ip]: whois(opts.otherSeesCaller ?? ME, THIS_MACHINE) },
+      pongs: opts.up ? [THIS_MACHINE.ip] : [],
     },
   });
   return { here, there, peerPort };

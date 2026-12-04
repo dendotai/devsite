@@ -1,4 +1,4 @@
-// The page for a project whose dev server does not answer, and for a name no project has used on this Mac: assets/offline.html in the npm package, with its tokens filled.
+// The page for a project whose dev server does not answer, and for a name no project has used on this machine: assets/offline.html in the npm package, with its tokens filled.
 
 /// A project's name from a Host header the route sends: `<name>.internal` or `<name>.localhost`, any port.
 func projectName(ofHost host: String?) -> String? {
@@ -18,13 +18,13 @@ func isName(_ name: String) -> Bool {
 struct LastRun {
     let project: String
     let folder: String
-    let mac: String
+    let machine: String
     let live: Bool
     let lastUsed: String
     let startLine: String?
 }
 
-/// 404: no project of that name has run on this Mac; 503: one has, and its dev server does not answer, or the node cannot ask the other machines yet.
+/// 404: no project of that name has run on this machine; 503: one has, and its dev server does not answer, or the node cannot ask the other machines yet.
 func offlineStatus(_ run: LastRun?, noList: Bool) -> Int {
     run == nil && !noList ? 404 : 503
 }
@@ -60,14 +60,14 @@ func renderOfflinePage(host: String, run: LastRun?, noList: Bool) -> String {
             "<dl>",
             "<dt>last ran in</dt><dd>\(html(run.folder))</dd>",
         ] + (run.startLine.map { ["<dt>started with</dt><dd>\(html($0))</dd>"] } ?? []) + [
-            "<dt>on</dt><dd>\(html(run.mac))</dd>",
+            "<dt>on</dt><dd>\(html(run.machine))</dd>",
             "<dt>last used</dt><dd>\(html(run.lastUsed))</dd>",
             "<dt>live</dt><dd>\(run.live ? "yes" : "no")</dd>",
             "</dl>",
         ]).joined(separator: "\n    ")
     } else {
         "<p>No project named <em class=\"host\">\(html(projectName(ofHost: host) ?? host))</em>"
-            + " has run on this Mac.</p>"
+            + " has run on this machine.</p>"
     }
     let facts = noList
         ? (["<p>Tailscale is not connected.</p>"] + (run == nil ? [] : [lastRanFacts])).joined(separator: "\n    ")

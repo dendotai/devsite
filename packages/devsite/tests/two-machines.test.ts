@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { createServer, type Socket } from "node:net";
 import { fallbackPorts } from "./node-helpers";
-import { freePort, refused } from "./two-macs";
+import { freePort, refused } from "./two-machines";
 
 // A net server keeps its open connections after close(), as the node's fallback listener does (#162).
 test("refused sees a closed listener, though a connection from an earlier check stays open", async () => {

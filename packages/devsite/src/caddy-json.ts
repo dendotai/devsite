@@ -1,4 +1,4 @@
-// devsite's part of a Caddy JSON config, for a Caddy with no Caddyfile: the route to the node and its error route (the "node not running" page and the pass to the main Mac) first in each server that listens on 443, the TLS policy, and the on-demand ask. Each carries an `@id` tag, so a rerun replaces devsite's own objects by tag and never touches an object of the user's (#86).
+// devsite's part of a Caddy JSON config, for a Caddy with no Caddyfile: the route to the node and its error route (the "node not running" page and the pass to the main machine) first in each server that listens on 443, the TLS policy, and the on-demand ask. Each carries an `@id` tag, so a rerun replaces devsite's own objects by tag and never touches an object of the user's (#86).
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import type { KnownInstall } from "./install";
@@ -184,7 +184,7 @@ export function planOps(config: CaddyConfig | null, objects: DevsiteObjects): Ad
     upsert(TAG.route(s), objects.route, `devsite's route in server ${s}`, (want) =>
       putFirst(current, [...server, "routes"], want, `adds devsite's route first in server ${s}`),
     );
-    const page = `devsite's "node not running" page`;
+    const page = `the "devsite node not running" page`;
     upsert(TAG.errors(s), objects.errors, `${page} in server ${s}`, (want) =>
       putFirst(
         current,
@@ -211,7 +211,7 @@ export function planOps(config: CaddyConfig | null, objects: DevsiteObjects): Ad
           current,
           ask,
           want,
-          "sets the on-demand ask: Caddy asks the node before it signs a certificate",
+          "sets the on-demand ask: Caddy asks the devsite node before it signs a certificate",
         ),
   );
   return ops;
@@ -223,7 +223,7 @@ function describeTag(tag: string): string {
   const inServer = tag.match(/^devsite\.(node|errors)\.(.+)$/);
   if (inServer?.[1] === "node") return `devsite's route in server ${inServer[2]}`;
   if (inServer?.[1] === "errors")
-    return `devsite's "node not running" page in server ${inServer[2]}`;
+    return `the "devsite node not running" page in server ${inServer[2]}`;
   if (tag === TAG.policy) return "devsite's TLS policy";
   if (tag === TAG.ask) return "devsite's on-demand ask";
   return "devsite's object";

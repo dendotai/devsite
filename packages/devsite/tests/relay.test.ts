@@ -1,4 +1,4 @@
-// The relay (#109): a request to this Mac's node for a name live on the other Mac goes over HTTPS to that Mac's Caddy, checked against this Mac's CA root. A local HTTPS server signed by a test CA stands in for the other Mac's Caddy and proxies to its node, and a mock of this Mac's Caddy admin API gives the root.
+// The relay (#109): a request to this machine's node for a name live on the other machine goes over HTTPS to that machine's Caddy, checked against this machine's CA root. A local HTTPS server signed by a test CA stands in for the other machine's Caddy and proxies to its node, and a mock of this machine's Caddy admin API gives the root.
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -17,7 +17,7 @@ import {
   useNodes,
   viaNode,
 } from "./node-helpers";
-import { freePort, THIS_MAC, twoMacs } from "./two-macs";
+import { freePort, THIS_MACHINE, twoMachines } from "./two-machines";
 
 useNodes();
 
@@ -36,7 +36,7 @@ const cas: { shared: Ca; other: Ca } = {
   other: { root: "", leaf: "", leafKey: "" },
 };
 
-// A CA root and a leaf for web.internal that it signs, as each Mac's Caddy holds them.
+// A CA root and a leaf for web.internal that it signs, as each machine's Caddy holds them.
 function makeCa(cn: string): Ca {
   const dir = mkdtempSync(join(tmpdir(), "devsite-relay-pki-"));
   const openssl = (args: string[]) => {
@@ -98,7 +98,7 @@ afterEach(async () => {
   );
 });
 
-// This Mac's Caddy admin API, as GET /pki/ca/local answers with the local CA's root.
+// This machine's Caddy admin API, as GET /pki/ca/local answers with the local CA's root.
 async function adminWithRoot(root: string): Promise<string> {
   const s = createServer((req, res) => {
     if (req.url !== "/pki/ca/local") {
@@ -114,7 +114,7 @@ async function adminWithRoot(root: string): Promise<string> {
   return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 }
 
-// The other Mac's Caddy at ::1: TLS with `ca`'s leaf, then every request and upgrade to that Mac's node with its Host header, as devsite's route does.
+// The other machine's Caddy at ::1: TLS with `ca`'s leaf, then every request and upgrade to that machine's node with its Host header, as devsite's route does.
 async function otherCaddy(port: number, ca: Ca, node: TestNode) {
   const s = createHttpsServer({ cert: ca.leaf, key: ca.leafKey }, (req, res) => {
     const up = request(
@@ -148,29 +148,29 @@ async function otherCaddy(port: number, ca: Ca, node: TestNode) {
   await new Promise<void>((r) => s.listen(port, "::1", r));
 }
 
-// Two Macs whose Caddys share one port; the other Mac's Caddy serves a leaf of `served` (null: no Caddy answers there), and this Mac's Caddy holds the shared root.
-async function relayMacs(served: Ca | null = cas.shared) {
+// Two machines whose Caddys share one port; the other machine's Caddy serves a leaf of `served` (null: no Caddy answers there), and this machine's Caddy holds the shared root.
+async function relayMachines(served: Ca | null = cas.shared) {
   const caddyPort = await freePort();
   const admin = await adminWithRoot(cas.shared.root);
   const env = { DEVSITE_PEER_CADDY_PORT: String(caddyPort) };
-  const macs = await twoMacs({
+  const machines = await twoMachines({
     hereEnv: { ...env, DEVSITE_CADDY_ADMIN: admin },
     thereEnv: env,
   });
-  if (served !== null) await otherCaddy(caddyPort, served, macs.there);
-  return macs;
+  if (served !== null) await otherCaddy(caddyPort, served, machines.there);
+  return machines;
 }
 
-test("a request for a name live on the other Mac returns that Mac's dev server's answer", async () => {
-  const { here, there } = await relayMacs();
+test("a request for a name live on the other machine returns that machine's dev server's answer", async () => {
+  const { here, there } = await relayMachines();
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
   const res = await viaNode(here, "web.internal", "/src/main.ts");
   expect(res).toMatchObject({ status: 200, body: "web /src/main.ts host=web.internal" });
 });
 
-test("HMR: a WebSocket upgrade for a name live on the other Mac reaches its dev server", async () => {
-  const { here, there } = await relayMacs();
+test("HMR: a WebSocket upgrade for a name live on the other machine reaches its dev server", async () => {
+  const { here, there } = await relayMachines();
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
   const got = await upgrade(here, "web.internal", "ping");
@@ -178,8 +178,8 @@ test("HMR: a WebSocket upgrade for a name live on the other Mac reaches its dev 
   expect(got).toEndWith("ping");
 });
 
-test("the other Mac's Caddy with a certificate from another CA root gets no request: the answer names that Mac and the fix", async () => {
-  const { here, there } = await relayMacs(cas.other);
+test("the other machine's Caddy with a certificate from another CA root gets no request: the answer names that machine and the fix", async () => {
+  const { here, there } = await relayMachines(cas.other);
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
   const res = await viaNode(here, "web.internal");
@@ -189,8 +189,8 @@ test("the other Mac's Caddy with a certificate from another CA root gets no requ
   expect(res.body).not.toContain("web /");
 });
 
-test("the other Mac's Caddy does not answer: the answer names that Mac and the address asked", async () => {
-  const { here, there } = await relayMacs(null);
+test("the other machine's Caddy does not answer: the answer names that machine and the address asked", async () => {
+  const { here, there } = await relayMachines(null);
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
   const res = await viaNode(here, "web.internal");
@@ -200,8 +200,8 @@ test("the other Mac's Caddy does not answer: the answer names that Mac and the a
   );
 });
 
-test("a name live on no Mac shows the offline page with where it last ran on the other Mac", async () => {
-  const { here, there } = await relayMacs();
+test("a name live on no machine shows the offline page with where it last ran on the other machine", async () => {
+  const { here, there } = await relayMachines();
   const dev = await startDevServer();
   const started = await startedByAgent();
   await register(there, "web", {
@@ -222,8 +222,8 @@ test("a name live on no Mac shows the offline page with where it last ran on the
   expect(page.body).toContain("<span>@acme/web</span>");
 });
 
-test("Caddy may sign a certificate for a name the other Mac knows, so the phone reaches it through this Mac", async () => {
-  const { here, there } = await relayMacs();
+test("Caddy may sign a certificate for a name the other machine knows, so the phone reaches it through this machine", async () => {
+  const { here, there } = await relayMachines();
   await register(there, "web", { port: 1 });
   const allowed = (d: string) => fetch(`${here.url}/tls-allowed?domain=${d}`);
   expect((await allowed("web.internal")).status).toBe(200);
@@ -231,7 +231,7 @@ test("Caddy may sign a certificate for a name the other Mac knows, so the phone 
 });
 
 test("a relayed request is never relayed again, so two nodes never send one request back and forth", async () => {
-  const { here, there } = await relayMacs();
+  const { here, there } = await relayMachines();
   const dev = await startDevServer();
   await register(here, "web", { port: dev.port });
   const res = await viaNode(there, "web.internal", "/", { headers: { [RELAYED_HEADER]: "1" } });
@@ -239,8 +239,8 @@ test("a relayed request is never relayed again, so two nodes never send one requ
   expect(res.body).not.toContain("web /");
 });
 
-test("a POST body reaches the other Mac's dev server whole", async () => {
-  const { here, there } = await relayMacs();
+test("a POST body reaches the other machine's dev server whole", async () => {
+  const { here, there } = await relayMachines();
   const echo = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -256,7 +256,7 @@ test("a POST body reaches the other Mac's dev server whole", async () => {
 });
 
 test("an answer that takes 12 s comes through, also on a connection that an earlier request opened", async () => {
-  const { here, there } = await relayMacs();
+  const { here, there } = await relayMachines();
   const slow = createServer((req, res) => {
     setTimeout(() => res.end("slow"), req.url === "/slow" ? 12_000 : 0);
   });
@@ -267,10 +267,10 @@ test("an answer that takes 12 s comes through, also on a connection that an earl
   expect(await viaNode(here, "web.internal", "/slow")).toMatchObject({ status: 200, body: "slow" });
 }, 30_000);
 
-test("the other Mac's Caddy accepts the connection and then says nothing: the answer names that Mac after 1.5 s", async () => {
+test("the other machine's Caddy accepts the connection and then says nothing: the answer names that machine after 1.5 s", async () => {
   const caddyPort = await freePort();
   const env = { DEVSITE_PEER_CADDY_PORT: String(caddyPort) };
-  const { here, there } = await twoMacs({
+  const { here, there } = await twoMachines({
     hereEnv: { ...env, DEVSITE_CADDY_ADMIN: await adminWithRoot(cas.shared.root) },
     thereEnv: env,
   });
@@ -288,7 +288,7 @@ test("the other Mac's Caddy accepts the connection and then says nothing: the an
 }, 30_000);
 
 test("the other machine closes its heartbeat connection, as before it sleeps: a relayed request that waits on it ends at once with the page that names it", async () => {
-  const { here, there, peerPort } = await relayMacs();
+  const { here, there, peerPort } = await relayMachines();
   // A dev server that never answers.
   const silent = createServer(() => {});
   servers.push(silent);
@@ -297,7 +297,7 @@ test("the other machine closes its heartbeat connection, as before it sleeps: a 
   const heartbeats = await new Promise<IncomingMessage>((resolve, reject) => {
     get(
       {
-        host: THIS_MAC.ip,
+        host: THIS_MACHINE.ip,
         port: peerPort,
         path: "/heartbeats",
         headers: { "devsite-protocol": "1" },

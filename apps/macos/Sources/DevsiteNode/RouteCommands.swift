@@ -1,4 +1,4 @@
-// `devsite read-route` and `devsite delete-route`, for `uninstall` on the last Mac (#180). Only this signed binary reads the Tailscale secret with no prompt, so the binary calls Tailscale's API itself and the secret never leaves it.
+// `devsite read-route` and `devsite delete-route`, for `uninstall` on the last machine (#180). Only this signed binary reads the Tailscale secret with no prompt, so the binary calls Tailscale's API itself and the secret never leaves it.
 
 /// Prints the nameservers of the `internal` route, one per line, none for no route.
 public func readRouteCommand(env: [String: String]) async -> Int32 {

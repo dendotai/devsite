@@ -1,4 +1,4 @@
-// A machine whose node is stopped passes a request to the main Mac (#110): two real Caddys run devsite's route on scratch ports, a DNS server on loopback stands in for Tailscale's, and a local server for the main Mac's node.
+// A machine whose node is stopped passes a request to the main machine (#110): two real Caddys run devsite's route on scratch ports, a DNS server on loopback stands in for Tailscale's, and a local server for the main machine's node.
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { connect } from "node:tls";
 import { renderNodeRoute } from "../src/commands/init";
 import { serving } from "./serving";
-import { freePort } from "./two-macs";
+import { freePort } from "./two-machines";
 
 // Each test starts up to two Caddys.
 setDefaultTimeout(15_000);
@@ -51,7 +51,7 @@ afterEach(async () => {
   node.close();
 });
 
-// devsite's route on `port`. The private CA is in no trust store, so the test's Caddy checks the main Mac's certificate only against the root file `trust` names. dir: Caddy's storage, which holds its CA.
+// devsite's route on `port`. The private CA is in no trust store, so the test's Caddy checks the main machine's certificate only against the root file `trust` names. dir: Caddy's storage, which holds its CA.
 async function startCaddy(
   port: number,
   to: { node: number; main: number; dns: string },
@@ -145,7 +145,7 @@ function send(
   );
 }
 
-// The old main Mac, whose node is stopped, and the main Mac.
+// The old main machine, whose node is stopped, and the main machine.
 async function twoCaddys() {
   const [old, main] = [await freePort(), await freePort()];
   const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
@@ -154,7 +154,7 @@ async function twoCaddys() {
   return { old, main, mainCaddy };
 }
 
-test("a request goes to the main Mac with its body and host, and the connection stays open", async () => {
+test("a request goes to the main machine with its body and host, and the connection stays open", async () => {
   const { old } = await twoCaddys();
   const r = await send(old, { method: "POST", body: "hello" });
   expect(r).toEqual({ status: 200, connection: undefined, altSvc: "clear", body: "main" });
@@ -170,7 +170,7 @@ test("a request another machine's node relayed gets the page", async () => {
   expect(seen).toEqual([]);
 });
 
-test("the main Mac's Caddy refuses the connection: the page", async () => {
+test("the main machine's Caddy refuses the connection: the page", async () => {
   const { old, mainCaddy } = await twoCaddys();
   children = children.filter((c) => c !== mainCaddy);
   await new Promise((r) => {
@@ -208,7 +208,7 @@ test("a request that says it was passed is not passed again", async () => {
   expect(seen).toEqual([]);
 });
 
-test("a WebSocket opens through the main Mac", async () => {
+test("a WebSocket opens through the main machine", async () => {
   node.on("upgrade", (_req, socket) => {
     socket.end(
       "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
@@ -231,7 +231,7 @@ test("a WebSocket opens through the main Mac", async () => {
   expect(head).toStartWith("HTTP/1.1 101");
 });
 
-test("a main Mac that accepts the connection and then says nothing: the page after 1.5 s", async () => {
+test("a main machine that accepts the connection and then says nothing: the page after 1.5 s", async () => {
   const silent = createTcpServer();
   await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
   const old = await freePort();
@@ -268,8 +268,8 @@ test("an answer that takes 12 s comes through, as with no pass", async () => {
   expect(await send(old)).toMatchObject({ status: 200, body: "slow" });
 }, 30_000);
 
-// Every Mac serves from one CA root (#104), so the old main Mac's Caddy checks the main Mac's certificate against that root; the system's trust store holds it on a real Mac.
-test("the main Mac's certificate from the shared CA root passes the check; one from another root gets the page", async () => {
+// Every machine serves from one CA root (#104), so the old main machine's Caddy checks the main machine's certificate against that root; the system's trust store holds it on a real machine.
+test("the main machine's certificate from the shared CA root passes the check; one from another root gets the page", async () => {
   const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
   const shared = mkdtempSync(join(tmpdir(), "devsite-pass-"));
   const main = await freePort();

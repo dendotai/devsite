@@ -1,4 +1,4 @@
-// The node's state.json, in the shape and at the path devsite's TypeScript node wrote, so a Mac that ran that node keeps its projects.
+// The node's state.json, at the path devsite's TypeScript node wrote, so a machine that ran that node keeps its projects; a file from before the `mac` key became `machine` reads each machine name as empty.
 import Foundation
 
 struct Project: Codable {
@@ -6,7 +6,7 @@ struct Project: Codable {
     var project: String
     var port: Int
     var folder: String
-    var mac: String
+    var machine: String
     var live: Bool
     /// UTC date of the last start, YYYY-MM-DD.
     var lastUsed: String
@@ -15,13 +15,14 @@ struct Project: Codable {
     var startCommand: StartCommand?
 
     init(
-        project: String, port: Int, folder: String, mac: String, live: Bool, lastUsed: String, devsiteVersion: String,
+        project: String, port: Int, folder: String, machine: String, live: Bool, lastUsed: String,
+        devsiteVersion: String,
         startCommand: StartCommand?,
     ) {
         self.project = project
         self.port = port
         self.folder = folder
-        self.mac = mac
+        self.machine = machine
         self.live = live
         self.lastUsed = lastUsed
         self.devsiteVersion = devsiteVersion
@@ -34,7 +35,7 @@ struct Project: Codable {
         project = try fields.decodeIfPresent(String.self, forKey: .project) ?? ""
         port = try fields.decode(Int.self, forKey: .port)
         folder = try fields.decode(String.self, forKey: .folder)
-        mac = try fields.decodeIfPresent(String.self, forKey: .mac) ?? ""
+        machine = try fields.decodeIfPresent(String.self, forKey: .machine) ?? ""
         live = try fields.decodeIfPresent(Bool.self, forKey: .live) ?? false
         lastUsed = try fields.decodeIfPresent(String.self, forKey: .lastUsed) ?? ""
         devsiteVersion = try fields.decodeIfPresent(String.self, forKey: .devsiteVersion) ?? ""
@@ -51,7 +52,7 @@ private struct Lenient<Value: Decodable>: Decodable {
     }
 }
 
-/// fallbackPort: the port the OS last gave this node's listener for other Macs, which it asks for again first. peerPorts: the port each other Mac's node told, by that Mac's Tailscale IP.
+/// fallbackPort: the port the OS last gave this node's listener for other machines, which it asks for again first. peerPorts: the port each other machine's node told, by that machine's Tailscale IP.
 struct NodeState: Codable {
     var projects: [String: Project] = [:]
     var fallbackPort: Int?

@@ -15,13 +15,13 @@ process.env.DEVSITE_USER_HOME = mkdtempSync(join(tmpdir(), "devsite-home-default
 // init downloads devsite.app from the newest release; a closed port keeps every suite off GitHub. Suites that serve a release re-point the var per test.
 process.env.DEVSITE_RELEASE_URL = "http://127.0.0.1:9";
 
-// init and doctor read Caddy's admin API; a closed port keeps every suite off this Mac's real Caddy. Suites that serve a mock re-point the var per test.
+// init and doctor read Caddy's admin API; a closed port keeps every suite off this machine's real Caddy. Suites that serve a mock re-point the var per test.
 process.env.DEVSITE_CADDY_ADMIN = "http://127.0.0.1:9";
 
-// The clients call the node; a closed port keeps every suite off this Mac's real node. Suites that start a test node re-point the var per test.
+// The clients call the node; a closed port keeps every suite off this machine's real node. Suites that start a test node re-point the var per test.
 process.env.DEVSITE_NODE = "http://127.0.0.1:9";
 
-// The node asks Tailscale for the tailnet; this stand-in answers from a folder each test fills, and an empty one means no tailnet, so no suite binds this Mac's real Tailscale IP.
+// The node asks Tailscale for the tailnet; this stand-in answers from a folder each test fills, and an empty one means no tailnet, so no suite binds this machine's real Tailscale IP.
 process.env.DEVSITE_TAILSCALE = join(import.meta.dir, "bin", "tailscale");
 process.env.DEVSITE_FAKE_TAILSCALE = mkdtempSync(join(tmpdir(), "devsite-tailnet-none-"));
 
@@ -33,10 +33,10 @@ process.env.DEVSITE_SECURITY = join(import.meta.dir, "bin", "security");
 process.env.DEVSITE_FAKE_SECURITY = mkdtempSync(join(tmpdir(), "devsite-keychain-none-"));
 process.env.DEVSITE_TAILSCALE_API = "http://127.0.0.1:9";
 
-// The node hears macOS sleep from a listener process; this stand-in prints what a test writes, so no suite starts the real one or hears this Mac sleep.
+// The node hears macOS sleep from a listener process; this stand-in prints what a test writes, so no suite starts the real one or hears this machine sleep.
 process.env.DEVSITE_SLEEP_LISTENER = join(import.meta.dir, "bin", "sleep-listener");
 process.env.DEVSITE_FAKE_SLEEP = mkdtempSync(join(tmpdir(), "devsite-sleep-none-"));
 
-// Before a node takes the route it asks this Mac's dnsmasq and Caddy; closed ports keep every suite off the real ones. Suites that need a Mac that serves names re-point both (tests/serving.ts).
+// Before a node takes the route it asks this machine's dnsmasq and Caddy; closed ports keep every suite off the real ones. Suites that need a machine that serves names re-point both (tests/serving.ts).
 process.env.DEVSITE_DNSMASQ_AT = "127.0.0.1:9";
 process.env.DEVSITE_CADDY_AT = "127.0.0.1:9";

@@ -1,5 +1,5 @@
 /**
- * devsite doctor — checks the node first, prints how this Mac is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
+ * devsite doctor — checks the node first, prints how this machine is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
  */
 import { existsSync } from "node:fs";
 import { sep } from "node:path";
@@ -53,7 +53,7 @@ function printSetup(
   line(`devsite's files: ${supportDir(ctx.env)}`);
   line(`devsite's settings: ${settingsFile(ctx.env)}`);
   line(`devsite.app: ${pathOrMissing(appPath(ctx), "not installed")}`);
-  line(`Node log: ${nodeLog(ctx.env)}`);
+  line(`devsite node log: ${nodeLog(ctx.env)}`);
   line(`Tailscale secret: ${SECRET_ITEM_DESCRIPTION}${hasSecret(ctx) ? "" : " (not stored)"}`);
   if (install.kind === "unknown") {
     line(`Caddy: an install devsite does not know (${install.why})`);
@@ -90,7 +90,7 @@ function repoChecks(projects: RepoProject[], node: NodeAnswer, repoRoot: string)
     return [
       {
         state: "skipped",
-        label: "this repo's names on the node",
+        label: "this repo's names on the devsite node",
         detail: "the node does not answer",
       },
     ];
@@ -111,11 +111,11 @@ function repoChecks(projects: RepoProject[], node: NodeAnswer, repoRoot: string)
   });
 }
 
-// The port the OS gave the node on the Tailscale IP the other Macs call, which the node tells them, with this Mac's Tailscale name; undefined while the node listens on the peer port or a fallback port.
+// The port the OS gave the node on the Tailscale IP the other machines call, which the node tells them, with this machine's Tailscale name; undefined while the node listens on the peer port or a fallback port.
 function osFallbackPortOf(
   status: Status,
   peerPort: number,
-): { mac: string; port: number } | undefined {
+): { machine: string; port: number } | undefined {
   const listeners = status.tailnetListeners ?? [];
   const ipOf = (address: string) =>
     address.slice(0, address.lastIndexOf(":")).replace(/^\[|\]$/g, "");
@@ -123,7 +123,9 @@ function osFallbackPortOf(
   const fallback = listeners.find((l) => ipOf(l.address) === told)?.fallback;
   if (fallback === undefined || status.tailnetName === undefined) return undefined;
   const port = portOf(fallback);
-  return port >= peerPort && port <= peerPort + 4 ? undefined : { mac: status.tailnetName, port };
+  return port >= peerPort && port <= peerPort + 4
+    ? undefined
+    : { machine: status.tailnetName, port };
 }
 
 export async function doctor(ctx: CliContext = processContext()): Promise<number> {
@@ -139,7 +141,7 @@ export async function doctor(ctx: CliContext = processContext()): Promise<number
   const node = await readNode();
   const results = nodeChecks(node, ctx);
   if (node.ok) results.push(...tailnetListenerChecks(node.status.tailnetListeners ?? [], ctx));
-  printSection(`Node (${nodeAddress()})`, results, paint, ctx);
+  printSection(`devsite node (${nodeAddress()})`, results, paint, ctx);
 
   const install = findCaddy(read.settings, ctx);
   const storage = install.kind === "unknown" ? null : await findStorage(install, ctx);
@@ -152,7 +154,7 @@ export async function doctor(ctx: CliContext = processContext()): Promise<number
       ? [
           {
             state: "red",
-            label: "devsite knows this Mac's Caddy install",
+            label: "devsite knows this machine's Caddy install",
             detail: install.why,
             fix: unknownFix(ctx),
           },
@@ -180,7 +182,7 @@ export async function doctor(ctx: CliContext = processContext()): Promise<number
     ? peerChecks(peerStates, peerPort, osFallbackPortOf(node.status, peerPort))
     : [];
   if (peers.length > 0) {
-    printSection("Other Macs", peers, paint, ctx);
+    printSection("Other machines", peers, paint, ctx);
     results.push(...peers);
   }
   let projects: RepoProject[] = [];

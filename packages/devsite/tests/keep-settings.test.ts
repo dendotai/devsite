@@ -352,7 +352,7 @@ test("a config file that is not JSON: init prints the JSON, with the one-line an
   expect(r.stdout).toContain(
     "  apps.http.servers — the routes go into your server that listens on :443:",
   );
-  expect(r.stdout).toContain("the node does not answer — run bunx devsite doctor");
+  expect(r.stdout).toContain("the devsite node does not answer — run bunx devsite doctor");
   expect(r.stdout).not.toContain(PAGE);
   const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
   expect(after).toContain(

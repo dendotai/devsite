@@ -37,12 +37,12 @@ import {
   blockPorts,
   freePort,
   holdAllPorts,
-  OTHER_MAC,
+  OTHER_MACHINE,
   savedState,
   statusJson,
-  THIS_MAC,
-  twoMacs,
-} from "./two-macs";
+  THIS_MACHINE,
+  twoMachines,
+} from "./two-machines";
 
 useMachine();
 useNodes();
@@ -115,7 +115,7 @@ test("a node that does not run from devsite.app is red, with init as the fix", a
     env: { DEVSITE_SYSTEM_ROOT: systemRoot },
   });
   expect(r.stdout).toContain(
-    `✗ the node runs from devsite.app, signed by devsite — it runs from ${testNodeProgram()}\n      fix: run \`bunx devsite init\``,
+    `✗ the devsite node runs from devsite.app, signed by devsite — it runs from ${testNodeProgram()}\n      fix: run \`bunx devsite init\``,
   );
   expect(r.stdout).toContain(`devsite.app: ${app} (not installed)`);
   expect(r.status).toBe(1);
@@ -134,7 +134,7 @@ test("an app that devsite's Team ID did not sign is red, with init as the fix", 
     env: { DEVSITE_SYSTEM_ROOT: systemRoot },
   });
   expect(r.stdout).toContain(
-    `✗ the node runs from devsite.app, signed by devsite — ${join(systemRoot, "Applications", "devsite.app")} is not signed by devsite's Team ID\n      fix: run \`bunx devsite init\``,
+    `✗ the devsite node runs from devsite.app, signed by devsite — ${join(systemRoot, "Applications", "devsite.app")} is not signed by devsite's Team ID\n      fix: run \`bunx devsite init\``,
   );
   expect(r.status).toBe(1);
 });
@@ -149,13 +149,13 @@ test("a macOS firewall that blocks the node's runtime is red, with init as the f
     await unblock();
   }
   expect(r.stdout).toContain(
-    `✗ the macOS firewall lets other machines reach the node — it blocks ${testNodeProgram()}`,
+    `✗ the macOS firewall lets other machines reach the devsite node — it blocks ${testNodeProgram()}`,
   );
   expect(r.stdout).toContain("fix: run `bunx devsite init`");
   expect(r.status).toBe(1);
 });
 
-test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", async () => {
+test("a set-up machine: every check is green, exit 0, nothing written, no sudo", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const before = snapshot(m.dir);
@@ -169,7 +169,9 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
   expect(r.stdout).toContain(
     `Caddy storage: ${join(m.dir, "storage")} (the Caddyfile's storage line)`,
   );
-  expect(r.stdout).toContain(`Node log: ${join(m.home, "Library", "Logs", "devsite", "node.log")}`);
+  expect(r.stdout).toContain(
+    `devsite node log: ${join(m.home, "Library", "Logs", "devsite", "node.log")}`,
+  );
   expect(r.stdout).toContain(
     "Tailscale secret: login Keychain, service devsite, account tailscale-oauth-client-secret\n",
   );
@@ -179,9 +181,9 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
   expect(r.stdout).toContain(
     `devsite's settings: ${join(m.home, "Library", "Application Support", "devsite", "config.json")}`,
   );
-  expect(r.stdout).toContain("✓ the node answers on 127.0.0.1:47380");
-  expect(r.stdout).toContain(`✓ the node runs devsite ${pkg.version} or newer`);
-  expect(r.stdout).toContain("✓ no project runs a devsite newer than the node");
+  expect(r.stdout).toContain("✓ the devsite node answers on 127.0.0.1:47380");
+  expect(r.stdout).toContain(`✓ the devsite node runs devsite ${pkg.version} or newer`);
+  expect(r.stdout).toContain("✓ no project runs a devsite newer than the devsite node");
   expect(r.stdout).toContain(`✓ Caddy is installed — Homebrew at ${m.prefix}`);
   expect(r.stdout).toContain("✓ Caddy's admin API answers");
   expect(r.stdout).toContain("✓ Caddy has devsite's route for *.internal and *.localhost");
@@ -214,7 +216,7 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
     "-a",
     "tailscale-oauth-client-secret",
   ]);
-  // The certificate check connects to this Mac with the host as SNI, so it needs no DNS.
+  // The certificate check connects to this machine with the host as SNI, so it needs no DNS.
   expect(r.calls.find((c) => c.cmd === "openssl")?.args).toEqual([
     "s_client",
     "-connect",
@@ -525,14 +527,14 @@ test("no node: the node check is red first, with init and the node's log as the 
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const r = await doctor(m, { node: false });
-  const nodeAt = r.stdout.indexOf("✗ the node answers on 127.0.0.1:47380 — no answer");
+  const nodeAt = r.stdout.indexOf("✗ the devsite node answers on 127.0.0.1:47380 — no answer");
   expect(nodeAt).toBeGreaterThan(-1);
   expect(nodeAt).toBeLessThan(r.stdout.indexOf("Setup"));
   expect(r.stdout).toContain(
-    `fix: run \`bunx devsite init\`; the node's log is ${join(m.home, "Library", "Logs", "devsite", "node.log")}`,
+    `fix: run \`bunx devsite init\`; the devsite node's log is ${join(m.home, "Library", "Logs", "devsite", "node.log")}`,
   );
   expect(r.stdout).toContain(
-    "– the served certificate chains to the CA in Caddy's storage — the node does not answer",
+    "– the served certificate chains to the CA in Caddy's storage — the devsite node does not answer",
   );
   expect(r.status).toBe(1);
 });
@@ -542,25 +544,27 @@ test("a project whose devsite is newer than the node: red, with init in that pro
   const r = await doctor(setUpMachine(), {
     node: { shop: { folder: "/Users/me/Projects/shop", devsiteVersion: "99.0.0" } },
   });
-  expect(r.stdout).toContain("✗ no project runs a devsite newer than the node — shop runs 99.0.0");
+  expect(r.stdout).toContain(
+    "✗ no project runs a devsite newer than the devsite node — shop runs 99.0.0",
+  );
   expect(r.stdout).toContain("fix: run `bunx devsite init` in /Users/me/Projects/shop");
   expect(r.status).toBe(1);
 });
 
-// --- the other Macs' nodes ---
+// --- the other machines' nodes ---
 
-// This Mac's node on a fake tailnet with one other Mac, Mac mini at ::1. On the shared peer port there, a node answers with protocol `theirs`, or `answer` replies for another program.
-async function doctorWithOtherMac(
+// This machine's node on a fake tailnet with one other machine, Mac mini at ::1. On the shared peer port there, a node answers with protocol `theirs`, or `answer` replies for another program.
+async function doctorWithOtherMachine(
   m: Machine,
   theirs: number | ((res: import("node:http").ServerResponse) => void),
 ) {
   const peerPort = await freePort();
-  const otherMac = createServer((_req, res) => {
+  const otherMachine = createServer((_req, res) => {
     if (typeof theirs === "function") return theirs(res);
     res.writeHead(theirs === 1 ? 200 : 400, { "devsite-protocol": String(theirs) });
     res.end("{}");
   });
-  await new Promise<void>((r) => otherMac.listen(peerPort, "::1", r));
+  await new Promise<void>((r) => otherMachine.listen(peerPort, "::1", r));
   const cwd = makeRepo();
   const node = await startTestNode(undefined, {
     peerPort,
@@ -580,44 +584,44 @@ async function doctorWithOtherMac(
   const systemRoot = makeSystemRoot();
   makeApp(systemRoot, pkg.version, testNodeProgram());
   const r = await doctor(m, { cwd, node: false, env: { DEVSITE_SYSTEM_ROOT: systemRoot } });
-  await new Promise((done) => otherMac.close(done));
+  await new Promise((done) => otherMachine.close(done));
   return { ...r, peerPort };
 }
 
-test("a Mac whose node runs an older protocol is red, with update devsite on that Mac", async () => {
+test("a machine whose node runs an older protocol is red, with update devsite on that machine", async () => {
   await mockAdmin([nodeRoute()]);
-  const r = await doctorWithOtherMac(setUpMachine(), 0);
+  const r = await doctorWithOtherMachine(setUpMachine(), 0);
   expect(r.stdout).toContain(
-    "✗ the node on Mac mini speaks this node's protocol — it speaks protocol 0, this node 1",
+    "✗ the devsite node on Mac mini speaks this node's protocol — it speaks protocol 0, this node 1",
   );
   expect(r.stdout).toContain("fix: update devsite on Mac mini");
   expect(r.status).toBe(1);
 });
 
-test("a Mac whose node runs a newer protocol is red, with update devsite on this Mac", async () => {
+test("a machine whose node runs a newer protocol is red, with update devsite on this machine", async () => {
   await mockAdmin([nodeRoute()]);
-  const r = await doctorWithOtherMac(setUpMachine(), 2);
+  const r = await doctorWithOtherMachine(setUpMachine(), 2);
   expect(r.stdout).toContain(
-    "✗ the node on Mac mini speaks this node's protocol — it speaks protocol 2, this node 1",
+    "✗ the devsite node on Mac mini speaks this node's protocol — it speaks protocol 2, this node 1",
   );
-  expect(r.stdout).toContain("fix: update devsite on this Mac: run `bunx devsite init`");
+  expect(r.stdout).toContain("fix: update devsite on this machine: run `bunx devsite init`");
 });
 
-test("a Mac whose node speaks this node's protocol is green", async () => {
+test("a machine whose node speaks this node's protocol is green", async () => {
   await mockAdmin([nodeRoute()]);
-  const r = await doctorWithOtherMac(setUpMachine(), 1);
-  expect(r.stdout).toContain("Other Macs");
+  const r = await doctorWithOtherMachine(setUpMachine(), 1);
+  expect(r.stdout).toContain("Other machines");
   expect(r.stdout).toContain(
-    `✓ the node on Mac mini speaks this node's protocol — reached on port ${r.peerPort}`,
+    `✓ the devsite node on Mac mini speaks this node's protocol — reached on port ${r.peerPort}`,
   );
   expect(r.status).toBe(0);
 });
 
-test("a Mac where another program holds the peer port is red, with the doctor run there", async () => {
+test("a machine where another program holds the peer port is red, with the doctor run there", async () => {
   await mockAdmin([nodeRoute()]);
-  const r = await doctorWithOtherMac(setUpMachine(), (res) => res.end("hello"));
+  const r = await doctorWithOtherMachine(setUpMachine(), (res) => res.end("hello"));
   expect(r.stdout).toMatch(
-    /✗ the node on Mac mini answers on port \d+ — another program answers there/,
+    /✗ the devsite node on Mac mini answers on port \d+ — another program answers there/,
   );
   expect(r.stdout).toContain("fix: run `bunx devsite doctor` on Mac mini: it names the program");
 });
@@ -656,13 +660,13 @@ test("a machine that is up while its firewall closes every call to its node is r
     await unblock();
   }
   expect(r.stdout).toMatch(
-    /✗ the node on Mac mini answers on port \d+ — Mac mini is up, but no call reaches its node/,
+    /✗ the devsite node on Mac mini answers on port \d+ — Mac mini is up, but no call reaches its node/,
   );
 });
 
 test("a machine no call reaches on the port its node told names that port in the access rules fix", () => {
   const [result] = peerChecks(
-    [{ mac: "Mac mini", ip: "100.64.0.2", port: 52011, state: "blocked" }],
+    [{ machine: "Mac mini", ip: "100.64.0.2", port: 52011, state: "blocked" }],
     47380,
   );
   expect(result?.state === "red" && result.fix).toContain(
@@ -697,26 +701,26 @@ test("a machine that is up while no call reaches its node is red, with the firew
   process.env.DEVSITE_NODE = node.url;
   const r = await doctor(m, { cwd, node: false });
   expect(r.stdout).toMatch(
-    /✗ the node on Mac mini answers on port \d+ — Mac mini is up, but no call reaches its node/,
+    /✗ the devsite node on Mac mini answers on port \d+ — Mac mini is up, but no call reaches its node/,
   );
   expect(r.stdout).toMatch(
     /fix: a firewall or a Tailscale access rule blocks the port: run `bunx devsite doctor` on Mac mini, which names a macOS firewall block, or allow TCP ports \d+-\d+ between your machines in Tailscale's access rules/,
   );
 });
 
-test("a Mac whose node refuses this Mac's calls is red, with one Tailscale user as the fix", async () => {
+test("a machine whose node refuses this machine's calls is red, with one Tailscale user as the fix", async () => {
   await mockAdmin([nodeRoute()]);
-  const r = await doctorWithOtherMac(setUpMachine(), (res) => {
+  const r = await doctorWithOtherMachine(setUpMachine(), (res) => {
     res.writeHead(403, { "devsite-protocol": "1" });
     res.end("{}");
   });
   expect(r.stdout).toContain(
-    "✗ the node on Mac mini accepts this Mac's calls — its Tailscale names another user for this Mac",
+    "✗ the devsite node on Mac mini accepts this machine's calls — its Tailscale names another user for this machine",
   );
-  expect(r.stdout).toContain("fix: log in both Macs to one Tailscale user");
+  expect(r.stdout).toContain("fix: log in both machines to one Tailscale user");
 });
 
-test("a peer port another program holds on this Mac is red, naming that program", async () => {
+test("a peer port another program holds on this machine is red, naming that program", async () => {
   await mockAdmin([nodeRoute()]);
   const holder = createServer();
   const peerPort = await freePort();
@@ -740,15 +744,15 @@ test("a peer port another program holds on this Mac is red, naming that program"
   });
   await new Promise((done) => holder.close(done));
   expect(r.stdout).toContain(
-    `✗ the node listens for other Macs on [::1]:${peerPort} — syncthing (pid 4242) holds the port; the other Macs reach the node on [::1]:${peerPort + 1} meanwhile`,
+    `✗ the devsite node listens for other machines on [::1]:${peerPort} — syncthing (pid 4242) holds the port; the other machines reach the node on [::1]:${peerPort + 1} meanwhile`,
   );
-  expect(r.stdout).toContain("fix: stop syncthing; the node takes the port within 10 s");
+  expect(r.stdout).toContain("fix: stop syncthing; the devsite node takes the port within 10 s");
   const lsof = r.calls.find((c) => c.cmd === "lsof");
   expect(lsof?.args).toEqual(["-nP", `-iTCP:${peerPort}`, "-sTCP:LISTEN", "-Fpc"]);
   expect(r.status).toBe(1);
 });
 
-test("with the peer port and every fallback port taken on this Mac, the program on the peer port is named with the port the OS gave the node", async () => {
+test("with the peer port and every fallback port taken on this machine, the program on the peer port is named with the port the OS gave the node", async () => {
   await mockAdmin([nodeRoute()]);
   const peerPort = await freePort();
   const release = await holdAllPorts(peerPort, "::1");
@@ -772,43 +776,43 @@ test("with the peer port and every fallback port taken on this Mac, the program 
   await release();
   const given = savedState(node.home).fallbackPort;
   expect(r.stdout).toContain(
-    `✗ the node listens for other Macs on [::1]:${peerPort} — syncthing (pid 4242) holds the port; the other Macs reach the node on [::1]:${given} meanwhile`,
+    `✗ the devsite node listens for other machines on [::1]:${peerPort} — syncthing (pid 4242) holds the port; the other machines reach the node on [::1]:${given} meanwhile`,
   );
 });
 
-test("a peer port this Mac's node holds is green", async () => {
+test("a peer port this machine's node holds is green", async () => {
   await mockAdmin([nodeRoute()]);
-  const r = await doctorWithOtherMac(setUpMachine(), 1);
-  expect(r.stdout).toMatch(/✓ the node listens for other Macs on 127\.0\.0\.1:\d+/);
+  const r = await doctorWithOtherMachine(setUpMachine(), 1);
+  expect(r.stdout).toMatch(/✓ the devsite node listens for other machines on 127\.0\.0\.1:\d+/);
 });
 
-// Both Macs have every port of the peer port and its fallback ports taken on their Tailscale IPs, so neither node can tell the other the port the OS gave it (#171).
-test("with every port taken on this Mac and another program at the other Mac's ports, the fix is the init that carries this node's port there", async () => {
+// Both machines have every port of the peer port and its fallback ports taken on their Tailscale IPs, so neither node can tell the other the port the OS gave it (#171).
+test("with every port taken on this machine and another program at the other machine's ports, the fix is the init that carries this node's port there", async () => {
   await mockAdmin([nodeRoute()]);
   const peerPort = await freePort();
-  const releaseHere = await holdAllPorts(peerPort, THIS_MAC.ip);
-  const releaseThere = await holdAllPorts(peerPort, OTHER_MAC.ip);
-  const { here } = await twoMacs({ peerPort, up: true });
+  const releaseHere = await holdAllPorts(peerPort, THIS_MACHINE.ip);
+  const releaseThere = await holdAllPorts(peerPort, OTHER_MACHINE.ip);
+  const { here } = await twoMachines({ peerPort, up: true });
   process.env.DEVSITE_NODE = here.url;
   const r = await doctor(setUpMachine(), { cwd: makeRepo(), node: false });
   await Promise.all([releaseHere(), releaseThere()]);
   const given = savedState(here.home).fallbackPort;
   expect(r.stdout).toMatch(
-    /✗ the node on Mac mini answers on port \d+ — another program answers there/,
+    /✗ the devsite node on Mac mini answers on port \d+ — another program answers there/,
   );
   expect(r.stdout).toContain(
-    `fix: another program holds ports ${peerPort}-${peerPort + 4} on this Mac too, so the node listens on port ${given}: run \`bunx devsite init --peer-port 'MacBook Pro=${given}'\` on Mac mini`,
+    `fix: another program holds ports ${peerPort}-${peerPort + 4} on this machine too, so the devsite node listens on port ${given}: run \`bunx devsite init --peer-port 'MacBook Pro=${given}'\` on Mac mini`,
   );
 });
 
 // Mac mini is up and another program answers at its ports, with no node there to tell this one a port.
-test("with a free peer port on this Mac, another program at an up Mac's ports keeps the doctor run there as the fix", async () => {
+test("with a free peer port on this machine, another program at an up machine's ports keeps the doctor run there as the fix", async () => {
   await mockAdmin([nodeRoute()]);
   const peerPort = await freePort();
-  const releaseThere = await holdAllPorts(peerPort, OTHER_MAC.ip);
+  const releaseThere = await holdAllPorts(peerPort, OTHER_MACHINE.ip);
   const here = await startTestNode(undefined, {
     peerPort,
-    tailnet: { status: statusJson(THIS_MAC, [OTHER_MAC]), pongs: [OTHER_MAC.ip] },
+    tailnet: { status: statusJson(THIS_MACHINE, [OTHER_MACHINE]), pongs: [OTHER_MACHINE.ip] },
   });
   process.env.DEVSITE_NODE = here.url;
   const r = await doctor(setUpMachine(), { cwd: makeRepo(), node: false });
@@ -817,12 +821,12 @@ test("with a free peer port on this Mac, another program at an up Mac's ports ke
   expect(r.stdout).not.toContain("--peer-port");
 });
 
-test("with every port taken on this Mac, a Mac that gives no pong keeps the doctor run there as the fix", async () => {
+test("with every port taken on this machine, a machine that gives no pong keeps the doctor run there as the fix", async () => {
   await mockAdmin([nodeRoute()]);
   const peerPort = await freePort();
-  const releaseHere = await holdAllPorts(peerPort, THIS_MAC.ip);
-  const releaseThere = await holdAllPorts(peerPort, OTHER_MAC.ip);
-  const { here } = await twoMacs({ peerPort });
+  const releaseHere = await holdAllPorts(peerPort, THIS_MACHINE.ip);
+  const releaseThere = await holdAllPorts(peerPort, OTHER_MACHINE.ip);
+  const { here } = await twoMachines({ peerPort });
   process.env.DEVSITE_NODE = here.url;
   const r = await doctor(setUpMachine(), { cwd: makeRepo(), node: false });
   await Promise.all([releaseHere(), releaseThere()]);

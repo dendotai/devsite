@@ -1,4 +1,4 @@
-// devsite uninstall — removes devsite's own files from this Mac, then asks before it changes the Caddy config or a thing the user or other Macs also use.
+// devsite uninstall — removes devsite's own files from this machine, then asks before it changes the Caddy config or a thing the user or other machines also use.
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { adminBase } from "../caddy-admin";
@@ -57,7 +57,7 @@ function planSteps(ctx: CliContext): Step[] {
   const steps: Step[] = [];
   if (nodeInstalled(ctx)) {
     steps.push({
-      text: "stop the node, unregister it, and remove devsite.app",
+      text: "stop the devsite node, unregister it, and remove devsite.app",
       details: [appPath(ctx), launchAgentPlist(ctx)].filter((p) => existsSync(p)),
       run: () => uninstallNode(ctx),
     });
@@ -183,7 +183,7 @@ async function planCaddy(ctx: CliContext): Promise<CaddyPlan | string | null> {
     );
   }
   if (dirGoes) {
-    const text = "delete devsite.d: devsite's route to the node and its LAN guard snippet";
+    const text = "delete devsite.d: devsite's route to the devsite node and its LAN guard snippet";
     steps.push(
       asRoot
         ? { text, details: [devsiteDir], root: [["rm", "-rf", devsiteDir]] }
@@ -225,7 +225,7 @@ function printCaddyPlan(caddy: CaddyPlan, paint: Paint, ctx: CliContext) {
 
 const DNS_ADMIN_URL = "https://login.tailscale.com/admin/dns";
 
-// One question about a thing the user or other Macs also use. The question carries no [Y/n]: the prompt adds it from defaultYes.
+// One question about a thing the user or other machines also use. The question carries no [Y/n]: the prompt adds it from defaultYes.
 type SharedItem = {
   heading: string;
   details: string[];
@@ -236,7 +236,7 @@ type SharedItem = {
   run: () => Promise<void>;
 };
 
-// What uninstall asks about after devsite's own files, and what it only says. Read before devsite's own files go: the node answers for the other Macs only while it runs, and the settings and the secret go with devsite's files. route: asked once the user says yes to the plan and before its steps run, because devsite.app deletes the route with the secret, and the steps remove both.
+// What uninstall asks about after devsite's own files, and what it only says. Read before devsite's own files go: the node answers for the other machines only while it runs, and the settings and the secret go with devsite's files. route: asked once the user says yes to the plan and before its steps run, because devsite.app deletes the route with the secret, and the steps remove both.
 type SharedPlan = {
   route: SharedItem | null;
   items: SharedItem[];
@@ -283,14 +283,14 @@ async function planRoute(ctx: CliContext, plan: SharedPlan) {
   if ((await readNode()).ok) {
     const other = (await readPeers()).find((p) => p.state === "same-protocol");
     if (other !== undefined) {
-      plan.notes.push(`${other.mac}'s node answers, so it takes over the split DNS route.`);
+      plan.notes.push(`${other.machine}'s node answers, so it takes over the split DNS route.`);
       return;
     }
   }
   const route = await api.read();
   if (route === null) {
     plan.notes.push(
-      `devsite could not read the split DNS route from Tailscale's API, so it leaves the route. On your last Mac, delete the internal nameserver in the Tailscale admin console: ${DNS_ADMIN_URL}`,
+      `devsite could not read the split DNS route from Tailscale's API, so it leaves the route. On your last machine, delete the internal nameserver in the Tailscale admin console: ${DNS_ADMIN_URL}`,
     );
     return;
   }
@@ -299,7 +299,7 @@ async function planRoute(ctx: CliContext, plan: SharedPlan) {
     heading: "The split DNS route",
     details: [
       `It sends your phone's .internal lookups to ${route.join(", ")}.`,
-      "No other Mac's node answers, so no Mac takes it over.",
+      "No other machine's node answers, so no machine takes it over.",
     ],
     question: "Delete the internal split DNS route from your tailnet?",
     defaultYes: true,
@@ -323,13 +323,13 @@ async function planTrust(install: CaddyInstall | null, ctx: CliContext, plan: Sh
   plan.items.push({
     heading: "Caddy's local CA",
     details: [
-      "This Mac trusts it in the System keychain.",
+      "This machine trusts it in the System keychain.",
       "Its files in Caddy's storage stay, so a later init reuses the root your other devices trust.",
     ],
-    question: "Stop trusting Caddy's local CA on this Mac?",
+    question: "Stop trusting Caddy's local CA on this machine?",
     defaultYes: false,
-    done: "This Mac no longer trusts Caddy's local CA.",
-    kept: "This Mac still trusts Caddy's local CA.",
+    done: "This machine no longer trusts Caddy's local CA.",
+    kept: "This machine still trusts Caddy's local CA.",
     run: asRoot(["caddy", "untrust", "--cert", root], ctx),
   });
 }
@@ -411,7 +411,7 @@ async function askShared(plan: SharedPlan, paint: Paint, ctx: CliContext): Promi
   for (const item of plan.items) ok = (await askItem(item, paint, ctx)) && ok;
   if (plan.showOAuthClientLink) {
     ctx.stdout.write(
-      `\n${paint(DIM, `Tailscale does not let devsite's secret delete the Tailscale OAuth client. Once no Mac runs devsite, delete the client on the Trust credentials page: ${TRUST_CREDENTIALS_URL}`)}\n`,
+      `\n${paint(DIM, `Tailscale does not let devsite's secret delete the Tailscale OAuth client. Once no machine runs devsite, delete the client on the Trust credentials page: ${TRUST_CREDENTIALS_URL}`)}\n`,
     );
   }
   return ok;
@@ -427,16 +427,16 @@ async function runUninstall(ctx: CliContext): Promise<number> {
   ctx.stdout.write(`${paint(BOLD, "devsite uninstall")}\n`);
   const steps = planSteps(ctx);
   const caddy = await planCaddy(ctx);
-  // A Mac with nothing of devsite's left still gets the questions about what devsite may have installed, so a second run can remove them.
+  // A machine with nothing of devsite's left still gets the questions about what devsite may have installed, so a second run can remove them.
   if (steps.length === 0 && caddy === null) {
     const shared = ctx.stdin.isTTY ? await planShared(ctx) : null;
     if (shared === null || (shared.items.length === 0 && shared.notes.length === 0)) {
       ctx.stdout.write(
-        `\n${paint(GREEN, "Nothing to remove: devsite has no files on this Mac.")}\n`,
+        `\n${paint(GREEN, "Nothing to remove: devsite has no files on this machine.")}\n`,
       );
       return 0;
     }
-    ctx.stdout.write(`\n${paint(GREEN, "devsite has no files on this Mac.")}\n`);
+    ctx.stdout.write(`\n${paint(GREEN, "devsite has no files on this machine.")}\n`);
     return (await askShared(shared, paint, ctx)) ? 0 : 1;
   }
   if (!ctx.stdin.isTTY) {
@@ -452,14 +452,14 @@ async function runUninstall(ctx: CliContext): Promise<number> {
   let routeOk = true;
   if (steps.length > 0) {
     printSteps("Plan", steps, paint, ctx);
-    if (!(await confirm(`\n${paint(BOLD, "Remove devsite from this Mac?")}`, ctx))) {
+    if (!(await confirm(`\n${paint(BOLD, "Remove devsite from this machine?")}`, ctx))) {
       ctx.stderr.write("Stopped — nothing changed.\n");
       return 1;
     }
     if (shared.route !== null) routeOk = await askItem(shared.route, paint, ctx);
     await runSteps(steps, paint, ctx);
     printNextSteps(steps, paint, ctx);
-    ctx.stdout.write(`\n${paint(GREEN, "devsite's own files are removed from this Mac.")}\n`);
+    ctx.stdout.write(`\n${paint(GREEN, "devsite's own files are removed from this machine.")}\n`);
   }
   if (typeof caddy === "string") {
     ctx.stderr.write(`\n${caddy}\nuninstall leaves your Caddy config as it is.\n`);

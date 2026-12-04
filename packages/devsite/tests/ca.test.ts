@@ -1,4 +1,4 @@
-// `devsite ca export` and `devsite init --ca -`: one CA root for every Mac, moved through a pipe. run() over a scratch Caddy storage, the test CAs, a scripted runner, a mock of Caddy's admin API, and a real node.
+// `devsite ca export` and `devsite init --ca -`: one CA root for every machine, moved through a pipe. run() over a scratch Caddy storage, the test CAs, a scripted runner, a mock of Caddy's admin API, and a real node.
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +58,7 @@ type Answers = {
 
 // brewServices: Caddy runs from the scratch prefix under `brew services`; otherwise no Caddy process shows in ps.
 function runner(m: Machine, a: Answers = {}) {
-  // `caddy trust` makes an untrusted root trusted, as on a real Mac.
+  // `caddy trust` makes an untrusted root trusted, as on a real machine.
   let trustRan = false;
   return scriptedRunner((c: CommandCall) => {
     if ([c.cmd, ...c.args].join(" ").includes("caddy trust")) trustRan = true;
@@ -145,7 +145,7 @@ test("ca export with no CA root in Caddy's storage: exit 1, nothing on stdout", 
 
 // --- init --ca - ---
 
-test("init --ca - on a Mac with no CA root: puts the root into Caddy's storage", async () => {
+test("init --ca - on a machine with no CA root: puts the root into Caddy's storage", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE, root: null });
   const r = await devsite(["init", "--ca", "-"], m, {

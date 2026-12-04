@@ -29,7 +29,7 @@ const SIGNED_BY_DEVSITE = `=anchor apple generic and certificate leaf[subject.OU
 const RELEASE_URL = "https://api.github.com/repos/dendotai/devsite/releases/latest";
 const APP_ASSET = "devsite.app.zip";
 
-// The node as devsite 2.0 installed it: a copy of the CLI in Application Support, started by a LaunchAgent. init moves a Mac off it, and uninstall removes what is left.
+// The node as devsite 2.0 installed it: a copy of the CLI in Application Support, started by a LaunchAgent. init moves a machine off it, and uninstall removes what is left.
 const LAUNCH_AGENT_LABEL = "ai.den.devsite.node";
 export const launchAgentPlist = (ctx: CliContext) =>
   join(userHome(ctx.env), "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
@@ -47,7 +47,7 @@ export async function readNode(): Promise<NodeAnswer> {
   }
 }
 
-// The node's answer can take 3 s for `tailscale status` plus 1.5 s for a Mac that does not reply, so the wait is longer than both.
+// The node's answer can take 3 s for `tailscale status` plus 1.5 s for a machine that does not reply, so the wait is longer than both.
 export async function readPeers(): Promise<PeerState[]> {
   try {
     const res = await callNode("/peers", { signal: AbortSignal.timeout(6000) });
@@ -57,24 +57,24 @@ export async function readPeers(): Promise<PeerState[]> {
   }
 }
 
-// The node reads `tailscale status` for the Mac's IP, which can take 3 s. Null once the node saved the port, else why it did not.
+// The node reads `tailscale status` for the machine's IP, which can take 3 s. Null once the node saved the port, else why it did not.
 // check: the node only answers whether it would save the port.
 export async function savePeerPort(
-  mac: string,
+  machine: string,
   port: number,
   check = false,
 ): Promise<string | null> {
   try {
     const res = await callNode("/peer-ports", {
       method: "POST",
-      body: JSON.stringify({ mac, port, check }),
+      body: JSON.stringify({ machine, port, check }),
       signal: AbortSignal.timeout(6000),
     });
     if (res.ok) return null;
     const { error } = (await res.json().catch(() => ({}))) as { error?: unknown };
-    return typeof error === "string" ? error : `the node answered HTTP ${res.status}`;
+    return typeof error === "string" ? error : `the devsite node answered HTTP ${res.status}`;
   } catch {
-    return `the node does not answer on ${nodeAddress()}`;
+    return `the devsite node does not answer on ${nodeAddress()}`;
   }
 }
 
@@ -248,7 +248,7 @@ async function downloadNewerApp(ctx: CliContext): Promise<string | null> {
   if (running.ok && isOlder(version, running.status.version)) {
     const app = keep ? `devsite.app ${version} in /Applications` : `the newest release ${version}`;
     throw new Error(
-      `the node runs devsite ${running.status.version}, newer than ${app}, and init never installs an older node; stop it, then run init again`,
+      `the devsite node runs devsite ${running.status.version}, newer than ${app}, and init never installs an older node; stop it, then run init again`,
     );
   }
   return keep ? null : downloadApp(release as Release, ctx);
@@ -268,7 +268,7 @@ export async function installNode(ctx: CliContext) {
   const waitMs = nodeWaitMs(ctx);
   if (!(await waitForAnswer(true, waitMs)).ok) {
     throw new Error(
-      `the node did not answer within ${waitMs / 1000} s. See its log: ${nodeLog(ctx.env)}`,
+      `the devsite node did not answer within ${waitMs / 1000} s. See its log: ${nodeLog(ctx.env)}`,
     );
   }
 }

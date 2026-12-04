@@ -274,7 +274,7 @@ test("Caddy from outside Homebrew at /etc/caddy: doctor reads its config from th
   expect(d.stdout).toContain("Caddy: an install devsite does not know");
   expect(d.stdout).toContain("Caddy config: /etc/caddy/Caddyfile (the running Caddy's --config)");
   expect(d.stdout).toContain("devsite's Caddy config: /etc/caddy/devsite.d");
-  expect(d.stdout).not.toContain("devsite knows this Mac's Caddy install");
+  expect(d.stdout).not.toContain("devsite knows this machine's Caddy install");
 });
 
 test("Caddy from outside Homebrew with no --config: init stops and names caddy.config, doctor reports the same", async () => {
@@ -282,7 +282,7 @@ test("Caddy from outside Homebrew with no --config: init stops and names caddy.c
   const caddy = { user: "den", args: "/usr/local/bin/caddy run" };
   const r = await devsite(["init"], { caddyfile: m.caddyfile, answers: { caddy } });
   expect(r.stderr).toContain(
-    "This Mac's Caddy is an install devsite does not know: Caddy runs from /usr/local/bin/caddy, which is not Homebrew's Caddy, with no --config.",
+    "This machine's Caddy is an install devsite does not know: Caddy runs from /usr/local/bin/caddy, which is not Homebrew's Caddy, with no --config.",
   );
   expect(r.stderr).toContain(
     `set caddy.config to the path of your main Caddy config in ${join(r.home, "Library", "Application Support", "devsite", "config.json")}`,
@@ -291,7 +291,7 @@ test("Caddy from outside Homebrew with no --config: init stops and names caddy.c
 
   const d = await devsite(["doctor"], { caddyfile: m.caddyfile, answers: { caddy } });
   expect(d.stdout).toContain(
-    "✗ devsite knows this Mac's Caddy install — Caddy runs from /usr/local/bin/caddy",
+    "✗ devsite knows this machine's Caddy install — Caddy runs from /usr/local/bin/caddy",
   );
   expect(d.stdout).toContain("fix: set caddy.config to the path of your main Caddy config in");
   expect(d.status).toBe(1);
@@ -312,7 +312,7 @@ test("a caddy put under the Homebrew prefix by hand: not Homebrew's, so init sto
 test("no Homebrew: init stops and names caddy.config", async () => {
   const r = await devsite(["init"], { noPrefixOverride: true, answers: { brewPrefix: null } });
   expect(r.stderr).toContain(
-    "This Mac's Caddy is an install devsite does not know: Homebrew is not on this Mac.",
+    "This machine's Caddy is an install devsite does not know: Homebrew is not on this machine.",
   );
   expect(r.stderr).toContain("set caddy.config");
   expect(r.status).toBe(1);

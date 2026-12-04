@@ -1,5 +1,5 @@
 #!/bin/sh
-# A stand-in for the node's sleep listener: it prints each line a test appends to $DEVSITE_FAKE_SLEEP/events, and, as macOS holds a sleep until the listener lets go, waits after "sleep" for the node's line and then writes $DEVSITE_FAKE_SLEEP/released.
+# A stand-in for the devsite node's sleep listener: it prints each line a test appends to $DEVSITE_FAKE_SLEEP/events, and, as macOS holds a sleep until the listener lets go, waits after "sleep" for the node's line and then writes $DEVSITE_FAKE_SLEEP/released.
 d="$DEVSITE_FAKE_SLEEP"
 n=0
 while kill -0 "$PPID" 2>/dev/null; do

@@ -39,7 +39,7 @@ import {
   useNodeWith,
 } from "./machine";
 import { PROTOCOL_HEADER, startTestNode, testNodeProgram, useNodes } from "./node-helpers";
-import { freePort, OTHER_MAC, savedState, statusJson, THIS_MAC } from "./two-macs";
+import { freePort, OTHER_MACHINE, savedState, statusJson, THIS_MACHINE } from "./two-machines";
 
 useMachine();
 useNodes();
@@ -122,7 +122,7 @@ async function init(
   return { ...r, ran, acted, app };
 }
 
-test("a set-up Mac: no prompt, no sudo, no reload, nothing written, exit 0", async () => {
+test("a set-up machine: no prompt, no sudo, no reload, nothing written, exit 0", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const before = snapshot(m.dir);
@@ -148,7 +148,9 @@ test("a changed route file with Caddy running: write it and load the config, no 
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const r = await init(m.caddyfile);
   expect(r.stdout).toContain(`Step 1 of 2: write 1 file in ${m.dir}, as the diff below shows`);
-  expect(r.stdout).toContain("devsite.d/node.caddy — devsite's route to the node, rewritten");
+  expect(r.stdout).toContain(
+    "devsite.d/node.caddy — devsite's route to the devsite node, rewritten",
+  );
   expect(r.stdout).toContain("Step 2 of 2: load the Caddy config through Caddy's admin API");
   expect(r.ran).toContain(`caddy reload --config ${m.caddyfile} --adapter caddyfile`);
   expect(r.acted.filter((c) => c.startsWith("sudo") || c.startsWith("brew"))).toEqual([]);
@@ -171,10 +173,10 @@ test("a macOS firewall that blocks the node's runtime: one step unblocks it in t
     await unblock();
   }
   expect(r.stdout).toMatch(
-    /✗ the macOS firewall lets other machines reach the node — it blocks \//,
+    /✗ the macOS firewall lets other machines reach the devsite node — it blocks \//,
   );
   expect(r.stdout).toContain(
-    "Step 1 of 1: let other machines reach the node through the macOS firewall  [sudo]",
+    "Step 1 of 1: let other machines reach the devsite node through the macOS firewall  [sudo]",
   );
   expect(r.ran.filter((c) => c.startsWith("sudo"))).toEqual([
     `sudo -p \n  Password for sudo (%u):  sh -c ${SOCKETFILTERFW} --unblockapp ${testNodeProgram()}`,
@@ -227,9 +229,9 @@ test("no node: init installs devsite.app as you, before the one sudo call, and t
     node: false,
     answers: { trusted: false, onRegister: () => void useNodeWith() },
   });
-  expect(r.stdout).toContain("✗ the node answers on 127.0.0.1:47380 — no answer");
+  expect(r.stdout).toContain("✗ the devsite node answers on 127.0.0.1:47380 — no answer");
   expect(r.stdout).toContain(
-    "Step 1 of 2: install devsite.app in /Applications and start the node at login, as you",
+    "Step 1 of 2: install devsite.app in /Applications and start the devsite node at login, as you",
   );
   expect(r.stdout).toContain("Step 2 of 2: trust Caddy's local CA  [sudo]");
   const uid = process.getuid?.();
@@ -240,8 +242,8 @@ test("no node: init installs devsite.app as you, before the one sudo call, and t
     "sudo -p \n  Password for sudo (%u):  sh -c caddy trust",
   ]);
   const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
-  expect(after).toContain("✓ the node answers on 127.0.0.1:47380");
-  expect(after).toContain("✓ the node runs from devsite.app, signed by devsite");
+  expect(after).toContain("✓ the devsite node answers on 127.0.0.1:47380");
+  expect(after).toContain("✓ the devsite node runs from devsite.app, signed by devsite");
 });
 
 // The servers a test starts, stopped after it.
@@ -393,7 +395,7 @@ test("a node newer than the newest release and no app: init installs no older no
   serveNodeOf("10.0.0");
   const r = await installApp({ release });
   expect(r.error?.message).toBe(
-    "the node runs devsite 10.0.0, newer than the newest release 9.9.9, and init never installs an older node; stop it, then run init again",
+    "the devsite node runs devsite 10.0.0, newer than the newest release 9.9.9, and init never installs an older node; stop it, then run init again",
   );
   expect(release.downloads).toEqual([]);
   expect(r.ran).toEqual([]);
@@ -404,12 +406,12 @@ test("a node newer than the installed app, which is as new as the newest release
   serveNodeOf("10.0.0");
   const r = await installApp({ release, app: "9.9.9" });
   expect(r.error?.message).toBe(
-    "the node runs devsite 10.0.0, newer than devsite.app 9.9.9 in /Applications, and init never installs an older node; stop it, then run init again",
+    "the devsite node runs devsite 10.0.0, newer than devsite.app 9.9.9 in /Applications, and init never installs an older node; stop it, then run init again",
   );
   expect(r.ran).toEqual([]);
 });
 
-test("a Mac with the old LaunchAgent: init stops that node, removes the LaunchAgent and the copied program, and registers the app", async () => {
+test("a machine with the old LaunchAgent: init stops that node, removes the LaunchAgent and the copied program, and registers the app", async () => {
   const release = await serveRelease("v9.9.9");
   const r = await installApp({ release, legacy: true });
   expect(r.error).toBeNull();
@@ -440,7 +442,7 @@ test("no node and a CA root the keychain trusts: init plans the node only, with 
   });
   expect(r.stdout).toContain("✓ that CA is trusted in the keychain");
   expect(r.stdout).toContain(
-    "Step 1 of 1: install devsite.app in /Applications and start the node at login, as you",
+    "Step 1 of 1: install devsite.app in /Applications and start the devsite node at login, as you",
   );
   expect(r.ran.some((c) => c.startsWith("sudo"))).toBe(false);
   expect(r.stdout).not.toContain("Manual, per-device");
@@ -452,7 +454,7 @@ test("a node that does not come up after the install: init stops and names the n
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, { node: false, env: { DEVSITE_NODE_WAIT_MS: "300" } });
   expect(r.stderr).toContain(
-    `the node did not answer within 0.3 s. See its log: ${join(m.home, "Library", "Logs", "devsite", "node.log")}`,
+    `the devsite node did not answer within 0.3 s. See its log: ${join(m.home, "Library", "Logs", "devsite", "node.log")}`,
   );
   expect(r.status).toBe(1);
 });
@@ -499,7 +501,7 @@ test("init deletes each temp file it writes: after a dry run, a no, a run, and a
   expect(yes.status).toBe(0);
   expect(leftTempFiles()).toEqual([]);
 
-  // A Mac with no Caddy has no admin API either.
+  // A machine with no Caddy has no admin API either.
   await stopAdmin();
   const fresh = setUpMachine({ caddyfile: "", root: null, devsiteFiles: false, installed: false });
   const failed = await init(fresh.caddyfile, { answers: { brewFails: true } });
@@ -522,7 +524,7 @@ test("a file devsite generates whole shows as one line in init, and in full with
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE, devsiteFiles: false });
   const r = await init(m.caddyfile, { stdin: fakeStdin("n", true) });
-  expect(r.stdout).toContain("devsite.d/node.caddy — devsite's route to the node, new");
+  expect(r.stdout).toContain("devsite.d/node.caddy — devsite's route to the devsite node, new");
   // The load reads node.caddy as the write leaves it, so devsite's route stays.
   expect(r.stdout).not.toContain("drops the route");
   expect(r.stdout).not.toContain("+\thandle_errors 502 503 504 {");
@@ -530,7 +532,7 @@ test("a file devsite generates whole shows as one line in init, and in full with
   expect(dry.stdout).toContain("+\thandle_errors 502 503 504 {");
 });
 
-test("a fresh Mac with no Caddy and no node: node, install, write, start Caddy, then the one sudo call", async () => {
+test("a fresh machine with no Caddy and no node: node, install, write, start Caddy, then the one sudo call", async () => {
   const m = setUpMachine({ caddyfile: "", root: null, devsiteFiles: false, installed: false });
   // `brew services start` brings up the admin API, and `launchctl bootstrap` the node, as the real services do.
   const r = await init(m.caddyfile, {
@@ -545,14 +547,14 @@ test("a fresh Mac with no Caddy and no node: node, install, write, start Caddy, 
   const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
   expect(after).toContain(`✓ Caddy is installed — Homebrew at ${m.prefix}`);
   expect(r.stdout).toContain(
-    "Step 1 of 5: install devsite.app in /Applications and start the node at login, as you",
+    "Step 1 of 5: install devsite.app in /Applications and start the devsite node at login, as you",
   );
   expect(r.stdout).toContain("Step 2 of 5: install Caddy with Homebrew");
   expect(r.stdout).toContain("Step 3 of 5: write 3 files");
   expect(r.stdout).toContain("Step 4 of 5: start Caddy as you");
   expect(r.stdout).toContain("Step 5 of 5: trust Caddy's local CA  [sudo]");
   expect(r.stdout).toContain(
-    "– that CA is trusted in the keychain — no project has run on this Mac yet",
+    "– that CA is trusted in the keychain — no project has run on this machine yet",
   );
   expect(r.acted.filter((c) => !/^(launchctl|open) /.test(c))).toEqual([
     "brew install caddy",
@@ -763,33 +765,33 @@ test("a Caddyfile that imports a file outside its folder: the load keeps that fi
   expect(r.status).toBe(0);
 });
 
-// --- a port carried by hand to another Mac's node (#171) ---
+// --- a port carried by hand to another machine's node (#171) ---
 
 test("init --peer-port with a value that is not a port stops before any step, naming the value", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, { argv: ["init", "--peer-port", "Mac mini=52o11"] });
   expect(r.stderr).toContain(
-    "--peer-port takes <mac>=<port>, as `--peer-port 'Mac mini=52011'`; 52o11 is not a port (1-65535)",
+    "--peer-port takes <machine>=<port>, as `--peer-port 'Mac mini=52011'`; 52o11 is not a port (1-65535)",
   );
   expect(r.ran).toEqual([]);
   expect(r.status).toBe(1);
 });
 
-test("init --peer-port with a Mac Tailscale does not list stops before any step, naming the Mac", async () => {
+test("init --peer-port with a machine Tailscale does not list stops before any step, naming the machine", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const before = snapshot(m.dir);
   const r = await init(m.caddyfile, { argv: ["init", "--peer-port", "Mac Studio=52011"] });
   expect(r.stderr).toContain(
-    "Tailscale lists no Mac of your user named Mac Studio; nothing changed.",
+    "Tailscale lists no machine of your user named Mac Studio; nothing changed.",
   );
   expect(r.acted).toEqual([]);
   expect(snapshot(m.dir)).toEqual(before);
   expect(r.status).toBe(1);
 });
 
-test("init --peer-port saves the port for that Mac in the node's state file, as a port that Mac's node tells", async () => {
+test("init --peer-port saves the port for that machine in the node's state file, as a port that machine's node tells", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   // Mac mini's node on the port it got from the OS, as its other ports are taken.
@@ -798,9 +800,9 @@ test("init --peer-port saves the port for that Mac in the node's state file, as 
     res.end("{}");
   });
   const port = await freePort();
-  await new Promise<void>((r) => there.listen(port, OTHER_MAC.ip, r));
+  await new Promise<void>((r) => there.listen(port, OTHER_MACHINE.ip, r));
   const node = await startTestNode(undefined, {
-    tailnet: { status: statusJson(THIS_MAC, [OTHER_MAC]) },
+    tailnet: { status: statusJson(THIS_MACHINE, [OTHER_MACHINE]) },
   });
   process.env.DEVSITE_NODE = node.url;
   const r = await init(m.caddyfile, {
@@ -809,25 +811,27 @@ test("init --peer-port saves the port for that Mac in the node's state file, as 
     stdin: fakeStdin("", false),
   });
   there.close();
-  expect(r.stdout).toContain(`Saved port ${port} for Mac mini: this Mac's node calls it there.`);
-  expect(savedState(node.home).peerPorts).toEqual({ [OTHER_MAC.ip]: port });
+  expect(r.stdout).toContain(
+    `Saved port ${port} for Mac mini: this machine's node calls it there.`,
+  );
+  expect(savedState(node.home).peerPorts).toEqual({ [OTHER_MACHINE.ip]: port });
 });
 
-test("init --dry-run --peer-port with a Mac Tailscale does not list stops, naming the Mac", async () => {
+test("init --dry-run --peer-port with a machine Tailscale does not list stops, naming the machine", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
     argv: ["init", "--dry-run", "--peer-port", "Mac Studio=52011"],
   });
-  expect(r.stderr).toContain("Tailscale lists no Mac of your user named Mac Studio");
+  expect(r.stderr).toContain("Tailscale lists no machine of your user named Mac Studio");
   expect(r.status).toBe(1);
 });
 
-test("init --dry-run --peer-port with a listed Mac saves nothing", async () => {
+test("init --dry-run --peer-port with a listed machine saves nothing", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const node = await startTestNode(undefined, {
-    tailnet: { status: statusJson(THIS_MAC, [OTHER_MAC]) },
+    tailnet: { status: statusJson(THIS_MACHINE, [OTHER_MACHINE]) },
   });
   process.env.DEVSITE_NODE = node.url;
   const r = await init(m.caddyfile, {

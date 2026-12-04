@@ -25,9 +25,9 @@ function routeCommand(command: string, api: string, secret: string | null = SECR
   );
 }
 
-const onMac = test.skipIf(process.platform !== "darwin");
+const onMacOS = test.skipIf(process.platform !== "darwin");
 
-onMac("read-route prints the route's nameservers, one per line", async () => {
+onMacOS("read-route prints the route's nameservers, one per line", async () => {
   const api = fakeSplitDnsApi(["100.64.0.1", "100.64.0.2"]);
   expect(await routeCommand("read-route", api.url)).toEqual({
     status: 0,
@@ -35,19 +35,19 @@ onMac("read-route prints the route's nameservers, one per line", async () => {
   });
 });
 
-onMac("read-route prints nothing for no route", async () => {
+onMacOS("read-route prints nothing for no route", async () => {
   const api = fakeSplitDnsApi(null as Route);
   expect(await routeCommand("read-route", api.url)).toEqual({ status: 0, stdout: "" });
 });
 
-onMac("delete-route clears the route", async () => {
+onMacOS("delete-route clears the route", async () => {
   const api = fakeSplitDnsApi(["100.64.0.1"]);
   expect((await routeCommand("delete-route", api.url)).status).toBe(0);
   expect(api.state.route).toBeNull();
   expect(api.state.clears).toBe(1);
 });
 
-onMac("with no secret, both commands exit 1 and call no API", async () => {
+onMacOS("with no secret, both commands exit 1 and call no API", async () => {
   const api = fakeSplitDnsApi(["100.64.0.1"]);
   expect((await routeCommand("read-route", api.url, null)).status).toBe(1);
   expect((await routeCommand("delete-route", api.url, null)).status).toBe(1);
@@ -55,7 +55,7 @@ onMac("with no secret, both commands exit 1 and call no API", async () => {
   expect(api.state.route).toEqual(["100.64.0.1"]);
 });
 
-onMac("when Tailscale's API gives no answer, both commands exit 1", async () => {
+onMacOS("when Tailscale's API gives no answer, both commands exit 1", async () => {
   const api = fakeSplitDnsApi(["100.64.0.1"]);
   api.state.down = true;
   expect((await routeCommand("read-route", api.url)).status).toBe(1);

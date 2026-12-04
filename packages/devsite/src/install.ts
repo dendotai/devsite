@@ -1,4 +1,4 @@
-// The install seam: where this Mac's Caddy lives and how it runs, so init and doctor never assume one install. This file knows the Homebrew kind; another kind with no config file it can find (no caddy.config setting, no running Caddy's --config) stops init with a message that names the caddy.config setting.
+// The install seam: where this machine's Caddy lives and how it runs, so init and doctor never assume one install. This file knows the Homebrew kind; another kind with no config file it can find (no caddy.config setting, no running Caddy's --config) stops init with a message that names the caddy.config setting.
 import { realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { CliContext } from "./context";
@@ -109,7 +109,7 @@ export function findCaddy(settings: Settings, ctx: CliContext): CaddyInstall {
     const why =
       proc !== null
         ? `Caddy runs from ${proc.binary}, which is not Homebrew's Caddy, with no --config`
-        : "Homebrew is not on this Mac";
+        : "Homebrew is not on this machine";
     return { kind: "unknown", why };
   }
 

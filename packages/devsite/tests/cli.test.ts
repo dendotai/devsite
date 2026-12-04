@@ -1,4 +1,4 @@
-// End-to-end tests of the CLI surface. Runs that stop before init reads this Mac's Caddy spawn the bin shim (src/cli.ts): the real process boundary — exit codes, stdout/stderr routing. Dry runs go in-process through dryRun(), because a spawned run would read this Mac's running Caddy through ps. In-process coverage of parse/dispatch lives in run.test.ts (#9).
+// End-to-end tests of the CLI surface. Runs that stop before init reads this machine's Caddy spawn the bin shim (src/cli.ts): the real process boundary — exit codes, stdout/stderr routing. Dry runs go in-process through dryRun(), because a spawned run would read this machine's running Caddy through ps. In-process coverage of parse/dispatch lives in run.test.ts (#9).
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -69,7 +69,7 @@ test("unknown flag prints usage and exits 1 — a typo'd --dry-run must not appl
   expect(r.stderr).toContain("Usage: devsite");
 });
 
-test("init sets up the Mac from any folder: a folder with no package.json renders the devsite.d tree", async () => {
+test("init sets up the machine from any folder: a folder with no package.json renders the devsite.d tree", async () => {
   const r = await dryRun({ cwd: makeEmptyRepo() });
   expect(r.status).toBe(0);
   expect(r.stdout).toContain("--dry-run: would change");
