@@ -26,6 +26,7 @@ import {
   mockAdmin,
   nodeRoute,
   pki,
+  servedWhileUp,
   setUpMachine,
   snapshot,
   useMachine,
@@ -61,7 +62,8 @@ type Answers = {
 
 function runner(a: Answers = {}) {
   return scriptedRunner((c: CommandCall) => {
-    if (c.cmd === "openssl" && c.args[0] === "s_client") return { stdout: a.served ?? pki.served };
+    if (c.cmd === "openssl" && c.args[0] === "s_client")
+      return servedWhileUp(a.served ?? pki.served);
     if (c.cmd === "security" && c.args[0] === "find-generic-password") {
       return a.secret === false ? { status: 1 } : { stdout: STORED_SECRET_ATTRS };
     }
@@ -159,11 +161,11 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
   const before = snapshot(m.dir);
   const r = await doctor(m);
   expect(r.stdout).toContain(`Caddy: Homebrew at ${m.prefix}`);
-  expect(r.stdout).toContain(`Caddy config: ${m.caddyfile} (Homebrew's default)`);
+  expect(r.stdout).toContain(`Caddy config: ${m.caddyfile} (the running Caddy's --config)`);
   expect(r.stdout).toContain(`devsite's Caddy config: ${join(m.dir, "devsite.d")}`);
   expect(r.stdout).toContain(`Caddy log: ${join(m.prefix, "var", "log", "caddy.log")}`);
-  expect(r.stdout).toContain("Service manager: none, Caddy does not run");
-  expect(r.stdout).toContain("Runs as: you (devsite's default)");
+  expect(r.stdout).toContain("Service manager: brew services");
+  expect(r.stdout).toContain("Runs as: you (the running Caddy)");
   expect(r.stdout).toContain(
     `Caddy storage: ${join(m.dir, "storage")} (the Caddyfile's storage line)`,
   );
@@ -197,6 +199,7 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
   expect(snapshot(m.dir)).toEqual(before);
   expect(r.calls.map((c) => c.cmd)).toEqual([
     "ps",
+    "brew",
     "tailscale",
     TAILSCALE_APP,
     "security",
@@ -204,7 +207,7 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
     "security",
   ]);
   // The Setup section's Tailscale secret line reads the item's attributes, never the secret.
-  expect(r.calls[3]?.args).toEqual([
+  expect(r.calls.find((c) => c.cmd === "security")?.args).toEqual([
     "find-generic-password",
     "-s",
     "devsite",
@@ -212,7 +215,7 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
     "tailscale-oauth-client-secret",
   ]);
   // The certificate check connects to this Mac with the host as SNI, so it needs no DNS.
-  expect(r.calls[4]?.args).toEqual([
+  expect(r.calls.find((c) => c.cmd === "openssl")?.args).toEqual([
     "s_client",
     "-connect",
     "127.0.0.1:443",
@@ -220,7 +223,7 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
     HOST,
     "-showcerts",
   ]);
-  expect(r.calls[5]?.args).toEqual([
+  expect(r.calls.filter((c) => c.cmd === "security").at(-1)?.args).toEqual([
     "verify-cert",
     "-c",
     join(m.dir, "storage", "pki", "authorities", "local", "root.crt"),
@@ -230,7 +233,6 @@ test("a set-up Mac: every check is green, exit 0, nothing written, no sudo", asy
 });
 
 test("a Caddyfile with no storage line and Caddy stopped: the Setup section names the data dir brew services gives Caddy", async () => {
-  await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   writeFileSync(m.caddyfile, "import devsite.d/*.caddy # devsite\n");
   const r = await doctor(m);
@@ -281,12 +283,15 @@ test("the Setup section names every place devsite writes, written or not, and ne
 
 // --- the Caddy checks, red ---
 
-test("the admin API does not answer: red with its fix, and the route checks are skipped", async () => {
+test("the admin API does not answer: red with its fix, and the route and served-certificate checks are skipped", async () => {
   // The suites' default admin address (tests/setup.ts) has no listener.
   const r = await doctor(setUpMachine());
   expect(r.stdout).toContain("✗ Caddy's admin API answers — no answer");
   expect(r.stdout).toContain("fix: run `bunx devsite init`");
   expect(r.stdout).toContain("– devsite's route — it needs the admin API");
+  expect(r.stdout).toContain(
+    "– the served certificate chains to the CA in Caddy's storage — Caddy's admin API does not answer",
+  );
   expect(r.stdout).toContain("1 check red.");
   expect(r.status).toBe(1);
 });
@@ -369,7 +374,7 @@ test("no CA in Caddy's storage: red, and the trust check is skipped", async () =
     "✗ the served certificate chains to the CA in Caddy's storage — no CA at",
   );
   expect(r.stdout).toContain("– that CA is trusted in the keychain — no CA to check");
-  expect(r.calls.map((c) => c.cmd)).toEqual(["ps", "tailscale", TAILSCALE_APP, "security"]);
+  expect(r.calls.map((c) => c.cmd)).toEqual(["ps", "brew", "tailscale", TAILSCALE_APP, "security"]);
   expect(r.status).toBe(1);
 });
 
@@ -508,7 +513,7 @@ test("a storage devsite cannot read and no CA from the admin API: the CA checks 
   expect(r.stdout).toContain(
     "– the served certificate chains to the CA in Caddy's storage — devsite cannot read the Caddyfile's storage line, storage redis, and Caddy's admin API gives no CA",
   );
-  expect(r.calls.map((c) => c.cmd)).toEqual(["ps", "tailscale", TAILSCALE_APP, "security"]);
+  expect(r.calls.map((c) => c.cmd)).toEqual(["ps", "brew", "tailscale", TAILSCALE_APP, "security"]);
   expect(r.status).toBe(0);
 });
 

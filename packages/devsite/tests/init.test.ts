@@ -25,12 +25,15 @@ import {
 import {
   blockSelfCall,
   HOST,
+  installCaddy,
   mockAdmin,
   nodeRoute,
   pki,
+  servedWhileUp,
   setUpMachine,
   snapshot,
   staleRoute,
+  stopAdmin,
   USER_CADDYFILE,
   useMachine,
   useNodeWith,
@@ -43,10 +46,12 @@ useNodes();
 
 const SET_UP_CADDYFILE = USER_CADDYFILE;
 
-// adapted: what `caddy adapt` prints for the user's Caddyfile (the real `caddy adapt` when left out); null fails the adapt. onRegister: what the app's register brings up.
+// adapted: what `caddy adapt` prints for the user's Caddyfile (the real `caddy adapt` when left out); null fails the adapt. onBrew: what `brew services start` brings up; onInstall: what `brew install caddy` lays down. onRegister: what the app's register brings up. servedAfterReload: the chain Caddy serves once a `caddy reload` loads the Caddyfile.
 type Answers = {
   trusted?: boolean;
   onBrew?: () => void;
+  onInstall?: () => void;
+  servedAfterReload?: string;
   onRegister?: () => void;
   adapted?: object | null;
   brewFails?: boolean;
@@ -57,6 +62,7 @@ type Answers = {
 // diff runs for real, so the printed plan carries the real diff; every other command is scripted.
 function runner(a: Answers = {}) {
   let unblocked = false;
+  let served = pki.served;
   return scriptedRunner((c: CommandCall) => {
     if (c.cmd === "diff") return processRunner(c.cmd, c.args, { capture: c.capture });
     if (c.cmd === "sudo" && c.args.join(" ").includes("--unblockapp")) unblocked = true;
@@ -65,11 +71,15 @@ function runner(a: Answers = {}) {
       const state = unblocked ? "permitted" : "blocked";
       return { stdout: `Incoming connection to ${c.args[1]} is ${state} ` };
     }
-    if (c.cmd === "openssl" && c.args[0] === "s_client") return { stdout: pki.served };
+    if (c.cmd === "openssl" && c.args[0] === "s_client") return servedWhileUp(served);
     if (c.cmd === "security") return { status: a.trusted === false ? 1 : 0 };
     if (/(?:^|\/)tailscale$/i.test(c.cmd)) return MISSING;
     if (c.cmd === "brew" && a.brewFails) return { status: 1 };
-    if (c.cmd === "brew" && c.args[0] === "services") a.onBrew?.();
+    if (c.cmd === "brew" && c.args[0] === "services" && c.args[1] !== "info") a.onBrew?.();
+    if (c.cmd === "brew" && c.args[0] === "install") a.onInstall?.();
+    if (c.cmd === "caddy" && c.args[0] === "reload" && a.servedAfterReload !== undefined) {
+      served = a.servedAfterReload;
+    }
     if (c.cmd === "open" && c.args.at(-1) === "register") a.onRegister?.();
     if (c.cmd === "caddy" && c.args[0] === "adapt") {
       if (a.adapted === undefined) return processRunner(c.cmd, c.args, { capture: c.capture });
@@ -101,9 +111,12 @@ async function init(
     env,
   });
   const ran = calls.filter((c) => c.cmd !== "diff").map((c) => [c.cmd, ...c.args].join(" "));
-  // The commands that act on Caddy, the keychain, or the node, in the order they ran.
+  // The commands that act on Caddy, the keychain, or the node, in the order they ran; `caddy adapt` and `brew services info` only read.
   const acted = ran.filter(
-    (c) => /^(brew|caddy|sudo|launchctl|open )/.test(c) && !c.startsWith("caddy adapt "),
+    (c) =>
+      /^(brew|caddy|sudo|launchctl|open )/.test(c) &&
+      !c.startsWith("caddy adapt ") &&
+      !c.startsWith("brew services info "),
   );
   const app = join(env.DEVSITE_SYSTEM_ROOT as string, "Applications", "devsite.app");
   return { ...r, ran, acted, app };
@@ -120,6 +133,7 @@ test("a set-up Mac: no prompt, no sudo, no reload, nothing written, exit 0", asy
   expect(r.stdout).not.toContain("Apply these changes?");
   expect(r.ran).toEqual([
     "ps -axo pid=,ppid=,user=,args=",
+    "brew services info caddy --json",
     "tailscale status --json",
     "/Applications/Tailscale.app/Contents/MacOS/Tailscale status --json",
     `openssl s_client -connect 127.0.0.1:443 -servername ${HOST} -showcerts`,
@@ -137,7 +151,7 @@ test("a changed route file with Caddy running: write it and load the config, no 
   expect(r.stdout).toContain("devsite.d/node.caddy — devsite's route to the node, rewritten");
   expect(r.stdout).toContain("Step 2 of 2: load the Caddy config through Caddy's admin API");
   expect(r.ran).toContain(`caddy reload --config ${m.caddyfile} --adapter caddyfile`);
-  expect(r.ran.filter((c) => c.startsWith("sudo") || c.startsWith("brew"))).toEqual([]);
+  expect(r.acted.filter((c) => c.startsWith("sudo") || c.startsWith("brew"))).toEqual([]);
   expect(readFileSync(join(m.dir, "devsite.d", "node.caddy"), "utf8")).toContain(
     "reverse_proxy 127.0.0.1:47380",
   );
@@ -174,7 +188,7 @@ test("an untrusted CA: one step, one sudo call, no write and no reload", async (
   expect(r.ran.filter((c) => c.startsWith("sudo"))).toEqual([
     "sudo -p \n  Password for sudo (%u):  sh -c caddy trust",
   ]);
-  expect(r.ran.filter((c) => c.startsWith("caddy") || c.startsWith("brew"))).toEqual([]);
+  expect(r.acted.filter((c) => c.startsWith("caddy") || c.startsWith("brew"))).toEqual([]);
   expect(r.status).toBe(0);
 });
 
@@ -501,6 +515,8 @@ test("init deletes each temp file it writes: after a dry run, a no, a run, and a
   expect(yes.status).toBe(0);
   expect(leftTempFiles()).toEqual([]);
 
+  // A Mac with no Caddy has no admin API either.
+  await stopAdmin();
   const fresh = setUpMachine({ caddyfile: "", root: null, devsiteFiles: false, installed: false });
   const failed = await init(fresh.caddyfile, { answers: { brewFails: true } });
   expect(failed.stderr).toContain("`brew install caddy` failed");
@@ -534,11 +550,14 @@ test("a fresh Mac with no Caddy and no node: node, install, write, start Caddy, 
   const r = await init(m.caddyfile, {
     node: false,
     answers: {
+      onInstall: () => installCaddy(m.prefix),
       onBrew: () => void mockAdmin([nodeRoute()]),
       onRegister: () => void useNodeWith(),
     },
   });
   expect(r.stdout).toContain(`✗ Caddy is installed — Homebrew has no caddy formula at ${m.prefix}`);
+  const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
+  expect(after).toContain(`✓ Caddy is installed — Homebrew at ${m.prefix}`);
   expect(r.stdout).toContain(
     "Step 1 of 5: install devsite.app in /Applications and start the node at login, as you",
   );
@@ -655,8 +674,10 @@ test("a letter of a layout yeah-no does not know asks again, with a hint on the 
 test("a certificate from another CA: init loads the Caddyfile, so Caddy uses its storage", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE, root: pki.otherRoot });
-  const r = await init(m.caddyfile);
+  const r = await init(m.caddyfile, { answers: { servedAfterReload: pki.otherServed } });
   expect(r.stdout).toContain(`is served a certificate from another CA`);
+  const after = r.stdout.slice(r.stdout.indexOf("Checks after this run"));
+  expect(after).toContain(`✓ the served certificate chains to the CA in Caddy's storage — ${HOST}`);
   expect(r.stdout).toContain("Step 1 of 1: load the Caddy config through Caddy's admin API");
   expect(r.acted).toEqual([`caddy reload --config ${m.caddyfile} --adapter caddyfile`]);
   expect(r.status).toBe(0);

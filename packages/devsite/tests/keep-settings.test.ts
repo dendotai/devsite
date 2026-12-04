@@ -1,6 +1,6 @@
 // init keeps the user's Caddy settings (#72): the storage Caddy already uses, a default_bind that guards the user's own sites, and a config that is not a Caddyfile. run(argv) over a scratch Homebrew prefix, a scripted runner, and a local mock of Caddy's admin API.
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { processRunner } from "../src/context";
 import {
@@ -18,6 +18,7 @@ import {
   mockAdmin,
   nodeRoute,
   pki,
+  servedWhileUp,
   setUpMachine,
   snapshot,
   staleRoute,
@@ -30,7 +31,7 @@ useMachine();
 type Answers = {
   // The `caddy run` line ps prints.
   caddy?: { user: string; args: string; pid?: number };
-  // The environment `ps -E` shows for the Caddy process; undefined shows none, as for another user's process.
+  // The environment `ps -E` shows for the Caddy process; undefined shows the user's HOME for a Caddy of the user's own, and none for a root Caddy, as ps shows the environment of the user's own processes only.
   env?: string;
   trusted?: boolean;
 };
@@ -39,7 +40,9 @@ function runner(a: Answers) {
   return scriptedRunner((c: CommandCall) => {
     if (c.cmd === "diff") return processRunner(c.cmd, c.args, { capture: c.capture });
     if (c.cmd === "ps" && c.args[0] === "-E") {
-      return { stdout: `${a.caddy?.args ?? ""}${a.env === undefined ? "" : ` ${a.env}`}\n` };
+      const own = a.caddy !== undefined && a.caddy.user !== "root";
+      const env = a.env ?? (own ? `HOME=${process.env.DEVSITE_USER_HOME}` : undefined);
+      return { stdout: `${a.caddy?.args ?? ""}${env === undefined ? "" : ` ${env}`}\n` };
     }
     if (c.cmd === "ps") {
       const p = a.caddy;
@@ -55,7 +58,7 @@ function runner(a: Answers) {
     if (c.cmd === "caddy" && c.args[0] === "reload" && !c.args.includes("--adapter")) {
       loadAdminConfig(JSON.parse(readFileSync(c.args[2] as string, "utf8")));
     }
-    if (c.cmd === "openssl") return { stdout: pki.served };
+    if (c.cmd === "openssl") return servedWhileUp(pki.served);
     if (c.cmd === "security") return { status: a.trusted === false ? 1 : 0 };
     return {};
   });
@@ -229,9 +232,25 @@ const RESTART_NOTE =
   "Caddy runs with no --config and no --resume: a restart drops devsite's route; start Caddy with --resume, or run bunx devsite init after each restart.";
 const PAGE = "the devsite node is not running";
 
+// A Caddy of the user's own with no storage line keeps its CA in its data dir under the user's home.
+function caInDataDir(home: string) {
+  const local = join(
+    home,
+    "Library",
+    "Application Support",
+    "Caddy",
+    "pki",
+    "authorities",
+    "local",
+  );
+  mkdirSync(local, { recursive: true });
+  writeFileSync(join(local, "root.crt"), pki.root);
+}
+
 // A JSON config of the user's with a server on :443, as Caddy loaded it.
 function jsonMachine() {
   const m = setUpMachine({ caddyfile: "" });
+  caInDataDir(m.home);
   const json = join(m.dir, "caddy.json");
   const user = {
     apps: {
@@ -316,6 +335,7 @@ test("a config file that is not JSON: init prints the JSON, with the one-line an
 
 test("a Caddy run with no --config: init writes devsite's objects through the admin API and says a restart drops them", async () => {
   const m = setUpMachine({ caddyfile: "", devsiteFiles: false });
+  caInDataDir(m.home);
   const caddy = { user: "den", args: `${m.prefix}/opt/caddy/bin/caddy run`, pid: 4242 };
   await mockAdmin([], { config: { apps: { http: { servers: { mine: { listen: [":443"] } } } } } });
   const r = await devsite(["init"], m.caddyfile, { caddy });
@@ -370,6 +390,7 @@ test("a Caddy config that turns persist off: the plan says a restart drops devsi
 
 test("a Caddy run with no --config and caddy.run manual: init prints the JSON and writes nothing to Caddy", async () => {
   const m = setUpMachine({ caddyfile: "", devsiteFiles: false });
+  caInDataDir(m.home);
   const caddy = { user: "den", args: `${m.prefix}/opt/caddy/bin/caddy run`, pid: 4242 };
   await mockAdmin([]);
   const settings = { caddy: { run: "manual" } };

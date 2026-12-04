@@ -22,6 +22,7 @@ import {
   mockAdmin,
   nodeRoute,
   pki,
+  servedWhileUp,
   setUpMachine,
   snapshot,
   USER_CADDYFILE,
@@ -137,7 +138,7 @@ function runner(net: Net) {
   let changedAt: number | null = null;
   return scriptedRunner((c: CommandCall) => {
     if (c.cmd === "diff") return processRunner(c.cmd, c.args, { capture: c.capture });
-    if (c.cmd === "openssl") return { stdout: pki.served };
+    if (c.cmd === "openssl") return servedWhileUp(pki.served);
     if (c.cmd === "security" && c.args[0] === "find-generic-password") {
       if (net.noSecret && !stored) return { status: 44 };
       if (c.args.includes("-w")) return { stdout: `${SECRET}\n` };
@@ -167,9 +168,9 @@ function runner(net: Net) {
       }
       if (c.args[0] === "status") return { stdout: net.devices ?? "" };
       if (c.args[0] === "dns") {
-        const route = net.api ? lagged(net.api.state.route ?? []) : net.route;
+        const route = shownRoute();
         if (route === null) return { status: 1 };
-        return { stdout: dnsStatus(...(route ?? [net.tailscale])) };
+        return { stdout: dnsStatus(...route) };
       }
       return { stdout: `${net.tailscale}\n` };
     }
@@ -188,8 +189,10 @@ function runner(net: Net) {
         ].join("\n"),
       };
     }
+    // With no split DNS route for .internal, the Mac's resolver has nowhere to ask, so it gives no address.
     if (c.cmd === "dscacheutil") {
-      return { stdout: net.mac == null ? "" : `name: x\nip_address: ${net.mac}\n\n` };
+      const routed = (shownRoute() ?? []).length > 0;
+      return { stdout: net.mac == null || !routed ? "" : `name: x\nip_address: ${net.mac}\n\n` };
     }
     if (c.cmd === "launchctl") return { status: net.loaded ? 0 : 113 };
     if (c.cmd === "sudo") {
@@ -198,6 +201,12 @@ function runner(net: Net) {
     }
     return {};
   });
+
+  // The nameservers `tailscale dns status` lists for .internal, or null when it fails.
+  function shownRoute(): string[] | null {
+    if (net.api) return lagged(net.api.state.route ?? []);
+    return net.route === undefined ? [net.tailscale] : net.route;
+  }
 
   function lagged(route: string[]): string[] {
     const lag = net.routeLagMs;
@@ -256,7 +265,7 @@ async function devsite(
   }
   expect(readFileSync(join(m.dir, "dnsmasq.conf"), "utf8")).toBe(USER_CONF);
   const sudo = ran.filter((c) => c.startsWith("sudo"));
-  return { ...r, ran, sudo };
+  return { ...r, ran, sudo, calls };
 }
 
 // --- no Tailscale ---
@@ -272,7 +281,7 @@ test("no Tailscale: doctor has no dnsmasq checks, and init installs nothing", as
 
   const i = await devsite(["init"], m, { tailscale: "absent" });
   expect(i.stdout).toContain("Nothing to do: init changed nothing.");
-  expect(i.ran.filter((c) => c.startsWith("brew") || c.startsWith("launchctl"))).toEqual([]);
+  expect(i.ran.filter((c) => /^(brew (?!services info)|launchctl)/.test(c))).toEqual([]);
   expect(i.sudo).toEqual([]);
   expect(snapshot(m.systemRoot)).toEqual(before);
   expect(i.status).toBe(0);
@@ -567,7 +576,7 @@ test("dnsmasq.run is manual: doctor names what must be true, and init installs a
   const before = snapshot(m.systemRoot);
   const i = await devsite(["init"], m, { tailscale: IP }, { settings });
   expect(i.stdout).toContain("Nothing to do: init changed nothing.");
-  expect(i.ran.filter((c) => c.startsWith("brew"))).toEqual([]);
+  expect(i.ran.filter((c) => /^brew (?!services info)/.test(c))).toEqual([]);
   expect(i.sudo).toEqual([]);
   expect(snapshot(m.systemRoot)).toEqual(before);
   expect(i.status).toBe(0);
@@ -976,7 +985,8 @@ test("the route names a Mac whose node does not answer: doctor is red and names 
   const net: Net = {
     ...SET_UP,
     route: [OTHER_IP],
-    mac: OTHER_IP,
+    // That Mac is off, so the lookup the route sends there gets no answer.
+    mac: null,
     devices: `${IP}  this-mac  dev@  macOS  -\n${OTHER_IP}  other-mac  dev@  macOS  -\n`,
   };
   const d = await devsite(["doctor"], m, net);
@@ -1001,14 +1011,15 @@ test("`tailscale dns status` gives no answer: doctor names the Tailscale update"
 
 test("the Mac's lookup gets a time limit, so a split DNS route to a Mac that is off cannot stall init", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
-  const { runCommand, calls } = runner({ tailscale: IP, dig: IP, mac: IP, loaded: true });
-  await cli(["doctor"], {
-    cwd: makeRepo(),
-    caddyfile: m.caddyfile,
-    runCommand,
-    env: { DEVSITE_SYSTEM_ROOT: m.systemRoot },
-  });
-  const lookup = calls.find((c) => c.cmd === "dscacheutil");
+  // The route names a Mac that is off, so the lookup it sends there gets no answer.
+  const net: Net = {
+    ...SET_UP,
+    route: [OTHER_IP],
+    mac: null,
+    devices: `${IP}  this-mac  dev@  macOS  -\n${OTHER_IP}  other-mac  dev@  macOS  -\n`,
+  };
+  const r = await devsite(["init"], m, net);
+  const lookup = r.calls.find((c) => c.cmd === "dscacheutil");
   expect(lookup?.timeoutMs).toBe(3000);
 });
 

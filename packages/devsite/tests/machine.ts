@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type AdminOp, applyOp } from "../src/caddy-json";
 import { NODE_ROUTE_FILE, renderGuardFile, renderNodeRoute } from "../src/commands/init";
+import type { CliContext } from "../src/context";
 import { scratchCaddyfile } from "./helpers";
 import { startTestNode, type TestNode } from "./node-helpers";
 
@@ -114,12 +115,7 @@ export function useMachine() {
     process.env.DEVSITE_NODE = saved.node;
     process.env.DEVSITE_USER_HOME = saved.home;
     await Promise.all(nodes.splice(0).map((n) => n.stop()));
-    await Promise.all(
-      servers.splice(0).map((s) => {
-        s.closeAllConnections();
-        return new Promise((r) => s.close(r));
-      }),
-    );
+    await stopAdmin();
   });
 }
 
@@ -201,6 +197,61 @@ export async function mockAdmin(
   process.env.DEVSITE_CADDY_ADMIN = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+// Caddy stops: every admin API mock closes.
+export async function stopAdmin() {
+  await Promise.all(
+    servers.splice(0).map((s) => {
+      s.closeAllConnections();
+      return new Promise((r) => s.close(r));
+    }),
+  );
+}
+
+export function adminUp(): boolean {
+  return servers.some(
+    (s) =>
+      s.listening &&
+      process.env.DEVSITE_CADDY_ADMIN === `http://127.0.0.1:${(s.address() as AddressInfo).port}`,
+  );
+}
+
+const BREW_CADDY_PID = 701;
+
+// A Mac whose Caddy admin API answers runs Caddy: where the test's runner shows no Caddy, ps shows Homebrew's Caddy as `brew services` runs it, as the user, with the environment its formula sets, and `brew services info` names its pid.
+export function runningCaddy(
+  inner: CliContext["runCommand"],
+  env: CliContext["env"],
+): CliContext["runCommand"] {
+  // Whether the last ps showed this Caddy, so `brew services info` names its pid.
+  let shown = false;
+  return (cmd, args, opts) => {
+    const r = inner(cmd, args, opts);
+    const prefix = env.DEVSITE_BREW_PREFIX;
+    if (cmd !== "ps" && cmd !== "brew") return r;
+    if (prefix === undefined || !adminUp()) return r;
+    const given = r.status === 0 ? r.stdout : "";
+    const run = `${prefix}/opt/caddy/bin/caddy run --config ${prefix}/etc/Caddyfile`;
+    if (cmd === "ps" && args[0] === "-axo") {
+      shown = !/caddy run/.test(given);
+      if (shown) return { status: 0, stdout: `${given}  ${BREW_CADDY_PID}     1 me  ${run}\n` };
+    }
+    if (cmd === "ps" && args[0] === "-E" && args.at(-1) === String(BREW_CADDY_PID)) {
+      const vars = `HOME=${env.DEVSITE_USER_HOME} XDG_DATA_HOME=${prefix}/var/lib`;
+      return { status: 0, stdout: `${run} ${vars}\n` };
+    }
+    if (cmd === "brew" && args[0] === "services" && args[1] === "info" && shown) {
+      const log_path = `${prefix}/var/log/caddy.log`;
+      const service = { name: "caddy", pid: BREW_CADDY_PID, loaded: true, log_path };
+      return { status: 0, stdout: JSON.stringify([service]) };
+    }
+    return r;
+  };
+}
+
+// What `openssl s_client` to 127.0.0.1:443 gives: `served`, while Caddy runs; nothing, as for a closed port, while it does not.
+export const servedWhileUp = (served: string) =>
+  adminUp() ? { stdout: served } : { status: 1, stdout: "" };
+
 // devsite's route as Caddy holds it once it loaded devsite.d: what `caddy adapt` makes of the files init writes.
 export function nodeRoute(): unknown {
   const dir = mkdtempSync(join(tmpdir(), "devsite-adapt-"));
@@ -275,13 +326,7 @@ export function setUpMachine(
   const caddyfile = scratchCaddyfile();
   const dir = dirname(caddyfile);
   const prefix = dirname(dir);
-  if (opts.installed !== false) {
-    // As Homebrew lays it out: the formula under opt/, and bin/caddy a link to it.
-    mkdirSync(join(prefix, "opt", "caddy", "bin"), { recursive: true });
-    writeFileSync(join(prefix, "opt", "caddy", "bin", "caddy"), "");
-    mkdirSync(join(prefix, "bin"));
-    symlinkSync(join(prefix, "opt", "caddy", "bin", "caddy"), join(prefix, "bin", "caddy"));
-  }
+  if (opts.installed !== false) installCaddy(prefix);
   const storage = join(dir, "storage");
   const text = opts.caddyfile ?? SET_UP_CADDYFILE;
   writeFileSync(caddyfile, text.replaceAll("STORAGE", storage));
@@ -299,6 +344,14 @@ export function setUpMachine(
     writeFileSync(join(dir, "devsite.d", "guard.caddy"), renderGuardFile());
   }
   return { caddyfile, dir, storage, prefix, home };
+}
+
+// Homebrew's caddy binary under a prefix, as `brew install caddy` lays it out: the formula under opt/, and bin/caddy a link to it.
+export function installCaddy(prefix: string) {
+  mkdirSync(join(prefix, "opt", "caddy", "bin"), { recursive: true });
+  writeFileSync(join(prefix, "opt", "caddy", "bin", "caddy"), "");
+  mkdirSync(join(prefix, "bin"), { recursive: true });
+  symlinkSync(join(prefix, "opt", "caddy", "bin", "caddy"), join(prefix, "bin", "caddy"));
 }
 
 // devsite's route file as an older devsite left it, so init rewrites it.

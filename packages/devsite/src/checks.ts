@@ -166,6 +166,7 @@ async function certChecks(
   target: CertTarget,
   storage: Storage,
   ctx: CliContext,
+  adminUp: boolean,
 ): Promise<Result[]> {
   // doctor writes nothing that outlives the run, so the admin API's root goes to a temp file the check deletes.
   const temp = join(tmpdir(), `devsite-caddy-root-${process.pid}.crt`);
@@ -178,7 +179,7 @@ async function certChecks(
         trustCheck(rootCrt, storage, ctx, target.skip),
       ];
     }
-    return await certChecksOf(target.host, rootCrt, storage, ctx);
+    return await certChecksOf(target.host, rootCrt, storage, ctx, adminUp);
   } finally {
     rmSync(temp, { force: true });
   }
@@ -207,6 +208,7 @@ async function certChecksOf(
   rootCrt: string | null,
   storage: Storage,
   ctx: CliContext,
+  adminUp: boolean,
 ): Promise<Result[]> {
   if (rootCrt === null) {
     const detail = `devsite cannot read ${storage.source}, and Caddy's admin API gives no CA`;
@@ -235,7 +237,14 @@ async function certChecksOf(
     served = pemCerts(r.outRaw);
   } catch {}
   const results: Result[] = [];
-  if (served.length === 0) {
+  // With the admin API down, an empty 443 says only what the admin API check already said, and a load cannot fix it.
+  if (served.length === 0 && !adminUp) {
+    results.push({
+      state: "skipped",
+      label: chainLabel,
+      detail: "Caddy's admin API does not answer",
+    });
+  } else if (served.length === 0) {
     results.push({
       state: "red",
       label: chainLabel,
@@ -314,7 +323,7 @@ export async function caddyChecks(
     results.push(adminDown(install, admin.why, runManual));
     results.push({ state: "skipped", label: "devsite's route", detail: "it needs the admin API" });
   }
-  results.push(...(await certChecks(cert, storage, ctx)));
+  results.push(...(await certChecks(cert, storage, ctx, admin.ok)));
   if (jsonFix === undefined) return results;
   return results.map((r) =>
     r.state === "red" && r.repair === "load" ? { ...r, fix: jsonFix } : r,
