@@ -143,7 +143,8 @@ export async function doctor(ctx: CliContext = processContext()): Promise<number
 
   const install = findCaddy(read.settings, ctx);
   const storage = install.kind === "unknown" ? null : await findStorage(install, ctx);
-  const dns = probeDnsmasq(read.settings, ctx);
+  const peerStates = node.ok ? await readPeers() : [];
+  const dns = probeDnsmasq(read.settings, peerStates, ctx);
   printSetup(install, storage, dns, ctx, paint);
 
   const caddyResults: Result[] =
@@ -164,7 +165,6 @@ export async function doctor(ctx: CliContext = processContext()): Promise<number
   printSection("Caddy", caddyResults, paint, ctx);
   results.push(...caddyResults);
 
-  const peerStates = node.ok ? await readPeers() : [];
   const tailscale = tailscaleChecks(dns.tailscale, peerStates, ctx);
   if (tailscale.length > 0) {
     printSection("Tailscale", tailscale, paint, ctx);

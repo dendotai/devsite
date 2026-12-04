@@ -948,7 +948,7 @@ function printPhoneSteps(caRoot: string | null, ctx: CliContext) {
     [
       "",
       "Manual, per-device (one-time — can't be automated from here):",
-      "  • On each phone: install and trust the CA root, then open a project at https://<name>.internal",
+      "  - On each phone: install and trust the CA root, then open a project at https://<name>.internal",
       caRoot === null
         ? `      Caddy makes its CA when it first serves a project; then save it with \`curl -s ${adminBase()}/pki/ca/local | jq -r .root_certificate > caddy-root.crt\``
         : `      ${caRoot}`,
@@ -1445,8 +1445,9 @@ async function runInit(
   ctx.stdout.write(`${paint(BOLD, "devsite init")}\n`);
 
   const node = await readNode();
-  const dns = probeDnsmasq(settings, ctx);
-  const tailscale = tailscaleChecks(dns.tailscale, node.ok ? await readPeers() : [], ctx);
+  const peers = node.ok ? await readPeers() : [];
+  const dns = probeDnsmasq(settings, peers, ctx);
+  const tailscale = tailscaleChecks(dns.tailscale, peers, ctx);
   const checks = [
     ...nodeChecks(node, ctx),
     ...(await caddyChecks(install, storage, ctx, {
@@ -1590,7 +1591,8 @@ async function runInit(
   const after = installAfter(settings, install, ctx);
   const storageAfter = await findStorage(after, ctx);
   const nodeAfter = await readNode();
-  const dnsAfter = probeDnsmasq(settings, ctx);
+  const peersAfter = nodeAfter.ok ? await readPeers() : [];
+  const dnsAfter = probeDnsmasq(settings, peersAfter, ctx);
   const checksAfter = [
     ...nodeChecks(nodeAfter, ctx),
     ...(await caddyChecks(after, storageAfter, ctx, {
@@ -1598,7 +1600,7 @@ async function runInit(
       runManual,
       jsonFix: printsJson ? JSON_FIX_IN_INIT : undefined,
     })),
-    ...tailscaleChecks(dnsAfter.tailscale, nodeAfter.ok ? await readPeers() : [], ctx),
+    ...tailscaleChecks(dnsAfter.tailscale, peersAfter, ctx),
     ...dnsAfter.checks,
   ];
   // A check the run just tried to fix points at that step: its fix line would send the user back to this same run. A manual step that failed stopped the run, so one that is still red was skipped and keeps its fix.
@@ -1617,7 +1619,13 @@ async function runInit(
   ctx.stdout.write(jsonHelp);
   if (steps.some((s) => s.repair === "trust") || caImport?.replaces) {
     const phoneRoot = join(supportDir(ctx.env), "caddy-root.crt");
-    printPhoneSteps(await caRootFile(storageAfter, phoneRoot), ctx);
+    // With no root file in the storage, the running Caddy may still hand its root over.
+    const inStorage = await caRootFile(storageAfter, phoneRoot);
+    const caRoot =
+      inStorage !== null && existsSync(inStorage)
+        ? inStorage
+        : await caRootFile({ ...storageAfter, root: null }, phoneRoot);
+    printPhoneSteps(caRoot, ctx);
   }
   if (stillRed.every((r) => r.state !== "red")) {
     ctx.stdout.write("\nFrom now on, run `bun dev` in any project; it needs no sudo.\n");

@@ -7,7 +7,7 @@ import pkg from "../package.json";
 import { adminBase, caddy } from "./caddy-admin";
 import type { CliContext } from "./context";
 import { appPath, type NodeAnswer, nodeAddress, runsFromApp, signedByDevsite } from "./devsite-app";
-import { startsWithGuard } from "./guard.mjs";
+import { sourcesGuardLetsIn } from "./guard.mjs";
 import { describeKind, type KnownInstall } from "./install";
 import { BOLD, DIM, exec, GREEN, type Paint, RED } from "./io";
 import { type PeerState, PROTOCOL, TAILNET_REFRESH_MS, type TailnetListener } from "./node-api";
@@ -102,14 +102,17 @@ function routeChecks(servers: Servers): Result[] {
   const routes = servers[found.server]?.routes ?? [];
   const route = routes[found.index] as CaddyRoute;
   const guardLabel = "devsite's route starts with the LAN guard";
+  const letsIn = sourcesGuardLetsIn(route);
+  const guardFault =
+    letsIn === null ? "the guard is missing" : `the guard lets ${letsIn.join(", ")} in`;
   const results: Result[] = [
     { state: "green", label: routeLabel },
-    startsWithGuard(route)
+    letsIn?.length === 0
       ? { state: "green", label: guardLabel }
       : {
           state: "red",
           label: guardLabel,
-          detail: "the guard is missing, so the LAN reaches the dev servers",
+          detail: `${guardFault}, so the LAN reaches the dev servers`,
           fix: INIT,
           repair: "load",
         },

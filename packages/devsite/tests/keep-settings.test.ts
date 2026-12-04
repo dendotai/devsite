@@ -163,6 +163,14 @@ test("default_bind and a site block of the user's own: the plan guards the site,
   const text = readFileSync(m.caddyfile, "utf8");
   expect(text).toContain('notes.localhost {\n\timport devsite-guard\n\trespond "mine"\n}');
   expect(text).not.toContain("default_bind");
+  // The checks report no CA in Caddy's storage, so the phone step names no root.crt.
+  const root = join(m.prefix, "var", "lib", "caddy", "pki", "authorities", "local", "root.crt");
+  expect(r.stdout).toContain(`no CA at ${root}`);
+  expect(r.stdout).toContain(
+    "Manual, per-device (one-time — can't be automated from here):\n  - On each phone:",
+  );
+  expect(r.stdout).toContain("Caddy makes its CA when it first serves a project");
+  expect(r.stdout).not.toContain(`      ${root}`);
   expect(r.status).toBe(0);
 });
 

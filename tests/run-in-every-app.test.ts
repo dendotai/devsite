@@ -1,11 +1,14 @@
 // The root commands reach every project through scripts/run-in-every-app.mjs, run here on a throwaway monorepo: a project with a package.json, one with only scripts/<task>, and one with neither.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "run-in-every-app.mjs");
+
+// Each run starts a fresh bun, which then starts the project's task: on a busy Mac (the pre-push hook runs right after typecheck) one test with two runs took more than bun's default 5 s.
+setDefaultTimeout(30_000);
 
 const repos: string[] = [];
 afterAll(() => {

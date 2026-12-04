@@ -60,7 +60,7 @@ export function readSettings(
   for (const [section, value] of Object.entries(raw ?? {})) {
     const rules = RULES[section as keyof Settings] as Record<string, Rule> | undefined;
     if (rules === undefined) {
-      return { ok: false, error: `${path}: unknown section ${section} (known: ${known})` };
+      return { ok: false, error: `${path}: unknown setting ${section} (known: ${known})` };
     }
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return { ok: false, error: `${path}: ${section} must be an object` };
