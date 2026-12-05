@@ -50,13 +50,13 @@ const COMMANDS: Record<string, Command> = {
   init: {
     summary: [
       "Set up *.internal dev URLs over Tailscale; fixes only what doctor finds red.",
-      "Run from the repo root, as yourself; every root step runs in one sudo call.",
+      "Run as yourself; installs or updates devsite.app, then runs its setup.",
     ],
     flags: {
       "dry-run": {
         type: "boolean",
         default: false,
-        help: "Print the plan and the diff init would apply; touch nothing.",
+        help: "Print the plan; install and change nothing.",
       },
       ca: {
         type: "string",

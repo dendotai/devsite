@@ -1,0 +1,7 @@
+#!/bin/sh
+# Every `devsite setup` scenario the Swift tests run, printed to scenarios.md as one transcript, so its words can be read in one place.
+set -e
+cd "$(dirname "$0")/.."
+rm -f scenarios.md
+swift build --build-tests
+DEVSITE_SCENARIOS_FILE="$PWD/scenarios.md" swift test --skip-build

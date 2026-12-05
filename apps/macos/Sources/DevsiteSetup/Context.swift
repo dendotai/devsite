@@ -59,6 +59,17 @@ struct Context {
     func writeError(_ text: String) {
         FileHandle.standardError.write(Data(text.utf8))
     }
+
+    /// A command run as root refuses, naming why it needs no sudo and the command to run as yourself; true when it refused.
+    func refuseRoot(_ command: String, sudoNote: String, rerun: String) -> Bool {
+        guard userId == 0 else { return false }
+        writeError("""
+        devsite \(command) is running as root.
+        Run it as yourself, without sudo — \(sudoNote):
+          \(rerun)\n
+        """)
+        return true
+    }
 }
 
 struct Paint {
@@ -75,6 +86,7 @@ enum Style: Int {
     case dim = 2
     case red = 31
     case green = 32
+    case yellow = 33
 }
 
 /// The message a command prints when it stops: a repo or a settings file it cannot use.
@@ -155,6 +167,23 @@ extension Context {
     }
 }
 
+extension Context {
+    /// Runs a program where the user sees it, sharing the terminal (a sudo password prompt needs it); its exit status, 1 when it cannot start.
+    func runInTerminal(_ program: String, _ args: [String]) -> Int32 {
+        guard let path = programPath(program) else { return 1 }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = args
+        process.environment = env
+        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        do { try process.run() } catch {
+            return 1
+        }
+        process.waitUntilExit()
+        return process.terminationReason == .exit ? process.terminationStatus : 1
+    }
+}
+
 /// One HTTP answer: its status and body.
 struct HttpAnswer {
     let status: Int
@@ -175,8 +204,23 @@ func httpGet(_ url: String, seconds: Double) async -> HttpAnswer? {
 }
 
 func httpGet(_ url: String, headers: [String: String], seconds: Double) async -> HttpAnswer? {
+    await httpCall(url, method: "GET", body: nil, headers: headers, seconds: seconds)
+}
+
+func httpPost(_ url: String, json body: Any, seconds: Double) async -> HttpAnswer? {
+    let data = try? JSONSerialization.data(withJSONObject: body)
+    return await httpCall(
+        url, method: "POST", body: data, headers: ["content-type": "application/json"], seconds: seconds,
+    )
+}
+
+private func httpCall(
+    _ url: String, method: String, body: Data?, headers: [String: String], seconds: Double,
+) async -> HttpAnswer? {
     guard let target = URL(string: url) else { return nil }
     var request = URLRequest(url: target, timeoutInterval: seconds)
+    request.httpMethod = method
+    request.httpBody = body
     for (name, value) in headers {
         request.setValue(value, forHTTPHeaderField: name)
     }

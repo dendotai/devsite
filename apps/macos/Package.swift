@@ -13,7 +13,7 @@ let package = Package(
     ],
     targets: [
         .executableTarget(name: "devsite", dependencies: ["DevsiteNode", "DevsiteSetup"]),
-        // The machine commands: the checks `doctor` runs, and later the setup, `uninstall`, and `ca` (ADR 0007).
+        // The machine commands: the setup and the checks `doctor` runs, and later `uninstall` and `ca` (ADR 0007).
         .target(name: "DevsiteSetup", dependencies: ["DevsiteNode"]),
         .target(
             name: "DevsiteNode",
@@ -33,6 +33,8 @@ let package = Package(
             name: "DevsiteSetupTests",
             dependencies: [
                 "devsite",
+                // For the sudo script of the root steps, which a test runs without sudo.
+                "DevsiteSetup",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),

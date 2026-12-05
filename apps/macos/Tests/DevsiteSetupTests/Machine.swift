@@ -301,6 +301,13 @@ final class Machine {
     }
 
     func nodeAnswers(projects: [String: [String: String]], status: [String: Any], peers: [[String: Any]]) throws {
+        try nodeAnswers(projects: projects, status: status, peers: peers, extra: [:], whileUp: false)
+    }
+
+    func nodeAnswers(
+        projects: [String: [String: String]], status: [String: Any], peers: [[String: Any]],
+        extra: [String: (Int, String)], whileUp: Bool,
+    ) throws {
         let known = projects.mapValues { fields in
             ["folder": fields["folder"] ?? "\(repo)/apps/web", "devsiteVersion": fields["devsiteVersion"] ?? ""]
         }
@@ -308,7 +315,9 @@ final class Machine {
             "version": "0.0.0", "pid": 4242, "runtime": nodeProgram, "projects": known, "tailnetListeners": [],
         ]
         body.merge(status) { $1 }
-        let node = try HttpStandIn(["/status": (200, json(body)), "/peers": (200, json(peers))])
+        var paths: [String: (Int, String)] = ["/status": (200, json(body)), "/peers": (200, json(peers))]
+        paths.merge(extra) { $1 }
+        let node = try HttpStandIn(paths, answersWhile: whileUp ? nodeUp : nil, log: "\(dir)/node-requests.log")
         servers.append(node)
         env["DEVSITE_NODE"] = node.url
     }
@@ -331,12 +340,22 @@ final class Machine {
         run(["doctor"], cwd: cwd)
     }
 
+    func run(_ args: [String]) -> Run {
+        run(args, cwd: repo)
+    }
+
     private func run(_ args: [String], cwd: String) -> Run {
+        run(args, cwd: cwd, keys: nil)
+    }
+
+    /// Runs with a terminal as stdin, as in a person's shell, and types keys there once the program asks "Apply these changes?".
+    func run(_ args: [String], typing keys: String) -> Run {
+        run(args, cwd: repo, keys: keys)
+    }
+
+    private func run(_ args: [String], cwd: String, keys: String?) -> Run {
         try? FileManager.default.removeItem(atPath: callLog)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: devsiteProgram)
-        process.arguments = args
-        process.environment = [
+        let environment = [
             "PATH": bin,
             "DEVSITE_USER_HOME": home,
             "DEVSITE_SYSTEM_ROOT": systemRoot,
@@ -345,21 +364,15 @@ final class Machine {
             "DEVSITE_NODE": closedUrl,
             "TMPDIR": "\(dir)/",
         ].merging(env) { $1 }
-        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        let out = Pipe(), err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        process.standardInput = FileHandle.nullDevice
-        try? process.run()
-        let stdout = out.fileHandleForReading.readDataToEndOfFile()
-        let stderr = err.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        let ran = runProgram(args, env: environment, cwd: cwd, keys: keys)
         let calls = (try? String(contentsOfFile: callLog, encoding: .utf8)) ?? ""
-        return Run(
-            status: process.terminationStatus,
-            stdout: String(bytes: stdout, encoding: .utf8) ?? "",
-            stderr: String(bytes: stderr, encoding: .utf8) ?? "",
+        let result = Run(
+            status: ran.status,
+            stdout: ran.stdout,
+            stderr: ran.stderr,
             calls: calls.split(separator: "\n").map(String.init),
         )
+        recordScenario(args, keys: keys, result)
+        return result
     }
 }
