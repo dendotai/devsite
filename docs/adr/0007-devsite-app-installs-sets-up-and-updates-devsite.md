@@ -20,6 +20,7 @@ The npm package `@den-ai/devsite` installs the devsite node: `init` copies or do
   - The app's command line, `devsite.app/Contents/MacOS/devsite setup`, in a terminal, with `sudo` there.
 - `bunx devsite init` stays as one command that sets up a machine from a terminal, over SSH included (`ssh -t <machine> bunx devsite init`): when the app is missing, it downloads it, checks that devsite's Team ID signed it, and installs it; then it runs the app's `setup` in the same terminal. `init` holds no setup step of its own.
 - macOS refuses a change to certificate trust with no one at the machine's screen (#122), so over SSH the setup does every other step and ends by naming the trust as the one step left for that machine's screen. `doctor` on that machine shows the CA as not trusted, with the fix; the menu bar part shows it too once it exists.
+- Over SSH the login Keychain is locked, so when the Tailscale secret's write fails as locked, the setup runs `security unlock-keychain`, which asks for the login password in the terminal, and then stores the secret (#122). The login item (`open` with the app's `register`) and the firewall step (`socketfilterfw --unblockapp` under `sudo`) work over SSH while the user is logged in at the machine's screen (#122).
 - The app updates itself with Sparkle, set up as the io app sets it up, with one change: the feed lives at `https://releases.den.ai/devsite/appcast.xml`, served from one R2 bucket for every app, because an installed app keeps the feed address it shipped with, so an address on GitHub's domain could never move. The release workflow uploads the app and `appcast.xml` there, the app reads the feed about once a day, each update is signed with an EdDSA key whose private half is `SPARKLE_EDDSA_PRIVATE_KEY` in the secret store and the repo's CI secrets, and only a published build starts the updater.
 - The npm package is a client: the CLI (`init`, `doctor`, `uninstall`, `ca`) and the Vite plugin. Renovate updates it in each project, and the app updates itself; the two meet only at the node's HTTP API. The node is the newest release, so it is at least as new as any project's devsite.
 
@@ -38,8 +39,9 @@ The npm package `@den-ai/devsite` installs the devsite node: `init` copies or do
 - **The feed on GitHub's release address:** it can never move for copies already installed.
 - **`releases.den.ai` as a redirect to GitHub's release files:** free with no upload step, but it cannot serve a private product's files without a GitHub login, and every app should get its updates one way.
 - **Setup in both the CLI and the app:** two copies of the same steps drift apart.
+- **The trust over SSH through the authorization database (loosen the `com.apple.trust-settings.admin` rule for the time of the trust):** macOS refuses to change that rule over SSH, even for root (`security authorizationdb write` fails with `NO (-60005)`), so the trust stays a step for the machine's screen (#122).
 
 ## Open
 
-- Whether these steps work over SSH, decided by a run on a second machine before the setup moves: storing the Tailscale secret in the login Keychain, registering the app as a login item from a terminal, and the macOS firewall prompt for incoming connections, which may show only on the machine's screen.
+- Whether devsite.app's own Keychain write, and the login item and firewall steps of a build signed with the Developer ID, work over SSH as `security` and an ad hoc build did (#122). #199's run on a second machine decides it.
 - What `doctor` and the Vite plugin say when a project runs a newer devsite than the node, in the hours before the app's daily check.
