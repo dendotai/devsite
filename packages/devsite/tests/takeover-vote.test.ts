@@ -13,13 +13,13 @@ useNodes();
 // Each test waits through several heartbeat intervals.
 setDefaultTimeout(15_000);
 
-test("a machine with no secret in its Keychain never writes the route; the machine that has one takes it over", async () => {
+test("a machine with no secret in its Keychain never writes the route; the machine that has one takes it over @devsite-node", async () => {
   const { api } = await startMachines(null, { there: null });
   await until(routeIs(api, THIS_MACHINE.ip), 5000);
   expect(api.state.writes).toEqual([[THIS_MACHINE.ip]]);
 });
 
-test("a node reads a replaced secret at once when init asks it for the route", async () => {
+test("a node reads a replaced secret at once when init asks it for the route @devsite-node", async () => {
   const dir = keychain(SECRET);
   const { here } = await startMachines(
     [THIS_MACHINE.ip],
@@ -33,7 +33,7 @@ test("a node reads a replaced secret at once when init asks it for the route", a
   expect(await res.json()).toEqual({ role: "unknown", why: "Tailscale's API gave no answer" });
 });
 
-test("a machine whose secret Tailscale refuses does not hold up the takeover of another", async () => {
+test("a machine whose secret Tailscale refuses does not hold up the takeover of another @devsite-node", async () => {
   // The other machine sorts first; its secret is refused.
   const { api } = await startMachines(null, { there: "tskey-client-k999CNTRL-wrong" });
   await until(routeIs(api, THIS_MACHINE.ip), 5000);
@@ -68,24 +68,24 @@ async function nodeBesideVoter(voter: { name: string; online: boolean }) {
   return api.state.writes;
 }
 
-test("of the nodes that answer, only the machine whose device name sorts first writes", async () => {
+test("of the nodes that answer, only the machine whose device name sorts first writes @devsite-node", async () => {
   expect(await nodeBesideVoter({ name: "Alpha machine", online: true })).toEqual([]);
   expect(await nodeBesideVoter({ name: "Zulu machine", online: true })).toEqual([
     [OTHER_MACHINE.ip],
   ]);
 });
 
-test("of two machines with one device name, one writes", async () => {
+test("of two machines with one device name, one writes @devsite-node", async () => {
   expect(await nodeBesideVoter({ name: OTHER_MACHINE.name, online: true })).toEqual([
     [OTHER_MACHINE.ip],
   ]);
 });
 
-test("a machine that Tailscale marks offline still votes when its node answers", async () => {
+test("a machine that Tailscale marks offline still votes when its node answers @devsite-node", async () => {
   expect(await nodeBesideVoter({ name: "Alpha machine", online: false })).toEqual([]);
 });
 
-test("a program on the main machine's port that is no node does not count as a main machine that answers", async () => {
+test("a program on the main machine's port that is no node does not count as a main machine that answers @devsite-node", async () => {
   const api = fakeSplitDnsApi([THIS_MACHINE.ip]);
   const peerPort = await freePort();
   const other = createServer((_req, res) => res.end("hello"));
@@ -112,7 +112,7 @@ for (const [title, serves] of [
   ["whose DNS answers another address", { dns: "100.90.9.9" }],
   ["whose Caddy accepts no connection", { caddy: false }],
 ] as const) {
-  test(`a machine ${title} does not take over, so the route stays`, async () => {
+  test(`a machine ${title} does not take over, so the route stays @devsite-node`, async () => {
     const { api, here, there } = await startMachines(
       [THIS_MACHINE.ip],
       {},
@@ -126,7 +126,7 @@ for (const [title, serves] of [
   });
 }
 
-test("with no route, a machine that cannot serve .internal names leaves it, and a later machine that can writes it", async () => {
+test("with no route, a machine that cannot serve .internal names leaves it, and a later machine that can writes it @devsite-node", async () => {
   const { api } = await startMachines(
     null,
     {},

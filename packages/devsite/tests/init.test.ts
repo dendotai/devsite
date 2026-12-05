@@ -122,7 +122,7 @@ async function init(
   return { ...r, ran, acted, app };
 }
 
-test("a set-up machine: no prompt, no sudo, no reload, nothing written, exit 0", async () => {
+test("a set-up machine: no prompt, no sudo, no reload, nothing written, exit 0 @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const before = snapshot(m.dir);
@@ -143,7 +143,7 @@ test("a set-up machine: no prompt, no sudo, no reload, nothing written, exit 0",
   expect(r.status).toBe(0);
 });
 
-test("a changed route file with Caddy running: write it and load the config, no sudo, no phone steps, and prints the bun dev line", async () => {
+test("a changed route file with Caddy running: write it and load the config, no sudo, no phone steps, and prints the bun dev line @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const r = await init(m.caddyfile);
@@ -162,7 +162,7 @@ test("a changed route file with Caddy running: write it and load the config, no 
   expect(r.status).toBe(0);
 });
 
-test("a macOS firewall that blocks the node's runtime: one step unblocks it in the one sudo call", async () => {
+test("a macOS firewall that blocks the node's runtime: one step unblocks it in the one sudo call @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const unblock = await blockSelfCall();
@@ -184,7 +184,7 @@ test("a macOS firewall that blocks the node's runtime: one step unblocks it in t
   expect(r.status).toBe(0);
 });
 
-test("an untrusted CA: one step, one sudo call, no write and no reload; the check still red after it names that step, and the phone steps show with no bun dev line", async () => {
+test("an untrusted CA: one step, one sudo call, no write and no reload; the check still red after it names that step, and the phone steps show with no bun dev line @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, { answers: { trusted: false } });
@@ -204,7 +204,7 @@ test("an untrusted CA: one step, one sudo call, no write and no reload; the chec
   expect(r.stdout).not.toContain("bun dev");
 });
 
-test("the write step points at the diff in the plan only, not while it runs", async () => {
+test("the write step points at the diff in the plan only, not while it runs @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   writeFileSync(m.caddyfile, "import devsite.d/*.caddy # devsite\n");
@@ -222,7 +222,7 @@ test("the write step points at the diff in the plan only, not while it runs", as
   expect(run).not.toMatch(/^ {6}\S*root\.crt$/m);
 });
 
-test("no node: init installs devsite.app as you, before the one sudo call, and the checks after go green", async () => {
+test("no node: init installs devsite.app as you, before the one sudo call, and the checks after go green @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
@@ -333,7 +333,7 @@ async function installApp(opts: {
   return { error, ran, app, ctx, plist, program };
 }
 
-test("init downloads the app of the newest release and installs it in /Applications", async () => {
+test("init downloads the app of the newest release and installs it in /Applications @devsite-node", async () => {
   const release = await serveRelease("v9.9.9");
   const checked: string[] = [];
   const r = await installApp({ release, signed: (app) => checked.push(app) > 0 });
@@ -364,7 +364,7 @@ test("a release with no devsite.app.zip: init names it and installs nothing", as
   );
 });
 
-test("an installed app as new as the newest release: init registers it with no download", async () => {
+test("an installed app as new as the newest release: init registers it with no download @devsite-node", async () => {
   const release = await serveRelease("v9.9.9");
   const r = await installApp({ release, app: "9.9.9" });
   expect(r.error).toBeNull();
@@ -372,13 +372,13 @@ test("an installed app as new as the newest release: init registers it with no d
   expect(r.ran).toContain(`open -W -a ${r.app} --args register`);
 });
 
-test("no release server and a signed app installed: init registers the installed app", async () => {
+test("no release server and a signed app installed: init registers the installed app @devsite-node", async () => {
   const r = await installApp({ release: { url: "http://127.0.0.1:9" }, app: "1.0.0" });
   expect(r.error).toBeNull();
   expect(r.ran).toContain(`open -W -a ${r.app} --args register`);
 });
 
-test("an older installed app: init unregisters it, puts the newest release in its place, and registers that", async () => {
+test("an older installed app: init unregisters it, puts the newest release in its place, and registers that @devsite-node", async () => {
   const release = await serveRelease("v9.9.9");
   const r = await installApp({ release, app: "1.0.0" });
   expect(r.error).toBeNull();
@@ -411,7 +411,7 @@ test("a node newer than the installed app, which is as new as the newest release
   expect(r.ran).toEqual([]);
 });
 
-test("a machine with the old LaunchAgent: init stops that node, removes the LaunchAgent and the copied program, and registers the app", async () => {
+test("a machine with the old LaunchAgent: init stops that node, removes the LaunchAgent and the copied program, and registers the app @devsite-node", async () => {
   const release = await serveRelease("v9.9.9");
   const r = await installApp({ release, legacy: true });
   expect(r.error).toBeNull();
@@ -421,7 +421,7 @@ test("a machine with the old LaunchAgent: init stops that node, removes the Laun
   expect(r.ran.at(-1)).toBe(`open -W -a ${r.app} --args register`);
 });
 
-test("a process that still holds the node's port after the stop: the install stops and names it", async () => {
+test("a process that still holds the node's port after the stop: the install stops and names it @devsite-node", async () => {
   const release = await serveRelease("v9.9.9");
   const node = await useNodeWith();
   const r = await installApp({ release, app: "9.9.9", waitMs: "300" });
@@ -433,7 +433,7 @@ test("a process that still holds the node's port after the stop: the install sto
   expect(r.ran.some((c) => c.endsWith("--args register"))).toBe(false);
 });
 
-test("no node and a CA root the keychain trusts: init plans the node only, with no trust step and no phone steps", async () => {
+test("no node and a CA root the keychain trusts: init plans the node only, with no trust step and no phone steps @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
@@ -468,7 +468,7 @@ function deadPid(): number {
   return child.pid;
 }
 
-test("init deletes the temp files a run that no longer runs left, and keeps a running one's", async () => {
+test("init deletes the temp files a run that no longer runs left, and keeps a running one's @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const dead = join(tmpdir(), `devsite.next.${deadPid()}.0`);
@@ -486,7 +486,7 @@ test("init deletes the temp files a run that no longer runs left, and keeps a ru
   }
 });
 
-test("init deletes each temp file it writes: after a dry run, a no, a run, and a failed step", async () => {
+test("init deletes each temp file it writes: after a dry run, a no, a run, and a failed step @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const stale = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const dry = await init(stale.caddyfile, { argv: ["init", "--dry-run"] });
@@ -511,7 +511,7 @@ test("init deletes each temp file it writes: after a dry run, a no, a run, and a
   // Four init runs: past bun's 5 s default when the whole suite runs at once.
 }, 15_000);
 
-test("counts read as plain plurals", async () => {
+test("counts read as plain plurals @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const r = await init(m.caddyfile, { argv: ["init", "--dry-run"] });
@@ -520,7 +520,7 @@ test("counts read as plain plurals", async () => {
   expect(r.stdout).not.toContain("(s)");
 });
 
-test("a file devsite generates whole shows as one line in init, and in full with --dry-run", async () => {
+test("a file devsite generates whole shows as one line in init, and in full with --dry-run @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE, devsiteFiles: false });
   const r = await init(m.caddyfile, { stdin: fakeStdin("n", true) });
@@ -532,7 +532,7 @@ test("a file devsite generates whole shows as one line in init, and in full with
   expect(dry.stdout).toContain("+\thandle_errors 502 503 504 {");
 });
 
-test("a fresh machine with no Caddy and no node: node, install, write, start Caddy, then the one sudo call", async () => {
+test("a fresh machine with no Caddy and no node: node, install, write, start Caddy, then the one sudo call @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: "", root: null, devsiteFiles: false, installed: false });
   // `brew services start` brings up the admin API, and `launchctl bootstrap` the node, as the real services do.
   const r = await init(m.caddyfile, {
@@ -565,7 +565,7 @@ test("a fresh machine with no Caddy and no node: node, install, write, start Cad
   expect(r.status).toBe(0);
 });
 
-test("an installed Caddy that does not run: started with brew services start, not installed", async () => {
+test("an installed Caddy that does not run: started with brew services start, not installed @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, { answers: { onBrew: () => void mockAdmin([nodeRoute()]) } });
   expect(r.stdout).toContain("Step 1 of 1: start Caddy as you");
@@ -573,7 +573,7 @@ test("an installed Caddy that does not run: started with brew services start, no
   expect(r.status).toBe(0);
 });
 
-test("init --dry-run prints the numbered plan and the diff, and changes nothing", async () => {
+test("init --dry-run prints the numbered plan and the diff, and changes nothing @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: "", root: null, devsiteFiles: false });
   const before = snapshot(m.dir);
   const r = await init(m.caddyfile, { argv: ["init", "--dry-run"] });
@@ -587,7 +587,7 @@ test("init --dry-run prints the numbered plan and the diff, and changes nothing"
   expect(r.status).toBe(0);
 });
 
-test("a red check init cannot fix: reported with its fix, no prompt, exit 0", async () => {
+test("a red check init cannot fix: reported with its fix, no prompt, exit 0 @devsite-node", async () => {
   await mockAdmin([{ handle: [], terminal: true }, nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, { stdin: fakeStdin("", false) });
@@ -597,7 +597,7 @@ test("a red check init cannot fix: reported with its fix, no prompt, exit 0", as
   expect(r.status).toBe(0);
 });
 
-test("Enter answers the prompt with its default, Y: the plan runs", async () => {
+test("Enter answers the prompt with its default, Y: the plan runs @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, { answers: { trusted: false }, stdin: fakeStdin("\r", true) });
@@ -606,7 +606,7 @@ test("Enter answers the prompt with its default, Y: the plan runs", async () => 
   expect(r.status).toBe(0);
 });
 
-test("on a Russian layout the Y key answers yes: the plan runs", async () => {
+test("on a Russian layout the Y key answers yes: the plan runs @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
@@ -618,7 +618,7 @@ test("on a Russian layout the Y key answers yes: the plan runs", async () => {
   expect(r.status).toBe(0);
 });
 
-test("on a Russian layout the N key answers no: nothing runs", async () => {
+test("on a Russian layout the N key answers no: nothing runs @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
@@ -630,7 +630,7 @@ test("on a Russian layout the N key answers no: nothing runs", async () => {
   expect(r.status).toBe(1);
 });
 
-test("a Latin key that is neither y nor n asks again", async () => {
+test("a Latin key that is neither y nor n asks again @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
@@ -644,7 +644,7 @@ test("a Latin key that is neither y nor n asks again", async () => {
   expect(r.status).toBe(0);
 });
 
-test("a letter of a layout yeah-no does not know asks again, with a hint on the layout", async () => {
+test("a letter of a layout yeah-no does not know asks again, with a hint on the layout @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
@@ -659,7 +659,7 @@ test("a letter of a layout yeah-no does not know asks again, with a hint on the 
   expect(r.status).toBe(0);
 });
 
-test("a certificate from another CA: init loads the Caddyfile, so Caddy uses its storage", async () => {
+test("a certificate from another CA: init loads the Caddyfile, so Caddy uses its storage @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE, root: pki.otherRoot });
   const r = await init(m.caddyfile, { answers: { servedAfterReload: pki.otherServed } });
@@ -678,7 +678,7 @@ const adaptedWithUserSite = {
 };
 const DROP_LINE = "drops the route for api.example.internal, added at runtime by another tool";
 
-test("a runtime route of another tool: the load step names its hosts, in the plan and in --dry-run", async () => {
+test("a runtime route of another tool: the load step names its hosts, in the plan and in --dry-run @devsite-node", async () => {
   const runtime = { match: [{ host: ["api.example.internal"] }], handle: [], terminal: true };
   await mockAdmin([nodeRoute(), userSite, runtime]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
@@ -694,7 +694,7 @@ test("a runtime route of another tool: the load step names its hosts, in the pla
   expect(r.status).toBe(0);
 });
 
-test("only devsite's own routes and the Caddyfile's: the load step lists nothing", async () => {
+test("only devsite's own routes and the Caddyfile's: the load step lists nothing @devsite-node", async () => {
   await mockAdmin([nodeRoute(), userSite]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const r = await init(m.caddyfile, {
@@ -706,7 +706,7 @@ test("only devsite's own routes and the Caddyfile's: the load step lists nothing
   expect(r.status).toBe(0);
 });
 
-test("a Caddyfile that does not adapt: the load step says it cannot list the dropped routes", async () => {
+test("a Caddyfile that does not adapt: the load step says it cannot list the dropped routes @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const r = await init(m.caddyfile, { argv: ["init", "--dry-run"], answers: { adapted: null } });
@@ -716,7 +716,7 @@ test("a Caddyfile that does not adapt: the load step says it cannot list the dro
   expect(r.status).toBe(0);
 });
 
-test("a runtime route with a match set that has no host matcher: named as a route for every host", async () => {
+test("a runtime route with a match set that has no host matcher: named as a route for every host @devsite-node", async () => {
   const pathOnly = { match: [{ host: ["site.example.com"] }, { path: ["/x"] }], handle: [] };
   await mockAdmin([nodeRoute(), userSite, pathOnly]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
@@ -730,7 +730,7 @@ test("a runtime route with a match set that has no host matcher: named as a rout
   expect(r.status).toBe(0);
 });
 
-test("a route Caddy loaded from a 1.x site file deleted since: named as a route from a deleted file", async () => {
+test("a route Caddy loaded from a 1.x site file deleted since: named as a route from a deleted file @devsite-node", async () => {
   // The route `caddy adapt` makes of a 1.x devsite.d/web.internal.caddy site block.
   const fromDeletedFile = {
     match: [{ host: ["web.internal", "web.localhost"] }],
@@ -747,7 +747,7 @@ test("a route Caddy loaded from a 1.x site file deleted since: named as a route 
   expect(r.status).toBe(0);
 });
 
-test("a Caddyfile that imports a file outside its folder: the load keeps that file's route", async () => {
+test("a Caddyfile that imports a file outside its folder: the load keeps that file's route @devsite-node", async () => {
   const shared = { match: [{ host: ["shared.localhost"] }], handle: [], terminal: true };
   await mockAdmin([nodeRoute(), shared]);
   const m = staleRoute(
@@ -767,7 +767,7 @@ test("a Caddyfile that imports a file outside its folder: the load keeps that fi
 
 // --- a port carried by hand to another machine's node (#171) ---
 
-test("init --peer-port with a value that is not a port stops before any step, naming the value", async () => {
+test("init --peer-port with a value that is not a port stops before any step, naming the value @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, { argv: ["init", "--peer-port", "Mac mini=52o11"] });
@@ -778,7 +778,7 @@ test("init --peer-port with a value that is not a port stops before any step, na
   expect(r.status).toBe(1);
 });
 
-test("init --peer-port with a machine Tailscale does not list stops before any step, naming the machine", async () => {
+test("init --peer-port with a machine Tailscale does not list stops before any step, naming the machine @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const before = snapshot(m.dir);
@@ -791,7 +791,7 @@ test("init --peer-port with a machine Tailscale does not list stops before any s
   expect(r.status).toBe(1);
 });
 
-test("init --peer-port saves the port for that machine in the node's state file, as a port that machine's node tells", async () => {
+test("init --peer-port saves the port for that machine in the node's state file, as a port that machine's node tells @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   // Mac mini's node on the port it got from the OS, as its other ports are taken.
@@ -817,7 +817,7 @@ test("init --peer-port saves the port for that machine in the node's state file,
   expect(savedState(node.home).peerPorts).toEqual({ [OTHER_MACHINE.ip]: port });
 });
 
-test("init --dry-run --peer-port with a machine Tailscale does not list stops, naming the machine", async () => {
+test("init --dry-run --peer-port with a machine Tailscale does not list stops, naming the machine @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const r = await init(m.caddyfile, {
@@ -827,7 +827,7 @@ test("init --dry-run --peer-port with a machine Tailscale does not list stops, n
   expect(r.status).toBe(1);
 });
 
-test("init --dry-run --peer-port with a listed machine saves nothing", async () => {
+test("init --dry-run --peer-port with a listed machine saves nothing @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const node = await startTestNode(undefined, {

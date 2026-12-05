@@ -134,7 +134,7 @@ test("ca export prints the CA root certificate and key, and writes no file", asy
   expect(r.status).toBe(0);
 });
 
-test("ca export with no CA root in Caddy's storage: exit 1, nothing on stdout", async () => {
+test("ca export with no CA root in Caddy's storage: exit 1, nothing on stdout @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE, root: null });
   const r = await devsite(["ca", "export"], m);
@@ -145,7 +145,7 @@ test("ca export with no CA root in Caddy's storage: exit 1, nothing on stdout", 
 
 // --- init --ca - ---
 
-test("init --ca - on a machine with no CA root: puts the root into Caddy's storage", async () => {
+test("init --ca - on a machine with no CA root: puts the root into Caddy's storage @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE, root: null });
   const r = await devsite(["init", "--ca", "-"], m, {
@@ -158,7 +158,7 @@ test("init --ca - on a machine with no CA root: puts the root into Caddy's stora
   expect(r.status).toBe(0);
 });
 
-test("init --ca - over a different root: names what it replaces, asks, and n changes nothing", async () => {
+test("init --ca - over a different root: names what it replaces, asks, and n changes nothing @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   caddyHasServed(m);
@@ -175,7 +175,7 @@ test("init --ca - over a different root: names what it replaces, asks, and n cha
   expect(r.status).toBe(1);
 });
 
-test("init --ca - over a different root, y: replaces it, deletes what the old root signed, and restarts Caddy; doctor's certificate checks then pass against the imported root", async () => {
+test("init --ca - over a different root, y: replaces it, deletes what the old root signed, and restarts Caddy; doctor's certificate checks then pass against the imported root @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   caddyHasServed(m);
@@ -195,7 +195,7 @@ test("init --ca - over a different root, y: replaces it, deletes what the old ro
   expect(d.stdout).toContain("✓ that CA is trusted in the keychain");
 });
 
-test("init --ca - with an untrusted imported root: trusts it after Caddy restarts", async () => {
+test("init --ca - with an untrusted imported root: trusts it after Caddy restarts @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   caddyHasServed(m);
@@ -210,7 +210,7 @@ test("init --ca - with an untrusted imported root: trusts it after Caddy restart
   expect(r.status).toBe(0);
 });
 
-test("init --ca - with the root the storage already holds: no CA step", async () => {
+test("init --ca - with the root the storage already holds: no CA step @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   writeFileSync(join(local(m), "root.key"), pki.rootKey);
@@ -224,7 +224,7 @@ test("init --ca - with the root the storage already holds: no CA step", async ()
   expect(r.status).toBe(0);
 });
 
-test("init --ca - with a key that is not the certificate's: exit 1, nothing changed", async () => {
+test("init --ca - with a key that is not the certificate's: exit 1, nothing changed @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   const before = snapshot(m.dir);
@@ -237,7 +237,7 @@ test("init --ca - with a key that is not the certificate's: exit 1, nothing chan
   expect(r.status).toBe(1);
 });
 
-test("init --ca - with no key on standard input: exit 1, nothing changed", async () => {
+test("init --ca - with no key on standard input: exit 1, nothing changed @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   const before = snapshot(m.dir);
@@ -249,7 +249,7 @@ test("init --ca - with no key on standard input: exit 1, nothing changed", async
   expect(r.status).toBe(1);
 });
 
-test("init --ca with a value other than -: exit 1", async () => {
+test("init --ca with a value other than -: exit 1 @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   const r = await devsite(["init", "--ca", "root.pem"], m, { terminal: null });
@@ -257,7 +257,7 @@ test("init --ca with a value other than -: exit 1", async () => {
   expect(r.status).toBe(1);
 });
 
-test("init --ca - with no terminal to ask on: refuses the replace, nothing changed", async () => {
+test("init --ca - with no terminal to ask on: refuses the replace, nothing changed @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   caddyHasServed(m);
@@ -270,7 +270,7 @@ test("init --ca - with no terminal to ask on: refuses the replace, nothing chang
   expect(r.status).toBe(1);
 });
 
-test("init --ca - --dry-run: prints the replace and changes nothing", async () => {
+test("init --ca - --dry-run: prints the replace and changes nothing @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   caddyHasServed(m);
@@ -298,7 +298,7 @@ test("init --ca - with a keyboard on stdin: says to pipe the root in, and waits 
   expect(r.status).toBe(1);
 });
 
-test("init --ca - again after a restart that failed: the root is in place, so it only restarts Caddy", async () => {
+test("init --ca - again after a restart that failed: the root is in place, so it only restarts Caddy @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE, root: pki.otherRoot });
   writeFileSync(join(local(m), "root.key"), pki.otherKey);
@@ -311,7 +311,7 @@ test("init --ca - again after a restart that failed: the root is in place, so it
   expect(r.acted).toContain("brew services restart caddy");
 });
 
-test("init --ca - into a Caddy that runs as root: refused, nothing changed", async () => {
+test("init --ca - into a Caddy that runs as root: refused, nothing changed @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   const before = snapshot(m.dir);
@@ -326,7 +326,7 @@ test("init --ca - into a Caddy that runs as root: refused, nothing changed", asy
   expect(r.status).toBe(1);
 });
 
-test("init --ca - with caddy.run manual: imports the root, runs no brew services, and hands the restart to you", async () => {
+test("init --ca - with caddy.run manual: imports the root, runs no brew services, and hands the restart to you @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   caddyHasServed(m);
@@ -349,7 +349,7 @@ test("init --ca - with caddy.run manual: imports the root, runs no brew services
   expect(r.status).toBe(0);
 });
 
-test("init --ca - into a running Caddy that brew services did not start: refused, nothing changed", async () => {
+test("init --ca - into a running Caddy that brew services did not start: refused, nothing changed @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   const before = snapshot(m.dir);

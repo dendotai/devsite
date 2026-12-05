@@ -120,14 +120,14 @@ function expectPathsUnder(stdout: string, prefix: string) {
 }
 
 // One test per prefix, each titled with its prefix as a literal: the scenario record reads a title from the source.
-test("brew --prefix /opt/homebrew: doctor reads Caddy's paths under it", async () => {
+test("brew --prefix /opt/homebrew: doctor reads Caddy's paths under it @devsite-node", async () => {
   const brewPrefix = "/opt/homebrew";
   const r = await devsite(["doctor"], { noPrefixOverride: true, answers: { brewPrefix } });
   expect(r.ran).toContain("brew --prefix");
   expectPathsUnder(r.stdout, brewPrefix);
 });
 
-test("brew --prefix /usr/local: doctor reads Caddy's paths under it", async () => {
+test("brew --prefix /usr/local: doctor reads Caddy's paths under it @devsite-node", async () => {
   const brewPrefix = "/usr/local";
   const r = await devsite(["doctor"], { noPrefixOverride: true, answers: { brewPrefix } });
   expect(r.ran).toContain("brew --prefix");
@@ -136,7 +136,7 @@ test("brew --prefix /usr/local: doctor reads Caddy's paths under it", async () =
 
 // --- a running Caddy keeps its config and its service manager ---
 
-test("a running Caddy with another --config: init writes beside that config and reloads it", async () => {
+test("a running Caddy with another --config: init writes beside that config and reloads it @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const other = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
@@ -167,7 +167,7 @@ test("a running Caddy with another --config: init writes beside that config and 
   expect(d.stdout).toContain("Runs as: you (the running Caddy)");
 });
 
-test("a Caddy run by hand in a terminal: doctor names the foreground process", async () => {
+test("a Caddy run by hand in a terminal: doctor names the foreground process @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const caddy = { user: "den", args: `caddy run --config ${m.caddyfile}`, pid: 4242, ppid: 4000 };
@@ -175,7 +175,7 @@ test("a Caddy run by hand in a terminal: doctor names the foreground process", a
   expect(r.stdout).toContain("Service manager: a foreground process (pid 4242)");
 });
 
-test("Caddy runs but its admin API does not answer: init does not start a second Caddy", async () => {
+test("Caddy runs but its admin API does not answer: init does not start a second Caddy @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const caddy = {
     user: "den",
@@ -190,7 +190,7 @@ test("Caddy runs but its admin API does not answer: init does not start a second
 
 // --- a root Caddy ---
 
-test("a root Caddy: write, reload, and trust run in exactly one sudo call", async () => {
+test("a root Caddy: write, reload, and trust run in exactly one sudo call @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const caddy = {
@@ -218,7 +218,7 @@ test("a root Caddy: write, reload, and trust run in exactly one sudo call", asyn
   expect(r.status).toBe(0);
 });
 
-test("caddy.user root with Caddy stopped: start, wait for the admin API, and trust in one sudo call", async () => {
+test("caddy.user root with Caddy stopped: start, wait for the admin API, and trust in one sudo call @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE, root: null });
   const answers: Answers = {};
   // The sudo call starts Caddy as root, which makes its CA in the pinned storage.
@@ -255,7 +255,7 @@ test("caddy.user root with Caddy stopped: start, wait for the admin API, and tru
 
 // --- an install devsite does not know ---
 
-test("Caddy from outside Homebrew with --config: init writes beside that config and reloads it", async () => {
+test("Caddy from outside Homebrew with --config: init writes beside that config and reloads it @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const caddy = { user: "den", args: `/usr/local/bin/caddy run --config ${m.caddyfile}` };
@@ -268,7 +268,7 @@ test("Caddy from outside Homebrew with --config: init writes beside that config 
   expect(r.status).toBe(0);
 });
 
-test("Caddy from outside Homebrew at /etc/caddy: doctor reads its config from the running Caddy's --config", async () => {
+test("Caddy from outside Homebrew at /etc/caddy: doctor reads its config from the running Caddy's --config @devsite-node", async () => {
   const caddy = { user: "den", args: "/usr/local/bin/caddy run --config /etc/caddy/Caddyfile" };
   const d = await devsite(["doctor"], { answers: { caddy } });
   expect(d.stdout).toContain("Caddy: an install devsite does not know");
@@ -277,7 +277,7 @@ test("Caddy from outside Homebrew at /etc/caddy: doctor reads its config from th
   expect(d.stdout).not.toContain("devsite knows this machine's Caddy install");
 });
 
-test("Caddy from outside Homebrew with no --config: init stops and names caddy.config, doctor reports the same", async () => {
+test("Caddy from outside Homebrew with no --config: init stops and names caddy.config, doctor reports the same @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const caddy = { user: "den", args: "/usr/local/bin/caddy run" };
   const r = await devsite(["init"], { caddyfile: m.caddyfile, answers: { caddy } });
@@ -297,7 +297,7 @@ test("Caddy from outside Homebrew with no --config: init stops and names caddy.c
   expect(d.status).toBe(1);
 });
 
-test("a caddy put under the Homebrew prefix by hand: not Homebrew's, so init stops", async () => {
+test("a caddy put under the Homebrew prefix by hand: not Homebrew's, so init stops @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE, installed: false });
   mkdirSync(join(m.prefix, "bin"));
   writeFileSync(join(m.prefix, "bin", "caddy"), "");
@@ -309,7 +309,7 @@ test("a caddy put under the Homebrew prefix by hand: not Homebrew's, so init sto
   expect(r.status).toBe(1);
 });
 
-test("no Homebrew: init stops and names caddy.config", async () => {
+test("no Homebrew: init stops and names caddy.config @devsite-node", async () => {
   const r = await devsite(["init"], { noPrefixOverride: true, answers: { brewPrefix: null } });
   expect(r.stderr).toContain(
     "This machine's Caddy is an install devsite does not know: Homebrew is not on this machine.",
@@ -320,7 +320,7 @@ test("no Homebrew: init stops and names caddy.config", async () => {
 
 // --- each setting on ---
 
-test("caddy.config gets an unknown install past the stop: init writes beside that config", async () => {
+test("caddy.config gets an unknown install past the stop: init writes beside that config @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const caddy = { user: "den", args: "/usr/local/bin/caddy run --config /somewhere/else" };
@@ -337,7 +337,7 @@ test("caddy.config gets an unknown install past the stop: init writes beside tha
   expect(r.status).toBe(0);
 });
 
-test("caddy.user root over a Caddy that runs as the user: init writes and reloads with sudo", async () => {
+test("caddy.user root over a Caddy that runs as the user: init writes and reloads with sudo @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
   const caddy = {
@@ -360,7 +360,7 @@ test("caddy.user root over a Caddy that runs as the user: init writes and reload
   expect(d.stdout).toContain("Runs as: root (the caddy.user setting)");
 });
 
-test("caddy.run manual: init writes the files, does not reload, and prints the reload command", async () => {
+test("caddy.run manual: init writes the files, does not reload, and prints the reload command @devsite-node", async () => {
   const runtime = { match: [{ host: ["api.example.internal"] }], handle: [], terminal: true };
   await mockAdmin([nodeRoute(), runtime]);
   const m = staleRoute(setUpMachine({ caddyfile: SET_UP_CADDYFILE }));
@@ -396,7 +396,7 @@ test("caddy.run manual: init writes the files, does not reload, and prints the r
   expect(r.status).toBe(0);
 });
 
-test("a settings file devsite cannot use stops init and doctor, naming the setting", async () => {
+test("a settings file devsite cannot use stops init and doctor, naming the setting @devsite-node", async () => {
   for (const argv of [["init"], ["doctor"]]) {
     const r = await devsite(argv, { settings: { caddy: { user: "admin" } } });
     expect(r.stderr).toContain('caddy.user must be "user" or "root", not "admin"');
@@ -407,7 +407,7 @@ test("a settings file devsite cannot use stops init and doctor, naming the setti
   expect(r.status).toBe(1);
 });
 
-test("the old caddy.reload key stops init and doctor with the known keys", async () => {
+test("the old caddy.reload key stops init and doctor with the known keys @devsite-node", async () => {
   for (const argv of [["init"], ["doctor"]]) {
     const r = await devsite(argv, { settings: { caddy: { reload: "manual" } } });
     expect(r.stderr).toContain(
@@ -417,7 +417,7 @@ test("the old caddy.reload key stops init and doctor with the known keys", async
   }
 });
 
-test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services, hands the start to you, and fails; doctor names the setting", async () => {
+test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services, hands the start to you, and fails; doctor names the setting @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const settings = { caddy: { run: "manual" } };
   const r = await devsite(["init"], { caddyfile: m.caddyfile, settings });
@@ -445,7 +445,7 @@ test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services,
 });
 
 test(
-  "brew services start leaves Caddy down: init stops and names brew services restart",
+  "brew services start leaves Caddy down: init stops and names brew services restart @devsite-node",
   async () => {
     const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
     const r = await devsite(["init"], { caddyfile: m.caddyfile });

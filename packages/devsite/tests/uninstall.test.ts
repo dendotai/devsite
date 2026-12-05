@@ -228,7 +228,7 @@ const CADDY_QUESTION = "Remove devsite's part of your Caddy config? [Y/n]";
 // Enter takes each question's default.
 const ENTERS = ["\r", "\r", "\r", "\r", "\r"];
 
-test("uninstall prints its plan, and one y stops the node, removes devsite's files and dnsmasq in one sudo call, deletes the secret last, and links the Trust credentials page", async () => {
+test("uninstall prints its plan, and one y stops the node, removes devsite's files and dnsmasq in one sudo call, deletes the secret last, and links the Trust credentials page @devsite-node", async () => {
   const machine = devsiteMachine();
   const env = { DEVSITE_USER_HOME: machine.home };
   const api = fakeSplitDnsApi(null);
@@ -277,7 +277,7 @@ test("uninstall prints its plan, and one y stops the node, removes devsite's fil
   expect(api.state.clears).toBe(0);
 });
 
-test("uninstall removes the root files of a dnsmasq launchd has not loaded, with no bootout", async () => {
+test("uninstall removes the root files of a dnsmasq launchd has not loaded, with no bootout @devsite-node", async () => {
   const machine = devsiteMachine({ dnsmasqLoaded: false });
   const r = await uninstall(machine);
   expect(r.status).toBe(0);
@@ -285,7 +285,7 @@ test("uninstall removes the root files of a dnsmasq launchd has not loaded, with
   expect(sudoScript(r.calls)).toContain("rm -f");
 });
 
-test("uninstall on a machine with only the node's files runs no sudo", async () => {
+test("uninstall on a machine with only the node's files runs no sudo @devsite-node", async () => {
   const machine = devsiteMachine({ dnsmasq: false, secret: false });
   const r = await uninstall(machine);
   expect(r.status).toBe(0);
@@ -307,7 +307,7 @@ test("uninstall on a machine with nothing of devsite's and nothing to ask about 
   expect(r.calls.some((c) => c.cmd === "sudo" || c.args[0] === "bootout")).toBe(false);
 });
 
-test("uninstall answered n changes nothing", async () => {
+test("uninstall answered n changes nothing @devsite-node", async () => {
   const machine = devsiteMachine();
   const r = await uninstall(machine, { stdin: fakeStdin("n", true) });
   expect(r.status).toBe(1);
@@ -318,7 +318,7 @@ test("uninstall answered n changes nothing", async () => {
   expect(await nodeAnswers()).toBe(true);
 });
 
-test("uninstall with no terminal to ask on changes nothing and exits 1", async () => {
+test("uninstall with no terminal to ask on changes nothing and exits 1 @devsite-node", async () => {
   const machine = devsiteMachine();
   const r = await uninstall(machine, { stdin: fakeStdin("", false) });
   expect(r.status).toBe(1);
@@ -326,7 +326,7 @@ test("uninstall with no terminal to ask on changes nothing and exits 1", async (
   expect(existsSync(supportDir({ DEVSITE_USER_HOME: machine.home }))).toBe(true);
 });
 
-test("uninstall stops before it removes a file when another process holds the node's port", async () => {
+test("uninstall stops before it removes a file when another process holds the node's port @devsite-node", async () => {
   const machine = devsiteMachine();
   const r = await uninstall(machine, { heldPort: true });
   expect(r.status).toBe(1);
@@ -341,7 +341,7 @@ const caddyText = (machine: DevsiteMachine) => readFileSync(machine.caddy.caddyf
 const afterOwnFiles = (stdout: string) =>
   stdout.slice(stdout.indexOf("devsite's own files are removed from this machine."));
 
-test("uninstall shows the diff of devsite's Caddyfile lines, and a y deletes them and devsite.d, then reloads Caddy", async () => {
+test("uninstall shows the diff of devsite's Caddyfile lines, and a y deletes them and devsite.d, then reloads Caddy @devsite-node", async () => {
   const machine = devsiteMachine();
   caddyRuns(machine);
   const before = caddyText(machine);
@@ -361,7 +361,7 @@ test("uninstall shows the diff of devsite's Caddyfile lines, and a y deletes the
   );
 });
 
-test("uninstall deletes only devsite's lines from a Caddyfile of the user's own", async () => {
+test("uninstall deletes only devsite's lines from a Caddyfile of the user's own @devsite-node", async () => {
   const machine = devsiteMachine({
     caddy: {
       caddyfile: [
@@ -405,7 +405,7 @@ test("uninstall deletes only devsite's lines from a Caddyfile of the user's own"
   );
 });
 
-test("uninstall deletes devsite's storage pin from the user's global options block, and an ask of the user's own stays", async () => {
+test("uninstall deletes devsite's storage pin from the user's global options block, and an ask of the user's own stays @devsite-node", async () => {
   const machine = devsiteMachine({
     caddy: {
       caddyfile: [
@@ -441,7 +441,7 @@ test("uninstall deletes devsite's storage pin from the user's global options blo
   );
 });
 
-test("uninstall never restores Caddyfile.pre-devsite, and its closing message names it", async () => {
+test("uninstall never restores Caddyfile.pre-devsite, and its closing message names it @devsite-node", async () => {
   const machine = devsiteMachine();
   const first = `${machine.caddy.caddyfile}.pre-devsite`;
   writeFileSync(first, "{\n\tdefault_bind 127.0.0.1\n}\n");
@@ -454,7 +454,7 @@ test("uninstall never restores Caddyfile.pre-devsite, and its closing message na
   expect(closing).toContain("default_bind");
 });
 
-test("uninstall answered n at the Caddy question keeps the Caddy config, and the rest still runs", async () => {
+test("uninstall answered n at the Caddy question keeps the Caddy config, and the rest still runs @devsite-node", async () => {
   const machine = devsiteMachine();
   caddyRuns(machine);
   const before = caddyText(machine);
@@ -480,7 +480,7 @@ test("uninstall on a machine with only devsite's Caddy config asks only the Cadd
   expect(existsSync(devsiteDir(machine))).toBe(false);
 });
 
-test("uninstall runs the Caddy steps of a root Caddy in one sudo call, the way init does", async () => {
+test("uninstall runs the Caddy steps of a root Caddy in one sudo call, the way init does @devsite-node", async () => {
   const machine = devsiteMachine({ dnsmasq: false });
   caddyRuns(machine, "root");
   const before = caddyText(machine);
@@ -524,7 +524,7 @@ const jsonConfig = () => ({
 });
 const devsiteTags = (config: unknown) => JSON.stringify(config).match(/"devsite\.[^"]*"/g) ?? [];
 
-test("uninstall deletes the devsite.* objects from a JSON config file, after a diff and a y, then reloads it", async () => {
+test("uninstall deletes the devsite.* objects from a JSON config file, after a diff and a y, then reloads it @devsite-node", async () => {
   const machine = devsiteMachine({ caddy: { devsiteFiles: false, caddyfile: "" } });
   const json = join(machine.caddy.dir, "caddy.json");
   writeFileSync(json, `${JSON.stringify(jsonConfig(), null, "\t")}\n`);
@@ -545,7 +545,7 @@ test("uninstall deletes the devsite.* objects from a JSON config file, after a d
   expect(devsiteTags(adminConfig())).toEqual([]);
 });
 
-test("uninstall deletes the devsite.* objects from a live config with no file through Caddy's admin API", async () => {
+test("uninstall deletes the devsite.* objects from a live config with no file through Caddy's admin API @devsite-node", async () => {
   const machine = devsiteMachine({ caddy: { devsiteFiles: false, caddyfile: "" } });
   const live = jsonConfig();
   Object.assign(live.apps.http.servers, {
@@ -570,7 +570,7 @@ test("uninstall deletes the devsite.* objects from a live config with no file th
   expect(r.calls.some((c) => c.cmd === "caddy")).toBe(false);
 });
 
-test("uninstall deletes an `import devsite-guard` line with a comment, as init counts it as guarded", async () => {
+test("uninstall deletes an `import devsite-guard` line with a comment, as init counts it as guarded @devsite-node", async () => {
   const machine = devsiteMachine({
     caddy: {
       caddyfile:
@@ -581,7 +581,7 @@ test("uninstall deletes an `import devsite-guard` line with a comment, as init c
   expect(caddyText(machine)).toBe("app.localhost {\n\trespond ok\n}\n");
 });
 
-test("uninstall keeps a storage line that Caddyfile.pre-devsite shows was the user's, and deletes only devsite's comment above it", async () => {
+test("uninstall keeps a storage line that Caddyfile.pre-devsite shows was the user's, and deletes only devsite's comment above it @devsite-node", async () => {
   const machine = devsiteMachine();
   writeFileSync(
     `${machine.caddy.caddyfile}.pre-devsite`,
@@ -609,7 +609,7 @@ test("uninstall says it cannot read a live config whose admin API does not answe
   expect(r.stderr).toContain("uninstall leaves your Caddy config as it is.");
 });
 
-test("uninstall asks nothing about Caddy's Homebrew service when caddy.run is manual", async () => {
+test("uninstall asks nothing about Caddy's Homebrew service when caddy.run is manual @devsite-node", async () => {
   const machine = devsiteMachine({ settings: { caddy: { run: "manual" } } });
   withBrew(machine);
   const r = await uninstall(machine);
@@ -619,7 +619,7 @@ test("uninstall asks nothing about Caddy's Homebrew service when caddy.run is ma
   expect(brewCalls(r.calls)).toEqual([]);
 });
 
-test("uninstall hands the reload to the user when caddy.run is manual", async () => {
+test("uninstall hands the reload to the user when caddy.run is manual @devsite-node", async () => {
   const machine = devsiteMachine({ settings: { caddy: { run: "manual" } } });
   caddyRuns(machine);
   const r = await uninstall(machine);
@@ -662,7 +662,7 @@ async function machinesWithRoute(route: Route, otherMachine: boolean) {
   return { api, node: here };
 }
 
-test("uninstall on the last machine asks before it deletes the split DNS route, and on a y devsite.app deletes it before the steps remove devsite.app and the secret, with no read of the secret", async () => {
+test("uninstall on the last machine asks before it deletes the split DNS route, and on a y devsite.app deletes it before the steps remove devsite.app and the secret, with no read of the secret @devsite-node", async () => {
   const machine = devsiteMachine();
   const { api, node } = await machinesWithRoute([THIS_MACHINE.ip], false);
   const r = await uninstall(machine, { node, api });
@@ -689,7 +689,7 @@ test("uninstall on the last machine asks before it deletes the split DNS route, 
   expect(ran.filter((c) => c.includes("find-generic-password") && c.includes("-w"))).toEqual([]);
 });
 
-test("a secret stored before devsite.app stored it: uninstall reads it through security and deletes the route itself", async () => {
+test("a secret stored before devsite.app stored it: uninstall reads it through security and deletes the route itself @devsite-node", async () => {
   const machine = devsiteMachine();
   machine.oldSecret = true;
   const { api, node } = await machinesWithRoute([THIS_MACHINE.ip], false);
@@ -705,7 +705,7 @@ test("a secret stored before devsite.app stored it: uninstall reads it through s
   expect(r.stdout).toContain("The internal split DNS route is deleted.");
 });
 
-test("uninstall on the last machine answered n at the route question leaves the route", async () => {
+test("uninstall on the last machine answered n at the route question leaves the route @devsite-node", async () => {
   const machine = devsiteMachine();
   const { api, node } = await machinesWithRoute([THIS_MACHINE.ip], false);
   const r = await uninstall(machine, {
@@ -719,7 +719,7 @@ test("uninstall on the last machine answered n at the route question leaves the 
   expect(r.stdout).toContain("The internal split DNS route stays.");
 });
 
-test("uninstall leaves the split DNS route to the takeover and asks nothing when another machine's node answers", async () => {
+test("uninstall leaves the split DNS route to the takeover and asks nothing when another machine's node answers @devsite-node", async () => {
   const machine = devsiteMachine();
   const { api, node } = await machinesWithRoute([THIS_MACHINE.ip], true);
   const r = await uninstall(machine, { node, api });
@@ -731,7 +731,7 @@ test("uninstall leaves the split DNS route to the takeover and asks nothing when
   expect(api.state.clears).toBe(0);
 });
 
-test("uninstall says it leaves the route when Tailscale's API gives no answer, and names the admin console", async () => {
+test("uninstall says it leaves the route when Tailscale's API gives no answer, and names the admin console @devsite-node", async () => {
   const machine = devsiteMachine();
   const { api, node } = await machinesWithRoute([THIS_MACHINE.ip], false);
   api.state.down = true;
@@ -744,12 +744,12 @@ test("uninstall says it leaves the route when Tailscale's API gives no answer, a
   expect(r.stdout).toContain("https://login.tailscale.com/admin/dns");
 });
 
-test("uninstall with no stored secret prints no Trust credentials page link", async () => {
+test("uninstall with no stored secret prints no Trust credentials page link @devsite-node", async () => {
   const none = devsiteMachine({ secret: false });
   expect((await uninstall(none)).stdout).not.toContain(TRUST_CREDENTIALS_URL);
 });
 
-test("uninstall asks before sudo caddy untrust, keeps the trust on Enter, and never deletes the CA files", async () => {
+test("uninstall asks before sudo caddy untrust, keeps the trust on Enter, and never deletes the CA files @devsite-node", async () => {
   const machine = devsiteMachine({ dnsmasq: false });
   machine.trusted = true;
   const r = await uninstall(machine);
@@ -759,7 +759,7 @@ test("uninstall asks before sudo caddy untrust, keeps the trust on Enter, and ne
   expect(r.calls.some((c) => c.cmd === "sudo")).toBe(false);
 });
 
-test("uninstall answered y at the CA question runs caddy untrust with sudo on the root in Caddy's storage, and keeps the file", async () => {
+test("uninstall answered y at the CA question runs caddy untrust with sudo on the root in Caddy's storage, and keeps the file @devsite-node", async () => {
   const machine = devsiteMachine({ dnsmasq: false });
   machine.trusted = true;
   const r = await uninstall(machine, { stdin: fakeStdin(["y", "y", "y", ...ENTERS], true) });
@@ -785,7 +785,7 @@ function withBrew(machine: DevsiteMachine) {
   mkdirSync(join(machine.caddy.prefix, "opt", "dnsmasq"), { recursive: true });
 }
 
-test("uninstall asks once for each Homebrew item, and Enter keeps each one", async () => {
+test("uninstall asks once for each Homebrew item, and Enter keeps each one @devsite-node", async () => {
   const machine = devsiteMachine();
   withBrew(machine);
   const r = await uninstall(machine);
@@ -797,7 +797,7 @@ test("uninstall asks once for each Homebrew item, and Enter keeps each one", asy
   expect(brewCalls(r.calls)).toEqual([]);
 });
 
-test("uninstall answered y at each Homebrew question stops the service, then uninstalls Caddy and dnsmasq", async () => {
+test("uninstall answered y at each Homebrew question stops the service, then uninstalls Caddy and dnsmasq @devsite-node", async () => {
   const machine = devsiteMachine();
   withBrew(machine);
   const r = await uninstall(machine, { stdin: fakeStdin(["y", "y", "y", "y", "y"], true) });
@@ -809,7 +809,7 @@ test("uninstall answered y at each Homebrew question stops the service, then uni
   ]);
 });
 
-test("uninstall asks nothing about a Homebrew item that is not installed", async () => {
+test("uninstall asks nothing about a Homebrew item that is not installed @devsite-node", async () => {
   const machine = devsiteMachine({ caddy: { installed: false } });
   const r = await uninstall(machine);
   for (const q of BREW_QUESTIONS) expect(r.stdout).not.toContain(q);

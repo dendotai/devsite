@@ -18,7 +18,7 @@ useNodes();
 setDefaultTimeout(15_000);
 useStandIns();
 
-test("a main machine that no node follows finds out that the route moved", async () => {
+test("a main machine that no node follows finds out that the route moved @devsite-node", async () => {
   const { api, here } = await startMachines([THIS_MACHINE.ip], { there: null });
   await Bun.sleep(3 * HEARTBEAT_MS);
   api.state.route = [OTHER_MACHINE.ip];
@@ -26,7 +26,7 @@ test("a main machine that no node follows finds out that the route moved", async
   expect((await routeOf(here)).role).toBe("follower");
 });
 
-test("a main machine that loses a follower reads the route again, and once more after Tailscale's API gave no answer", async () => {
+test("a main machine that loses a follower reads the route again, and once more after Tailscale's API gave no answer @devsite-node", async () => {
   const { api, here, ask } = await mainAlone({ DEVSITE_HEARTBEAT_MS: "5000" });
   const role = async () => (await routeOf(here)).role;
   const follower = await ask("/heartbeats");
@@ -42,7 +42,7 @@ test("a main machine that loses a follower reads the route again, and once more 
   expect(api.state.writes).toEqual([]);
 });
 
-test("a cut connection to the main machine moves the route after 3 missed heartbeats", async () => {
+test("a cut connection to the main machine moves the route after 3 missed heartbeats @devsite-node", async () => {
   const m = await nodeBesideMain();
   const lastHeartbeat = await m.heartbeat();
   m.cut();
@@ -53,7 +53,7 @@ test("a cut connection to the main machine moves the route after 3 missed heartb
   expect(m.api.state.writes).toEqual([[OTHER_MACHINE.ip]]);
 });
 
-test("a connection to the main machine that is cut and comes back at once moves nothing", async () => {
+test("a connection to the main machine that is cut and comes back at once moves nothing @devsite-node", async () => {
   const m = await nodeBesideMain();
   m.cut();
   await m.back();
@@ -62,7 +62,7 @@ test("a connection to the main machine that is cut and comes back at once moves 
   expect(m.api.state.writes).toEqual([]);
 });
 
-test("a node whose old main machine still sends heartbeats finds out that the route moved, and takes over when the new main machine is gone", async () => {
+test("a node whose old main machine still sends heartbeats finds out that the route moved, and takes over when the new main machine is gone @devsite-node", async () => {
   const m = await nodeBesideMain();
   // A third machine took the route over, and no node answers there.
   m.api.state.route = ["100.90.9.9"];
@@ -70,7 +70,7 @@ test("a node whose old main machine still sends heartbeats finds out that the ro
   expect(m.api.state.writes).toEqual([[OTHER_MACHINE.ip]]);
 });
 
-test("a main machine that goes while this node reads the route moves it at once", async () => {
+test("a main machine that goes while this node reads the route moves it at once @devsite-node", async () => {
   const m = await nodeBesideMain();
   m.api.state.delayMs = 300;
   const read = fetch(`${m.node.url}/route`, { method: "POST" });
@@ -84,7 +84,7 @@ test("a main machine that goes while this node reads the route moves it at once"
   await read;
 });
 
-test("a main machine that stalls for less than 3 heartbeats sends the next one at once", async () => {
+test("a main machine that stalls for less than 3 heartbeats sends the next one at once @devsite-node", async () => {
   const heartbeatMs = 1000;
   const { here, ask } = await mainAlone({ DEVSITE_HEARTBEAT_MS: String(heartbeatMs) });
   const heartbeats = await ask("/heartbeats");

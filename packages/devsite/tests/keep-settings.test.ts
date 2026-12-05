@@ -98,7 +98,7 @@ const running = (m: { prefix: string; caddyfile: string }, user = "den") => ({
 
 // --- storage: the one Caddy already uses ---
 
-test("a storage line of the user's own: init writes no pin and keeps it", async () => {
+test("a storage line of the user's own: init writes no pin and keeps it @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({
     caddyfile: '{\n\tstorage file_system {\n\t\troot "STORAGE"\n\t}\n\temail dev@example.com\n}\n',
@@ -113,7 +113,7 @@ test("a storage line of the user's own: init writes no pin and keeps it", async 
   expect(r.status).toBe(0);
 });
 
-test("no storage line and a running Caddy: init pins the running Caddy's data dir", async () => {
+test("no storage line and a running Caddy: init pins the running Caddy's data dir @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: "" });
   const r = await devsite(["init", "--dry-run"], m.caddyfile, {
@@ -125,7 +125,7 @@ test("no storage line and a running Caddy: init pins the running Caddy's data di
   expect(r.status).toBe(0);
 });
 
-test("no storage line and a Caddy whose environment ps hides: no pin, and the phone's CA comes from GET /pki/ca/local", async () => {
+test("no storage line and a Caddy whose environment ps hides: no pin, and the phone's CA comes from GET /pki/ca/local @devsite-node", async () => {
   await mockAdmin([nodeRoute()], { caRoot: pki.root });
   const m = staleRoute(setUpMachine({ caddyfile: "" }));
   const support = join(m.home, "Library", "Application Support", "devsite");
@@ -148,7 +148,7 @@ test("no storage line and a Caddy whose environment ps hides: no pin, and the ph
   expect(d.stdout).not.toContain("which devsite cannot read");
 });
 
-test("a Caddyfile devsite wrote before with no Caddyfile.pre-devsite: the write keeps only Caddyfile.bak", async () => {
+test("a Caddyfile devsite wrote before with no Caddyfile.pre-devsite: the write keeps only Caddyfile.bak @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   // An empty Caddyfile on devsite's first write left no Caddyfile.pre-devsite.
   const m = setUpMachine({ caddyfile: "import devsite.d/*.caddy # devsite\n" });
@@ -164,7 +164,7 @@ test("a Caddyfile devsite wrote before with no Caddyfile.pre-devsite: the write 
 const BIND_WITH_SITE =
   '{\n\tdefault_bind 127.0.0.1 100.64.0.9\n}\n\nimport devsite.d/*.caddy # devsite\n\nnotes.localhost {\n\trespond "mine"\n}\n';
 
-test("default_bind and a site block of the user's own: the plan guards the site, deletes default_bind, and names the root way", async () => {
+test("default_bind and a site block of the user's own: the plan guards the site, deletes default_bind, and names the root way @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: BIND_WITH_SITE });
   const r = await devsite(["init"], m.caddyfile);
@@ -189,7 +189,7 @@ test("default_bind and a site block of the user's own: the plan guards the site,
   expect(r.status).toBe(0);
 });
 
-test("answering n to the guard plan: nothing changes", async () => {
+test("answering n to the guard plan: nothing changes @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: BIND_WITH_SITE });
   const before = snapshot(m.dir);
@@ -198,7 +198,7 @@ test("answering n to the guard plan: nothing changes", async () => {
   expect(r.status).toBe(1);
 });
 
-test("a default_bind on a LAN address: the stop offers only caddy.user root, since the guard would cut that LAN off", async () => {
+test("a default_bind on a LAN address: the stop offers only caddy.user root, since the guard would cut that LAN off @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: BIND_WITH_SITE.replace("100.64.0.9", "192.168.1.5") });
   const before = snapshot(m.dir);
   const r = await devsite(["init"], m.caddyfile);
@@ -212,7 +212,7 @@ test("a default_bind on a LAN address: the stop offers only caddy.user root, sin
   expect(r.status).toBe(1);
 });
 
-test("every site of the user's own imports devsite-guard: init deletes default_bind and names it in the plan", async () => {
+test("every site of the user's own imports devsite-guard: init deletes default_bind and names it in the plan @devsite-node", async () => {
   const guarded = BIND_WITH_SITE.replace(
     '\trespond "mine"',
     '\timport devsite-guard\n\trespond "mine"',
@@ -224,7 +224,7 @@ test("every site of the user's own imports devsite-guard: init deletes default_b
   expect(r.status).toBe(0);
 });
 
-test("an import of the user's own: init stops, because the sites it pulls in may need default_bind", async () => {
+test("an import of the user's own: init stops, because the sites it pulls in may need default_bind @devsite-node", async () => {
   const m = setUpMachine({
     caddyfile:
       "{\n\tdefault_bind 127.0.0.1\n}\n\nimport sites/*\nimport devsite.d/*.caddy # devsite\n",
@@ -235,7 +235,7 @@ test("an import of the user's own: init stops, because the sites it pulls in may
   expect(r.status).toBe(1);
 });
 
-test("a root Caddy: default_bind stays and init goes on", async () => {
+test("a root Caddy: default_bind stays and init goes on @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: BIND_WITH_SITE });
   const r = await devsite(
@@ -289,7 +289,7 @@ function jsonMachine() {
   return { m, json, user, caddy };
 }
 
-test("a JSON config: init adds devsite's objects to the file, shows its diff, keeps one copy, and reloads it", async () => {
+test("a JSON config: init adds devsite's objects to the file, shows its diff, keeps one copy, and reloads it @devsite-node", async () => {
   const { m, json, user, caddy } = jsonMachine();
   await mockAdmin([], { config: user });
   const r = await devsite(["init"], m.caddyfile, { caddy });
@@ -312,7 +312,7 @@ test("a JSON config: init adds devsite's objects to the file, shows its diff, ke
   expect(again.stdout).toContain("Nothing to do: init changed nothing.");
 });
 
-test("a JSON config and caddy.run manual: init edits the file, hands the reload to you, and fails until it runs", async () => {
+test("a JSON config and caddy.run manual: init edits the file, hands the reload to you, and fails until it runs @devsite-node", async () => {
   const { m, json, user, caddy } = jsonMachine();
   await mockAdmin([], { config: user });
   const r = await devsite(
@@ -335,7 +335,7 @@ test("a JSON config and caddy.run manual: init edits the file, hands the reload 
   expect(r.status).toBe(1);
 });
 
-test("a config file that is not JSON: init prints the JSON, with the one-line answer, and leaves the file", async () => {
+test("a config file that is not JSON: init prints the JSON, with the one-line answer, and leaves the file @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: "", devsiteFiles: false });
   const yaml = join(m.dir, "caddy.yaml");
   writeFileSync(yaml, "apps: {}\n");
@@ -361,7 +361,7 @@ test("a config file that is not JSON: init prints the JSON, with the one-line an
   expect(r.status).toBe(0);
 });
 
-test("a Caddy run with no --config: init writes devsite's objects through the admin API and says a restart drops them", async () => {
+test("a Caddy run with no --config: init writes devsite's objects through the admin API and says a restart drops them @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: "", devsiteFiles: false });
   caInDataDir(m.home);
   const caddy = { user: "den", args: `${m.prefix}/opt/caddy/bin/caddy run`, pid: 4242 };
@@ -395,7 +395,7 @@ test("a Caddy run with no --config: init writes devsite's objects through the ad
   );
 });
 
-test("a Caddy run with --resume: no line about a restart", async () => {
+test("a Caddy run with --resume: no line about a restart @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: "", devsiteFiles: false });
   const caddy = { user: "den", args: `${m.prefix}/opt/caddy/bin/caddy run --resume` };
   await mockAdmin([], { config: null });
@@ -406,7 +406,7 @@ test("a Caddy run with --resume: no line about a restart", async () => {
   expect(r.status).toBe(0);
 });
 
-test("a Caddy config that turns persist off: the plan says a restart drops devsite's route", async () => {
+test("a Caddy config that turns persist off: the plan says a restart drops devsite's route @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: "", devsiteFiles: false });
   const caddy = { user: "den", args: `${m.prefix}/opt/caddy/bin/caddy run --resume` };
   await mockAdmin([], { config: { admin: { config: { persist: false } } } });
@@ -416,7 +416,7 @@ test("a Caddy config that turns persist off: the plan says a restart drops devsi
   );
 });
 
-test("a Caddy run with no --config and caddy.run manual: init prints the JSON and writes nothing to Caddy", async () => {
+test("a Caddy run with no --config and caddy.run manual: init prints the JSON and writes nothing to Caddy @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: "", devsiteFiles: false });
   caInDataDir(m.home);
   const caddy = { user: "den", args: `${m.prefix}/opt/caddy/bin/caddy run`, pid: 4242 };
