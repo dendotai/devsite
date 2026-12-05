@@ -54,7 +54,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test --parallel -t '^(?!.*@(devsite-node|caddy)\\b)'",
     "e2e": "bun test --parallel -t '@(devsite-node|caddy)\\b'",
-    "scenarios": "rm -f scenarios.md && DEVSITE_SCENARIOS_FILE=$PWD/scenarios.md bun test tests/init.test.ts tests/ca.test.ts tests/doctor.test.ts tests/dnsmasq.test.ts tests/install.test.ts tests/keep-settings.test.ts tests/uninstall.test.ts"
+    "scenarios": "rm -f scenarios.md && DEVSITE_SCENARIOS_FILE=$PWD/scenarios.md bun test tests/init.test.ts tests/ca.test.ts tests/dnsmasq.test.ts tests/install.test.ts tests/keep-settings.test.ts tests/uninstall.test.ts"
   },
   "peerDependencies": {
     "vite": "^8.0.0"

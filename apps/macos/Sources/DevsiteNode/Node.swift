@@ -5,14 +5,17 @@ import NIOCore
 import NIOHTTP1
 import NIOPosix
 
+/// Caddy's one route proxies to this port, so it is fixed: the OS never assigns a port below 49152 on macOS.
+public let nodePort = 47380
+
 /// The program's version: the app's Info.plist holds it in a release (apps/macos/build.sh); outside the app, the npm package's version on `dev`.
-let devsiteVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+public let devsiteVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
 
 /// A registration is a few hundred bytes; the cap keeps a stray client from filling the node's memory.
 let maxBody = 64 * 1024
 
 /// How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP. DEVSITE_TAILNET_REFRESH_MS shortens it in tests.
-private let tailnetRefreshMilliseconds = 10000
+public let tailnetRefreshMilliseconds = 10000
 
 /// Everything the node knows. Every channel of the node's own listeners runs on one event loop, so `state` needs no lock: each use is on that loop. What the async work of the tailnet also reads sits in a lock.
 final class NodeCore: @unchecked Sendable {

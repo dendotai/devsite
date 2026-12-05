@@ -12,7 +12,9 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.0"),
     ],
     targets: [
-        .executableTarget(name: "devsite", dependencies: ["DevsiteNode"]),
+        .executableTarget(name: "devsite", dependencies: ["DevsiteNode", "DevsiteSetup"]),
+        // The machine commands: the checks `doctor` runs, and later the setup, `uninstall`, and `ca` (ADR 0007).
+        .target(name: "DevsiteSetup", dependencies: ["DevsiteNode"]),
         .target(
             name: "DevsiteNode",
             dependencies: [
@@ -26,5 +28,15 @@ let package = Package(
             resources: [.embedInCode("offline.html")],
         ),
         .testTarget(name: "DevsiteNodeTests", dependencies: ["DevsiteNode"]),
+        // Runs the built devsite program as a process, so the test target depends on it for `swift test` to build it.
+        .testTarget(
+            name: "DevsiteSetupTests",
+            dependencies: [
+                "devsite",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
+        ),
     ],
 )

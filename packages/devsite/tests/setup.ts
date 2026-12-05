@@ -15,7 +15,7 @@ process.env.DEVSITE_USER_HOME = mkdtempSync(join(tmpdir(), "devsite-home-default
 // init downloads devsite.app from the newest release; a closed port keeps every suite off GitHub. Suites that serve a release re-point the var per test.
 process.env.DEVSITE_RELEASE_URL = "http://127.0.0.1:9";
 
-// init and doctor read Caddy's admin API; a closed port keeps every suite off this machine's real Caddy. Suites that serve a mock re-point the var per test.
+// init reads Caddy's admin API; a closed port keeps every suite off this machine's real Caddy. Suites that serve a mock re-point the var per test.
 process.env.DEVSITE_CADDY_ADMIN = "http://127.0.0.1:9";
 
 // The clients call the node; a closed port keeps every suite off this machine's real node. Suites that start a test node re-point the var per test.

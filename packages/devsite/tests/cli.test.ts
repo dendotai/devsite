@@ -1,10 +1,10 @@
 // End-to-end tests of the CLI surface. Runs that stop before init reads this machine's Caddy spawn the bin shim (src/cli.ts): the real process boundary — exit codes, stdout/stderr routing. Dry runs go in-process through dryRun(), because a spawned run would read this machine's running Caddy through ps. In-process coverage of parse/dispatch lives in run.test.ts (#9).
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { run } from "../src/run";
-import { makeEmptyRepo, makeIo, makeRepo, scratchCaddyfile } from "./helpers";
+import { makeEmptyRepo, makeIo, makeRepo, makeSystemRoot, scratchCaddyfile } from "./helpers";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
@@ -129,4 +129,35 @@ test("a user's global options block with no storage gets devsite's pin, and neve
   expect(r.stdout).not.toContain("local_certs");
   expect(r.stdout).not.toContain("-\temail den@example.com");
   expect(r.stdout).not.toContain("-:8080");
+});
+
+// A stand-in devsite.app whose program writes its arguments and its stdin to `heard` and exits 3, under a scratch system root.
+function standInApp() {
+  const root = makeSystemRoot();
+  const heard = join(root, "heard");
+  const program = join(root, "Applications", "devsite.app", "Contents", "MacOS", "devsite");
+  mkdirSync(dirname(program), { recursive: true });
+  writeFileSync(program, `#!/bin/sh\n{ echo "$@"; cat; } > '${heard}'\nexit 3\n`);
+  chmodSync(program, 0o755);
+  return { root, heard };
+}
+
+test("doctor runs devsite.app's doctor, with its arguments, stdin, and exit code", () => {
+  const app = standInApp();
+  const r = spawnSync("bun", [CLI, "doctor"], {
+    encoding: "utf8",
+    input: "piped\n",
+    env: { ...process.env, DEVSITE_SYSTEM_ROOT: app.root },
+  });
+  expect(readFileSync(app.heard, "utf8")).toBe("doctor\npiped\n");
+  expect(r.status).toBe(3);
+});
+
+test("doctor with no devsite.app names init, and exits 1", () => {
+  const r = spawnSync("bun", [CLI, "doctor"], {
+    encoding: "utf8",
+    env: { ...process.env, DEVSITE_SYSTEM_ROOT: makeSystemRoot() },
+  });
+  expect(r.stderr).toBe("devsite.app is not installed. Run `bunx devsite init`.\n");
+  expect(r.status).toBe(1);
 });

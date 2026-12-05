@@ -1,4 +1,4 @@
-// The checks of this machine's Caddy that init and doctor share: doctor prints them, init plans a fix for each red one that carries a repair.
+// The checks of this machine that init runs: it prints them, and plans a fix for each red one that carries a repair.
 import { X509Certificate } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +10,6 @@ import { appPath, type NodeAnswer, nodeAddress, runsFromApp, signedByDevsite } f
 import { sourcesGuardLetsIn } from "./guard.mjs";
 import { describeKind, type KnownInstall } from "./install";
 import { BOLD, DIM, exec, GREEN, type Paint, RED } from "./io";
-import { type PeerState, PROTOCOL, TAILNET_REFRESH_MS, type TailnetListener } from "./node-api";
 import { nodeLog } from "./paths";
 import { manualNote } from "./settings";
 import { caRootFile, type Storage } from "./storage";
@@ -176,7 +175,7 @@ async function certChecks(
   ctx: CliContext,
   adminUp: boolean,
 ): Promise<Result[]> {
-  // doctor writes nothing that outlives the run, so the admin API's root goes to a temp file the check deletes.
+  // The check writes nothing that outlives the run, so the admin API's root goes to a temp file the check deletes.
   const temp = join(tmpdir(), `devsite-caddy-root-${process.pid}.crt`);
   try {
     const rootCrt = await caRootFile(storage, temp);
@@ -333,8 +332,7 @@ export async function caddyChecks(
   );
 }
 
-export const JSON_FIX = `${INIT}, then add the JSON it prints to your Caddy config`;
-// init prints that JSON below its checks.
+// The fix of a check a load would fix, for a Caddy that init prints devsite's JSON for below its checks.
 export const JSON_FIX_IN_INIT =
   "add the JSON below to your Caddy config, then run `bunx devsite doctor`";
 
@@ -349,7 +347,7 @@ export function printSection(heading: string, results: Result[], paint: Paint, c
   }
 }
 
-// The node checks doctor runs first (ADR 0005). A project whose devsite is newer than the node may need what the node lacks.
+// The node checks (ADR 0005). A project whose devsite is newer than the node may need what the node lacks.
 export function nodeChecks(node: NodeAnswer, ctx: CliContext): Result[] {
   const label = `the devsite node answers on ${nodeAddress()}`;
   if (!node.ok) {
@@ -435,107 +433,4 @@ function firewallChecks(runtime: string, ctx: CliContext): Result[] {
       ? { state: "red", label, detail: `it blocks ${runtime}`, fix: INIT, repair: "unblock-node" }
       : { state: "green", label },
   ];
-}
-
-// A string the shell passes as one argument, as it prints in a command to copy.
-const shellArg = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-
-// A machine whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. peerPort: the peer port every machine shares; an older node names no port for a machine. osFallbackPort: this machine's Tailscale name and the fallback port the OS gave its node, which a machine with another program at its ports cannot be told (#171).
-export function peerChecks(
-  peers: PeerState[],
-  peerPort: number,
-  osFallbackPort?: { machine: string; port: number },
-): Result[] {
-  return peers.flatMap((p): Result[] => {
-    const label = `the devsite node on ${p.machine} speaks this node's protocol`;
-    const port = p.port ?? peerPort;
-    switch (p.state) {
-      case "refused":
-      case "timeout":
-        return [];
-      case "same-protocol":
-        return [{ state: "green", label, detail: `reached on port ${port}` }];
-      case "not-a-node":
-        return [
-          {
-            state: "red",
-            label: `the devsite node on ${p.machine} answers on port ${port}`,
-            detail: "another program answers there",
-            fix:
-              osFallbackPort === undefined || !p.programOnUpMachine
-                ? `run \`bunx devsite doctor\` on ${p.machine}: it names the program`
-                : `another program holds ports ${peerPort}-${peerPort + 4} on this machine too, so the devsite node listens on port ${osFallbackPort.port}: run \`bunx devsite init --peer-port ${shellArg(`${osFallbackPort.machine}=${osFallbackPort.port}`)}\` on ${p.machine}`,
-          },
-        ];
-      case "blocked":
-        return [
-          {
-            state: "red",
-            label: `the devsite node on ${p.machine} answers on port ${port}`,
-            detail: `${p.machine} is up, but no call reaches its node`,
-            fix: `a firewall or a Tailscale access rule blocks the port: run \`bunx devsite doctor\` on ${p.machine}, which names a macOS firewall block, or allow TCP ports ${peerPort}-${peerPort + 4}${port > peerPort + 4 || port < peerPort ? ` and ${port}` : ""} between your machines in Tailscale's access rules`,
-          },
-        ];
-      case "denied":
-        return [
-          {
-            state: "red",
-            label: `the devsite node on ${p.machine} accepts this machine's calls`,
-            detail: "its Tailscale names another user for this machine",
-            fix: "log in both machines to one Tailscale user",
-          },
-        ];
-      default:
-        return [
-          {
-            state: "red",
-            label,
-            detail: `it speaks protocol ${p.protocol ?? "unknown"}, this node ${PROTOCOL}`,
-            fix:
-              p.protocol !== null && p.protocol > PROTOCOL
-                ? `update devsite on this machine: ${INIT}`
-                : `update devsite on ${p.machine}`,
-          },
-        ];
-    }
-  });
-}
-
-export const portOf = (address: string) => Number(address.slice(address.lastIndexOf(":") + 1));
-
-// The program lsof names as listening on a port: its command, and its command with its pid for the detail line.
-function holderOf(port: number, ctx: CliContext): { name: string; command: string } | null {
-  const r = exec("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"], ctx, true);
-  const pid = r.out.match(/^p(\d+)$/m)?.[1];
-  const command = r.out.match(/^c(.+)$/m)?.[1];
-  return pid === undefined || command === undefined
-    ? null
-    : { name: `${command} (pid ${pid})`, command };
-}
-
-// The other machines reach this node only on its Tailscale IPs; while another program holds the port there, they reach it on a fallback port if one was free, and the node takes the port at its next refresh once it is free.
-export function tailnetListenerChecks(listeners: TailnetListener[], ctx: CliContext): Result[] {
-  return listeners.map((l): Result => {
-    const label = `the devsite node listens for other machines on ${l.address}`;
-    if (l.error === undefined) return { state: "green", label };
-    const port = portOf(l.address);
-    const holder = l.error === "EADDRINUSE" ? holderOf(port, ctx) : null;
-    const meanwhile =
-      l.fallback === undefined
-        ? ""
-        : `; the other machines reach the node on ${l.fallback} meanwhile`;
-    return holder === null
-      ? {
-          state: "red",
-          label,
-          detail: `the listen failed (${l.error})${meanwhile}`,
-          fix: `\`lsof -nP -iTCP:${port} -sTCP:LISTEN\` names the program that holds the port; stop it, and the devsite node takes the port within ${TAILNET_REFRESH_MS / 1000} s`,
-        }
-      : {
-          state: "red",
-          label,
-          detail: `${holder.name} holds the port${meanwhile}`,
-          fix: `stop ${holder.command}; the devsite node takes the port within ${TAILNET_REFRESH_MS / 1000} s`,
-        };
-  });
 }

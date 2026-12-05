@@ -137,6 +137,16 @@ export function runsFromApp(runtime: string | undefined, ctx: CliContext): boole
   return node !== null && node === real(appNode(ctx));
 }
 
+// The CLI's commands that run in the app (ADR 0007): the app's program shares the terminal and stdin, and its exit code is the CLI's.
+export function runAppCommand(args: string[], ctx: CliContext): number {
+  if (!existsSync(appNode(ctx))) {
+    ctx.stderr.write("devsite.app is not installed. Run `bunx devsite init`.\n");
+    return 1;
+  }
+  const r = ctx.runCommand(appNode(ctx), args, { capture: false });
+  return r.error ? 1 : r.status;
+}
+
 export function nodeInstalled(ctx: CliContext): boolean {
   return existsSync(appPath(ctx)) || existsSync(launchAgentPlist(ctx));
 }

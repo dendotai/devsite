@@ -137,7 +137,7 @@ A message that stops `init` names the setting that gets you past it.
 
 ## `devsite doctor`
 
-`bunx devsite doctor` writes nothing and runs no `sudo`, so you can run it any time. It exits 1 on any red check, so a script can use it as a gate. Outside a repo it runs the machine checks and skips the repo checks.
+`bunx devsite doctor` writes nothing and runs no `sudo`, so you can run it any time. It exits 1 on any red check, so a script can use it as a gate. Outside a repo it runs the machine checks and skips the repo checks. It runs the checks of devsite.app, which `init` installs; with no devsite.app it prints "devsite.app is not installed. Run `bunx devsite init`." and exits 1.
 
 It prints a Setup section first. The Setup section is information only and never changes the exit code:
 

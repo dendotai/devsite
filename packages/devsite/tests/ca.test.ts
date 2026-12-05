@@ -175,7 +175,7 @@ test("init --ca - over a different root: names what it replaces, asks, and n cha
   expect(r.status).toBe(1);
 });
 
-test("init --ca - over a different root, y: replaces it, deletes what the old root signed, and restarts Caddy; doctor's certificate checks then pass against the imported root @devsite-node", async () => {
+test("init --ca - over a different root, y: replaces it, deletes what the old root signed, and restarts Caddy @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine({ caddyfile: USER_CADDYFILE });
   caddyHasServed(m);
@@ -190,9 +190,6 @@ test("init --ca - over a different root, y: replaces it, deletes what the old ro
   expect(existsSync(join(m.storage, "certificates", "local"))).toBe(false);
   expect(r.acted).toContain("brew services restart caddy");
   expect(r.status).toBe(0);
-  const d = await devsite(["doctor"], m);
-  expect(d.stdout).toContain("✓ the served certificate chains to the CA in Caddy's storage");
-  expect(d.stdout).toContain("✓ that CA is trusted in the keychain");
 });
 
 test("init --ca - with an untrusted imported root: trusts it after Caddy restarts @devsite-node", async () => {

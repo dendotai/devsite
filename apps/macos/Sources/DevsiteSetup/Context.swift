@@ -1,0 +1,216 @@
+// What the machine commands (`doctor`, and the setup after it) read from the process and run: the environment, the folder, stdout, and each program they ask. Tests run the `devsite` program as a process, with stand-in programs on PATH and scratch folders in the environment.
+import DevsiteNode
+import Foundation
+
+/// The environment variables the commands read; tests set them, so no run reads this machine's real setup:
+/// DEVSITE_USER_HOME (devsite's files in the home), DEVSITE_SYSTEM_ROOT (the paths outside the home), DEVSITE_BREW_PREFIX (in place of `brew --prefix`), DEVSITE_CADDY_ADMIN (Caddy's admin API), DEVSITE_NODE (the devsite node), DEVSITE_UID (the user id), and NO_COLOR.
+struct Context {
+    let env: [String: String]
+    let cwd: String
+
+    /// A path outside the home: root-owned files, /Applications, and the programs devsite runs by their full path.
+    func systemPath(_ parts: String...) -> String {
+        let root = env["DEVSITE_SYSTEM_ROOT"].flatMap { $0.isEmpty ? nil : $0 } ?? "/"
+        return parts.reduce(root) { ($0 as NSString).appendingPathComponent($1) }
+    }
+
+    var home: String {
+        userHome(env)
+    }
+
+    var supportDir: String {
+        "\(home)/Library/Application Support/devsite"
+    }
+
+    var settingsFile: String {
+        "\(supportDir)/config.json"
+    }
+
+    var nodeLog: String {
+        nodeLogFile(env)
+    }
+
+    var appPath: String {
+        systemPath("Applications", "devsite.app")
+    }
+
+    var appNode: String {
+        "\(appPath)/Contents/MacOS/devsite"
+    }
+
+    /// An empty DEVSITE_UID must not count, or it would read as root.
+    var userId: Int {
+        env["DEVSITE_UID"].flatMap { $0.isEmpty ? nil : Int($0) } ?? Int(getuid())
+    }
+
+    /// NO_COLOR: https://no-color.org. The basic 8 colours take the terminal theme's palette.
+    let paint: Paint
+
+    init(env: [String: String], cwd: String) {
+        self.env = env
+        self.cwd = cwd
+        paint = Paint(enabled: isatty(STDOUT_FILENO) == 1 && (env["NO_COLOR"] ?? "").isEmpty)
+    }
+
+    func write(_ text: String) {
+        FileHandle.standardOutput.write(Data(text.utf8))
+    }
+
+    func writeError(_ text: String) {
+        FileHandle.standardError.write(Data(text.utf8))
+    }
+}
+
+struct Paint {
+    let enabled: Bool
+
+    func callAsFunction(_ style: Style, _ text: String) -> String {
+        enabled ? "\u{1B}[\(style.rawValue)m\(text)\u{1B}[0m" : text
+    }
+}
+
+/// SGR codes.
+enum Style: Int {
+    case bold = 1
+    case dim = 2
+    case red = 31
+    case green = 32
+}
+
+/// The message a command prints when it stops: a repo or a settings file it cannot use.
+struct StopError: Error {
+    let message: String
+
+    init(_ message: String) {
+        self.message = message
+    }
+}
+
+func plural(_ count: Int, _ one: String, _ many: String) -> String {
+    "\(count) \(count == 1 ? one : many)"
+}
+
+/// What a program gave: its exit status, its stdout trimmed, and whether it could not start at all (not on PATH), when status is 1.
+struct CommandResult {
+    let status: Int32
+    let out: String
+    let raw: String
+    let missing: Bool
+}
+
+extension Context {
+    /// A bare name is looked up on PATH, as a shell does.
+    func programPath(_ name: String) -> String? {
+        if name.contains("/") {
+            return FileManager.default.isExecutableFile(atPath: name) ? name : nil
+        }
+        let dirs = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":")
+        return dirs.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// Runs a program with no terminal: its stdout comes back, its stderr is dropped, and its stdin is closed. A program past `seconds` is stopped and reads as failed.
+    func exec(_ program: String, _ args: [String]) -> CommandResult {
+        exec(program, args, seconds: nil, extraEnv: [:])
+    }
+
+    func exec(_ program: String, _ args: [String], seconds: Double) -> CommandResult {
+        exec(program, args, seconds: seconds, extraEnv: [:])
+    }
+
+    func exec(_ program: String, _ args: [String], extraEnv: [String: String]) -> CommandResult {
+        exec(program, args, seconds: nil, extraEnv: extraEnv)
+    }
+
+    private func exec(
+        _ program: String, _ args: [String], seconds: Double?, extraEnv: [String: String],
+    ) -> CommandResult {
+        guard let path = programPath(program) else {
+            return CommandResult(status: 1, out: "", raw: "", missing: true)
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = args
+        process.environment = env.merging(extraEnv) { $1 }
+        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch {
+            return CommandResult(status: 1, out: "", raw: "", missing: true)
+        }
+        let limit = DispatchWorkItem { process.terminate() }
+        if let seconds {
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: limit)
+        }
+        // Read before the wait: a full pipe would hold the program, and the wait with it.
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        limit.cancel()
+        let raw = String(bytes: data, encoding: .utf8) ?? ""
+        let status = process.terminationReason == .exit ? process.terminationStatus : 1
+        return CommandResult(
+            status: status, out: raw.trimmingCharacters(in: .whitespacesAndNewlines), raw: raw, missing: false,
+        )
+    }
+}
+
+/// One HTTP answer: its status and body.
+struct HttpAnswer {
+    let status: Int
+    let body: Data
+
+    var succeeded: Bool {
+        (200 ..< 300).contains(status)
+    }
+
+    func json() -> Any? {
+        try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])
+    }
+}
+
+/// A local call with no proxy, so the system's proxy settings never route a call to 127.0.0.1 elsewhere; nil when nothing answers in time.
+func httpGet(_ url: String, seconds: Double) async -> HttpAnswer? {
+    await httpGet(url, headers: [:], seconds: seconds)
+}
+
+func httpGet(_ url: String, headers: [String: String], seconds: Double) async -> HttpAnswer? {
+    guard let target = URL(string: url) else { return nil }
+    var request = URLRequest(url: target, timeoutInterval: seconds)
+    for (name, value) in headers {
+        request.setValue(value, forHTTPHeaderField: name)
+    }
+    let config = URLSessionConfiguration.ephemeral
+    config.connectionProxyDictionary = [:]
+    config.timeoutIntervalForResource = seconds
+    let session = URLSession(configuration: config)
+    defer { session.finishTasksAndInvalidate() }
+    guard let (data, response) = try? await session.data(for: request),
+          let http = response as? HTTPURLResponse else { return nil }
+    return HttpAnswer(status: http.statusCode, body: data)
+}
+
+/// Release versions as semantic-release writes them: major.minor.patch.
+func isOlder(_ first: String, _ second: String) -> Bool {
+    func parts(_ version: String) -> [Int] {
+        version.split(omittingEmptySubsequences: false) { $0 == "." || $0 == "-" }.prefix(3)
+            .map { Int($0.prefix { $0.isNumber }) ?? 0 }
+    }
+    let (x, y) = (parts(first), parts(second))
+    for i in 0 ..< 3 {
+        let diff = (i < x.count ? x[i] : 0) - (i < y.count ? y[i] : 0)
+        if diff != 0 {
+            return diff < 0
+        }
+    }
+    return false
+}
+
+/// A file's text, or nil when it cannot be read.
+func readText(_ path: String) -> String? {
+    try? String(contentsOfFile: path, encoding: .utf8)
+}
+
+func exists(_ path: String) -> Bool {
+    FileManager.default.fileExists(atPath: path)
+}

@@ -77,7 +77,7 @@ func isPort(_ number: Int) -> Bool {
 }
 
 /// DEVSITE_USER_HOME points every path at a scratch home in tests.
-func userHome(_ env: [String: String]) -> String {
+public func userHome(_ env: [String: String]) -> String {
     if let home = env["DEVSITE_USER_HOME"], !home.isEmpty {
         return home
     }

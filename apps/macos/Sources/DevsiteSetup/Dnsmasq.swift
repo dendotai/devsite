@@ -1,0 +1,181 @@
+// devsite's own dnsmasq (ADR 0003), as `doctor` reads it: one root dnsmasq under devsite's LaunchDaemon, listening on this machine's Tailscale IP only and answering `.internal` with that IP, so the phone resolves dev URLs through Tailscale split DNS. A dnsmasq the user runs is never changed, and no /etc/resolver file is written.
+import Foundation
+
+/// Any name answers: devsite's config answers every `.internal` name.
+private let probeName = "devsite-check.internal"
+
+/// devsite's root-owned dnsmasq files.
+struct DnsmasqPaths {
+    let conf: String
+    let watcher: String
+    let plist: String
+}
+
+/// binary: Homebrew's dnsmasq, nil with no Homebrew on this machine. confNow: devsite's config as it is on disk. staleIp: the listen address of that config, when it names another IP.
+struct Dnsmasq {
+    let ip: String
+    let binary: String?
+    let paths: DnsmasqPaths
+    let confNow: String?
+    let staleIp: String?
+}
+
+/// With no Tailscale IP, devsite runs no dnsmasq: a machine with no Tailscale gets no checks, a stopped Tailscale one skipped check.
+struct DnsmasqProbe {
+    let tailscale: TailscaleIp
+    let dnsmasq: Dnsmasq?
+    let checks: [Check]
+}
+
+extension Context {
+    var dnsmasqPaths: DnsmasqPaths {
+        let dir = systemPath("Library", "Application Support", "devsite")
+        return DnsmasqPaths(
+            conf: "\(dir)/dnsmasq.conf",
+            watcher: "\(dir)/dnsmasq-watcher.zsh",
+            plist: systemPath("Library", "LaunchDaemons", "ai.den.devsite.dnsmasq.plist"),
+        )
+    }
+
+    private func findDnsmasq(_ ip: String) -> Dnsmasq {
+        let paths = dnsmasqPaths
+        let confNow = readText(paths.conf)
+        let listen = confNow?.firstMatch(of: /^listen-address=(.+)$/.anchorsMatchLineEndings())?.1
+            .trimmingCharacters(in: .whitespaces)
+        return Dnsmasq(
+            ip: ip,
+            binary: brewPrefix().map { "\($0)/opt/dnsmasq/sbin/dnsmasq" },
+            paths: paths,
+            confNow: confNow,
+            staleIp: listen.flatMap { $0 == ip ? nil : $0 },
+        )
+    }
+
+    /// What answers on the Tailscale IP: an A record, the status of a reply with none (NXDOMAIN, REFUSED), or nil when no server replies.
+    private func digAnswer(_ ip: String) -> String? {
+        let dig = exec("dig", ["@\(ip)", "+time=1", "+tries=1", probeName, "A"])
+        if let address = dig.out.firstMatch(of: /^\S+\s+\d+\s+IN\s+A\s+(\S+)$/.anchorsMatchLineEndings())?.1 {
+            return String(address)
+        }
+        guard let status = dig.out.firstMatch(of: /status: (\w+)/).map({ String($0.1) }) else { return nil }
+        return status == "NOERROR" ? "no address" : status
+    }
+
+    /// dscacheutil asks macOS's resolver, the path every app on the machine takes; dig would read only /etc/resolv.conf. The resolver waits about a minute for a nameserver that gives no reply, such as a split DNS route to a machine that is off.
+    private func resolverAnswer() -> String? {
+        let lookup = exec("dscacheutil", ["-q", "host", "-a", "name", probeName], seconds: 3)
+        return lookup.out.firstMatch(of: /^ip_address:\s*(\S+)$/.anchorsMatchLineEndings()).map { String($0.1) }
+    }
+
+    private func answerCheck(_ dnsmasq: Dnsmasq, _ answer: String?, manual: Bool) -> Check {
+        let ip = dnsmasq.ip
+        let label = "dnsmasq on the Tailscale IP (\(ip)) answers .internal with it"
+        if answer == ip {
+            return .green(label)
+        }
+        let heard = answer.map { "answers \($0)" } ?? "no answer"
+        // No reply: devsite's dnsmasq is missing or stopped. An old IP in devsite's config: dnsmasq rereads its listen address only on a restart. Any other reply comes from a server that is not devsite's, which the setup leaves alone.
+        if answer != nil, dnsmasq.staleIp == nil {
+            return .red(
+                label,
+                "\(heard), from a DNS server that is not devsite's",
+                fix: """
+                if it is your own dnsmasq, make it answer `address=/internal/\(ip)`, \
+                or stop it listening on \(ip)
+                """,
+            )
+        }
+        if manual {
+            return .red(
+                label, heard,
+                fix: """
+                make a DNS server on \(ip):53 answer .internal with \(ip); \(manualNote("dnsmasq.run")), \
+                so init runs no dnsmasq
+                """,
+            )
+        }
+        guard dnsmasq.binary != nil else {
+            return .red(
+                label,
+                "\(heard), and devsite finds dnsmasq through Homebrew, which is not on this machine",
+                fix: "install Homebrew, then \(initFix)",
+            )
+        }
+        let stale = dnsmasq.staleIp.map { ": devsite's config names \($0), the Tailscale IP before it changed" } ?? ""
+        return .red(label, heard + stale, fix: initFix, repair: .runDnsmasq)
+    }
+
+    /// With Tailscale on, the machine asks through the split DNS route, which reaches the main machine's dnsmasq, and it answers with its own IP: this machine's IP when this machine is the main machine. With no reply from the dnsmasq above, this machine's lookup could only time out.
+    private func resolverCheck(_ dnsmasq: Dnsmasq, _ answer: String?, _ peers: [PeerStatus]) -> Check {
+        let split = readSplitDns(dnsmasq.ip)
+        let main = if case let .elsewhere(ips, _) = split, ips.count == 1 {
+            ips[0]
+        } else {
+            dnsmasq.ip
+        }
+        let label = "this machine resolves .internal to \(main)"
+        guard answer != nil else { return .skipped(label, "nothing answers on \(dnsmasq.ip) yet") }
+        let resolved = resolverAnswer()
+        if resolved == main {
+            return .green(label)
+        }
+        return .red(
+            label,
+            resolved.map { "resolves to \($0)" } ?? "no answer",
+            fix: resolverFix(dnsmasqAnswers: answer == dnsmasq.ip, routed: routeAnswers(split, peers)),
+        )
+    }
+
+    private func resolverFix(dnsmasqAnswers: Bool, routed: Bool) -> String {
+        if !dnsmasqAnswers {
+            return "see the dnsmasq check above"
+        }
+        if !routed {
+            return "the Tailscale split DNS route decides where this machine asks: see the Tailscale checks"
+        }
+        if tailscaleDnsOff() {
+            return """
+            Use Tailscale DNS is off, so this machine sends no lookup through the split DNS route: \
+            run `tailscale set --accept-dns=true`
+            """
+        }
+        return """
+        the split DNS route and dnsmasq both work, so this machine answers .internal another way: \
+        delete an /etc/resolver/internal file, or run `sudo killall -HUP mDNSResponder` \
+        to drop an earlier failed lookup
+        """
+    }
+
+    /// peers: the other machines' nodes, as this machine's node reaches them.
+    func probeDnsmasq(_ settings: Settings, _ peers: [PeerStatus]) -> DnsmasqProbe {
+        let tailscale = tailscaleIp()
+        switch tailscale {
+        case .absent:
+            return DnsmasqProbe(tailscale: tailscale, dnsmasq: nil, checks: [])
+        case let .noIp(why, _):
+            let skipped = Check.skipped("dnsmasq on the Tailscale IP answers .internal with it", why)
+            return DnsmasqProbe(tailscale: tailscale, dnsmasq: nil, checks: [skipped])
+        case let .ip(ip):
+            let dnsmasq = findDnsmasq(ip)
+            let heard = digAnswer(ip)
+            let checks = [
+                answerCheck(dnsmasq, heard, manual: settings.dnsmasqRunManual),
+                resolverCheck(dnsmasq, heard, peers),
+            ]
+            return DnsmasqProbe(tailscale: tailscale, dnsmasq: dnsmasq, checks: checks)
+        }
+    }
+}
+
+func describeDnsmasq(_ probe: DnsmasqProbe) -> String {
+    guard let dnsmasq = probe.dnsmasq else {
+        if case let .noIp(why, _) = probe.tailscale {
+            return "none, \(why)"
+        }
+        return "none, Tailscale is not on this machine"
+    }
+    guard dnsmasq.confNow != nil else {
+        return "devsite's config \(dnsmasq.paths.conf) is not written; the Tailscale IP is \(dnsmasq.ip)"
+    }
+    return "devsite's config \(dnsmasq.paths.conf), listens on \(dnsmasq.staleIp ?? dnsmasq.ip)"
+}

@@ -1,4 +1,4 @@
-// A machine as init and doctor see it: a scratch Caddy dir, a test CA, a local mock of Caddy's admin API, and a real node in its own process.
+// A machine as init sees it: a scratch Caddy dir, a test CA, a local mock of Caddy's admin API, and a real node in its own process.
 import { afterEach, beforeAll } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
