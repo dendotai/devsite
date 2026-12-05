@@ -1,4 +1,4 @@
-// How init installs the node (ADR 0007): devsite.app, downloaded from the newest GitHub release into /Applications with no sudo, registers the node as its own agent, so macOS starts it at login and names devsite in Login Items.
+// How init installs devsite.app (ADR 0007): downloaded from the newest GitHub release into /Applications with no sudo; the app's `setup` then registers the node as the app's own agent, so macOS starts it at login and names devsite in Login Items.
 import {
   cpSync,
   existsSync,
@@ -15,7 +15,7 @@ import { callNode, NODE_PORT } from "./client.mjs";
 import type { CliContext } from "./context";
 import { exec } from "./io";
 import type { PeerState, Status } from "./node-api";
-import { nodeLog, supportDir, systemPath, userHome } from "./paths";
+import { supportDir, systemPath, userHome } from "./paths";
 import { isOlder } from "./version";
 
 export const appPath = (ctx: CliContext) => systemPath(ctx.env, "Applications", "devsite.app");
@@ -54,27 +54,6 @@ export async function readPeers(): Promise<PeerState[]> {
     return res.ok ? ((await res.json()) as PeerState[]) : [];
   } catch {
     return [];
-  }
-}
-
-// The node reads `tailscale status` for the machine's IP, which can take 3 s. Null once the node saved the port, else why it did not.
-// check: the node only answers whether it would save the port.
-export async function savePeerPort(
-  machine: string,
-  port: number,
-  check = false,
-): Promise<string | null> {
-  try {
-    const res = await callNode("/peer-ports", {
-      method: "POST",
-      body: JSON.stringify({ machine, port, check }),
-      signal: AbortSignal.timeout(6000),
-    });
-    if (res.ok) return null;
-    const { error } = (await res.json().catch(() => ({}))) as { error?: unknown };
-    return typeof error === "string" ? error : `the devsite node answered HTTP ${res.status}`;
-  } catch {
-    return `the devsite node does not answer on ${nodeAddress()}`;
   }
 }
 
@@ -243,8 +222,8 @@ function moveInto(from: string, to: string) {
   }
 }
 
-// The newest release's app, downloaded when it is newer than the signed app installed; null keeps the installed app. Either way, a running node newer than the app that would run stops the install.
-async function downloadNewerApp(ctx: CliContext): Promise<string | null> {
+// The newest release, when it is newer than the signed app installed; null keeps the installed app. Either way, a running node newer than the app that would run stops the install.
+export async function releaseToInstall(ctx: CliContext): Promise<Release | null> {
   const signed = appVersion(ctx);
   const installed = signed !== null && signedByDevsite(appPath(ctx), ctx) ? signed : null;
   const answer = await newestRelease(ctx);
@@ -261,24 +240,15 @@ async function downloadNewerApp(ctx: CliContext): Promise<string | null> {
       `the devsite node runs devsite ${running.status.version}, newer than ${app}, and init never installs an older node; stop it, then run init again`,
     );
   }
-  return keep ? null : downloadApp(release as Release, ctx);
+  return keep ? null : release;
 }
 
-export async function installNode(ctx: CliContext) {
-  const downloaded = await downloadNewerApp(ctx);
-  // An old node left answering means the new node could not bind its port, and init would read the old one as installed.
-  await stopNode("init", ctx);
-  removeLaunchAgent(ctx);
-  if (downloaded !== null) {
-    rmSync(appPath(ctx), { recursive: true, force: true });
-    moveInto(downloaded, appPath(ctx));
-    rmSync(dirname(downloaded), { recursive: true, force: true });
-  }
-  launchApp(["register"], ctx);
-  const waitMs = nodeWaitMs(ctx);
-  if (!(await waitForAnswer(true, waitMs)).ok) {
-    throw new Error(
-      `the devsite node did not answer within ${waitMs / 1000} s. See its log: ${nodeLog(ctx.env)}`,
-    );
-  }
+// The app keeps running its node while init replaces it, and the app's `setup` then restarts the node from the new app.
+export async function installApp(ctx: CliContext) {
+  const release = await releaseToInstall(ctx);
+  if (release === null) return;
+  const downloaded = await downloadApp(release, ctx);
+  rmSync(appPath(ctx), { recursive: true, force: true });
+  moveInto(downloaded, appPath(ctx));
+  rmSync(dirname(downloaded), { recursive: true, force: true });
 }

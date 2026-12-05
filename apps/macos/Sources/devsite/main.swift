@@ -1,4 +1,4 @@
-// The app's devsite program. `devsite doctor` checks this machine (Sources/DevsiteSetup). `devsite node` runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one machine their shared port for each other.
+// The app's devsite program. `devsite setup` sets up this machine and `devsite doctor` checks it (Sources/DevsiteSetup). `devsite node` runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one machine their shared port for each other.
 // --log appends stdout and stderr to ~/Library/Logs/devsite/node.log: the app's agent plist passes it, because a plist inside the app cannot name the user's home folder.
 import DevsiteNode
 import DevsiteSetup
@@ -6,6 +6,7 @@ import Foundation
 
 let usage = """
 usage: devsite node [--port <n>] [--log]
+       devsite setup [--dry-run] [--ca -] [--tailscale-secret -] [--peer-port <machine>=<port>]
        devsite doctor
        devsite store-secret < secret
        devsite read-route
@@ -30,6 +31,13 @@ if args == ["store-secret"] {
         fail("devsite store-secret: the login Keychain refused the secret (OSStatus \(status))")
     }
     exit(0)
+}
+
+if args.first == "setup" {
+    await exit(setupCommand(
+        args: Array(args.dropFirst()), env: ProcessInfo.processInfo.environment,
+        cwd: FileManager.default.currentDirectoryPath,
+    ))
 }
 
 if args == ["doctor"] {

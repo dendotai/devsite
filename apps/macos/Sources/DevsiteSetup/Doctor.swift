@@ -24,13 +24,7 @@ private enum FoundCaddy {
 extension Context {
     /// As root, `doctor` would check the wrong user: `security verify-cert` reads the trust settings of the user who runs it, and with no `storage` line the storage path comes from root's home. A script that runs `doctor` under sudo gets exit 1, not a gate on the wrong keychain.
     private func refuseRoot() -> Bool {
-        guard userId == 0 else { return false }
-        writeError("""
-        devsite doctor is running as root.\n\
-        Run it as yourself, without sudo — it never needs sudo:\n\
-          bunx devsite doctor\n
-        """)
-        return true
+        refuseRoot("doctor", sudoNote: "it never needs sudo", rerun: "bunx devsite doctor")
     }
 
     private func printSetup(_ caddy: FoundCaddy, _ dns: DnsmasqProbe) {

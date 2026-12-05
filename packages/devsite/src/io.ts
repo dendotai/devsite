@@ -26,12 +26,8 @@ export const GREEN = 32;
 export const YELLOW = 33;
 export const CYAN = 36;
 
-// A command init runs inside its one sudo call; shown, when set, prints in place of `sudo …`, for a command whose shell text tells the user nothing.
+// A command a root step runs inside the run's one sudo call; shown, when set, prints in place of `sudo …`, for a command whose shell text tells the user nothing.
 export type RootCommand = string[] & { shown?: string };
-
-export function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
 
 // Text inside a plist's <string>.
 export const xml = (s: string) =>

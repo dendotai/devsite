@@ -1,4 +1,4 @@
-// The plan and run that init and uninstall share: the plan's steps, one y for all of them, and every root step in one sudo call.
+// The plan and run of uninstall: the plan's steps, one y for all of them, and every root step in one sudo call. devsite.app's setup has its own in Swift (ADR 0007), and this file goes when uninstall moves there (#227).
 import { confirm as yesNo } from "@den-ai/yeah-no";
 import type { Repair } from "./checks";
 import type { CliContext } from "./context";
