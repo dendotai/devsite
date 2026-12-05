@@ -301,6 +301,8 @@ private func startRealNode(_ machine: Machine) throws -> (process: Process, url:
         guard !chunk.isEmpty else { break }
         first.append(chunk)
     }
+    // The node logs to stdout after its first line; a pipe nobody reads fills up and holds the node, its stop included.
+    out.fileHandleForReading.readabilityHandler = { _ = $0.availableData }
     let line = String(bytes: first, encoding: .utf8) ?? ""
     let address = try #require(line.firstMatch(of: /devsite node: listening on (127\.0\.0\.1:\d+)/)?.1)
     return (process, "http://\(address)")
@@ -310,10 +312,7 @@ private func startRealNode(_ machine: Machine) throws -> (process: Process, url:
     let machine = Machine()
     try machine.caddyRuns(routes: [nodeRoute()])
     let node = try startRealNode(machine)
-    defer {
-        node.process.terminate()
-        node.process.waitUntilExit()
-    }
+    defer { stop(node.process) }
     var register = try URLRequest(url: #require(URL(string: "\(node.url)/projects/web")))
     register.httpMethod = "PUT"
     register.httpBody = Data(json(["port": 1, "folder": "\(machine.repo)/apps/web"]).utf8)
@@ -325,4 +324,16 @@ private func startRealNode(_ machine: Machine) throws -> (process: Process, url:
         "\(tick) the devsite node answers on 127.0.0.1:47380 — devsite 0.0.0, pid \(node.process.processIdentifier)",
     ))
     #expect(result.stdout.contains("\(tick) web is used by this repo only"))
+}
+
+/// Stops the node within 5 s. waitUntilExit runs the calling thread's run loop, which an async test on the main executor can leave waiting after the exit.
+private func stop(_ process: Process) {
+    process.terminate()
+    let deadline = Date().addingTimeInterval(5)
+    while process.isRunning, Date() < deadline {
+        usleep(10000)
+    }
+    if process.isRunning {
+        kill(process.processIdentifier, SIGKILL)
+    }
 }
