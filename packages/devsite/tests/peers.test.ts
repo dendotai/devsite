@@ -31,7 +31,7 @@ import {
 
 useNodes();
 
-test("a start of a name live on another machine is refused with that machine and the project's folder there", async () => {
+test("a start of a name live on another machine is refused with that machine and the project's folder there @devsite-node", async () => {
   const { here, there } = await twoMachines();
   const dev = await startDevServer();
   await register(there, "web", {
@@ -46,7 +46,7 @@ test("a start of a name live on another machine is refused with that machine and
   expect((await status(here)).projects.web).toBeUndefined();
 });
 
-test("a name the other machine only shows the offline page for starts here", async () => {
+test("a name the other machine only shows the offline page for starts here @devsite-node", async () => {
   const { here, there } = await twoMachines();
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
@@ -54,7 +54,7 @@ test("a name the other machine only shows the offline page for starts here", asy
   expect((await register(here, "web", { port: 1 })).status).toBe(200);
 });
 
-test("a machine that gives no answer does not block a start", async () => {
+test("a machine that gives no answer does not block a start @devsite-node", async () => {
   const peerPort = await freePort();
   const here = await startTestNode(undefined, {
     peerPort,
@@ -63,7 +63,7 @@ test("a machine that gives no answer does not block a start", async () => {
   expect((await register(here, "web", { port: 1 })).status).toBe(200);
 });
 
-test("a node refuses a call from a device of another Tailscale user, so its live name does not block that start", async () => {
+test("a node refuses a call from a device of another Tailscale user, so its live name does not block that start @devsite-node", async () => {
   const { here, there, peerPort } = await twoMachines({ otherSeesCaller: SOMEONE_ELSE });
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
@@ -74,7 +74,7 @@ test("a node refuses a call from a device of another Tailscale user, so its live
   expect(direct.status).toBe(403);
 });
 
-test("the node's address on the tailnet serves no dev server: other devices reach them through Caddy", async () => {
+test("the node's address on the tailnet serves no dev server: other devices reach them through Caddy @devsite-node", async () => {
   const { there, peerPort } = await twoMachines();
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
@@ -101,7 +101,7 @@ async function listedAs(serve?: (server: ReturnType<typeof createServer>) => voi
   return { list, peerPort };
 }
 
-test("a machine whose node speaks another protocol is listed with that protocol", async () => {
+test("a machine whose node speaks another protocol is listed with that protocol @devsite-node", async () => {
   const { list, peerPort } = await listedAs((s) =>
     s.on("request", (_req, res) => {
       res.writeHead(400, { "devsite-protocol": "2" });
@@ -113,18 +113,18 @@ test("a machine whose node speaks another protocol is listed with that protocol"
   ]);
 });
 
-test("a machine with nothing on the peer port is listed as refused: no devsite, or its node stopped", async () => {
+test("a machine with nothing on the peer port is listed as refused: no devsite, or its node stopped @devsite-node", async () => {
   const { list, peerPort } = await listedAs();
   expect(list).toEqual([{ machine: "Mac mini", ip: "::1", state: "refused", port: peerPort }]);
 });
 
-test("a machine that never replies is listed as timeout: it sleeps, is off, or drops the call", async () => {
+test("a machine that never replies is listed as timeout: it sleeps, is off, or drops the call @devsite-node", async () => {
   // Accepts the connection and sends nothing, as a dropped packet gives no reply.
   const { list, peerPort } = await listedAs((s) => s.on("request", () => {}));
   expect(list).toEqual([{ machine: "Mac mini", ip: "::1", state: "timeout", port: peerPort }]);
 });
 
-test("a machine where another program holds the peer port is listed as not-a-node", async () => {
+test("a machine where another program holds the peer port is listed as not-a-node @devsite-node", async () => {
   const { list, peerPort } = await listedAs((s) =>
     s.on("request", (_req, res) => {
       res.end("hello");
@@ -139,7 +139,7 @@ async function eventually(check: () => Promise<boolean>) {
   while (!(await check()) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
 }
 
-test("a peer port taken on this machine shows in the node's status with the fallback port it listens on, and the node moves back once the port is free", async () => {
+test("a peer port taken on this machine shows in the node's status with the fallback port it listens on, and the node moves back once the port is free @devsite-node", async () => {
   const peerPort = await freePort();
   const release = await holdPort(peerPort, "::1");
   const here = await startTestNode(undefined, {
@@ -162,7 +162,7 @@ test("a peer port taken on this machine shows in the node's status with the fall
   expect(await refused(peerPort + 1, "::1")).toBe(true);
 });
 
-test("a fallback port another program also holds is skipped for the next one", async () => {
+test("a fallback port another program also holds is skipped for the next one @devsite-node", async () => {
   const peerPort = await freePort();
   const releases = [await holdPort(peerPort, "::1"), await holdPort(peerPort + 1, "::1")];
   const here = await startTestNode(undefined, {
@@ -178,7 +178,7 @@ test("a fallback port another program also holds is skipped for the next one", a
   ]);
 });
 
-test("with the peer port taken on the other machine's Tailscale IP, a start of a name live there is still refused", async () => {
+test("with the peer port taken on the other machine's Tailscale IP, a start of a name live there is still refused @devsite-node", async () => {
   const peerPort = await freePort();
   const release = await holdPort(peerPort, OTHER_MACHINE.ip);
   const { here, there } = await twoMachines({ peerPort });
@@ -202,7 +202,7 @@ test("with the peer port taken on the other machine's Tailscale IP, a start of a
   }
 });
 
-test("with a program on the other machine's peer port that speaks no HTTP, a start of a name live there is still refused", async () => {
+test("with a program on the other machine's peer port that speaks no HTTP, a start of a name live there is still refused @devsite-node", async () => {
   const peerPort = await freePort();
   const holder = createNetServer((s) => s.end("SSH-2.0-OpenSSH\r\n"));
   await new Promise<void>((r) => holder.listen(peerPort, OTHER_MACHINE.ip, r));
@@ -214,7 +214,7 @@ test("with a program on the other machine's peer port that speaks no HTTP, a sta
   expect(res.status).toBe(409);
 });
 
-test("a node that moved back to the peer port from its fallback port is found there", async () => {
+test("a node that moved back to the peer port from its fallback port is found there @devsite-node", async () => {
   const peerPort = await freePort();
   const release = await holdPort(peerPort, OTHER_MACHINE.ip);
   const { here, there } = await twoMachines({ peerPort });
@@ -227,7 +227,7 @@ test("a node that moved back to the peer port from its fallback port is found th
   expect((await register(here, "web", { port: dev.port })).status).toBe(409);
 });
 
-test("a node on another protocol does not block a start", async () => {
+test("a node on another protocol does not block a start @devsite-node", async () => {
   const peerPort = await freePort();
   const older = createServer((_req, res) => {
     res.writeHead(400, { "devsite-protocol": "0" });
@@ -243,7 +243,7 @@ test("a node on another protocol does not block a start", async () => {
   expect(res.status).toBe(200);
 });
 
-test("only machines of this Tailscale user are asked: a phone and another user's machine are skipped", async () => {
+test("only machines of this Tailscale user are asked: a phone and another user's machine are skipped @devsite-node", async () => {
   const peerPort = await freePort();
   const here = await startTestNode(undefined, {
     peerPort,
@@ -257,7 +257,7 @@ test("only machines of this Tailscale user are asked: a phone and another user's
   expect(await (await fetch(`${here.url}/peers`)).json()).toEqual([]);
 });
 
-test("a node takes its first request only once it has read the tailnet, so it knows the other machines", async () => {
+test("a node takes its first request only once it has read the tailnet, so it knows the other machines @devsite-node", async () => {
   const answers = mkdtempSync(join(tmpdir(), "devsite-tailnet-"));
   writeFileSync(join(answers, "status.json"), JSON.stringify(statusJson(THIS_MACHINE, [])));
   writeFileSync(join(answers, "delay"), "1");
@@ -289,7 +289,7 @@ test("a node takes its first request only once it has read the tailnet, so it kn
 
 // --- a node with no free port of the peer port and its fallback ports (#127) ---
 
-test("with the peer port and every fallback port taken on the other machine's Tailscale IP, a start of a name live there is still refused", async () => {
+test("with the peer port and every fallback port taken on the other machine's Tailscale IP, a start of a name live there is still refused @devsite-node", async () => {
   const peerPort = await freePort();
   const release = await holdAllPorts(peerPort, OTHER_MACHINE.ip);
   const { here, there } = await twoMachines({ peerPort });
@@ -312,7 +312,7 @@ test("with the peer port and every fallback port taken on the other machine's Ta
   expect(peers).toEqual([{ machine: "Mac mini", ip: "::1", state: "same-protocol", port: given }]);
 });
 
-test("a node listens on the port the OS gave it again after a restart", async () => {
+test("a node listens on the port the OS gave it again after a restart @devsite-node", async () => {
   const peerPort = await freePort();
   const release = await holdAllPorts(peerPort, "::1");
   const options = { peerPort, tailnet: { status: statusJson(OTHER_MACHINE, []) } };
@@ -332,7 +332,7 @@ test("a node listens on the port the OS gave it again after a restart", async ()
   expect(after).toBe(`[::1]:${given}`);
 });
 
-test("a port told by a device of another Tailscale user is not saved", async () => {
+test("a port told by a device of another Tailscale user is not saved @devsite-node", async () => {
   const peerPort = await freePort();
   const release = await holdAllPorts(peerPort, THIS_MACHINE.ip);
   const { here, there } = await twoMachines({ peerPort, otherSeesCaller: SOMEONE_ELSE });
@@ -341,7 +341,7 @@ test("a port told by a device of another Tailscale user is not saved", async () 
   expect(savedState(there.home).peerPorts ?? {}).toEqual({});
 });
 
-test("a saved port that nothing listens on is deleted, and the call goes to the peer port", async () => {
+test("a saved port that nothing listens on is deleted, and the call goes to the peer port @devsite-node", async () => {
   const peerPort = await freePort();
   const stale = await freePort();
   const { here, there } = await twoMachines({
@@ -354,7 +354,7 @@ test("a saved port that nothing listens on is deleted, and the call goes to the 
   expect(savedState(here.home).peerPorts).toEqual({});
 });
 
-test("a saved port where another program answers is deleted, and the call goes to the peer port", async () => {
+test("a saved port where another program answers is deleted, and the call goes to the peer port @devsite-node", async () => {
   const peerPort = await freePort();
   const taken = await freePort();
   const release = await holdPort(taken, OTHER_MACHINE.ip);
@@ -371,7 +371,7 @@ test("a saved port where another program answers is deleted, and the call goes t
 });
 
 // A port that accepts each call and never answers, as a machine that drops it: a call there alone would never clear the saved port.
-test("a node that starts on the peer port tells the other machines, so a saved port of an earlier run is deleted", async () => {
+test("a node that starts on the peer port tells the other machines, so a saved port of an earlier run is deleted @devsite-node", async () => {
   const peerPort = await freePort();
   const silent = await freePort();
   const holder = createNetServer(() => {});
@@ -385,7 +385,7 @@ test("a node that starts on the peer port tells the other machines, so a saved p
   expect(savedState(here.home).peerPorts).toEqual({});
 });
 
-test("a node that gets the peer port back closes the port the OS gave and tells the other machines", async () => {
+test("a node that gets the peer port back closes the port the OS gave and tells the other machines @devsite-node", async () => {
   const peerPort = await freePort();
   const release = await holdAllPorts(peerPort, OTHER_MACHINE.ip);
   const { here, there } = await twoMachines({ peerPort });
@@ -405,7 +405,7 @@ test("a node that gets the peer port back closes the port the OS gave and tells 
 const savePeerPort = (node: { url: string }, machine: string, port: unknown) =>
   fetch(`${node.url}/peer-ports`, { method: "POST", body: JSON.stringify({ machine, port }) });
 
-test("with every port taken on both machines, a port saved by hand on each machine lets a start of a name live on the other be refused", async () => {
+test("with every port taken on both machines, a port saved by hand on each machine lets a start of a name live on the other be refused @devsite-node", async () => {
   const peerPort = await freePort();
   const releaseHere = await holdAllPorts(peerPort, THIS_MACHINE.ip);
   const releaseThere = await holdAllPorts(peerPort, OTHER_MACHINE.ip);
@@ -428,7 +428,7 @@ test("with every port taken on both machines, a port saved by hand on each machi
   expect(savedState(here.home).peerPorts).toEqual({ [OTHER_MACHINE.ip]: thereGiven });
 });
 
-test("a port saved by hand that nothing listens on is deleted, and the call goes to the peer port", async () => {
+test("a port saved by hand that nothing listens on is deleted, and the call goes to the peer port @devsite-node", async () => {
   const { here, there, peerPort } = await twoMachines();
   const stale = await freePort();
   expect(stale).not.toBe(peerPort);
@@ -439,7 +439,7 @@ test("a port saved by hand that nothing listens on is deleted, and the call goes
   expect(savedState(here.home).peerPorts).toEqual({});
 });
 
-test("a port saved by hand for a machine Tailscale does not list as a machine of this user is refused, naming the machine", async () => {
+test("a port saved by hand for a machine Tailscale does not list as a machine of this user is refused, naming the machine @devsite-node", async () => {
   const { here } = await twoMachines();
   const res = await savePeerPort(here, "Mac Studio", 52011);
   expect(res.status).toBe(400);
@@ -449,7 +449,7 @@ test("a port saved by hand for a machine Tailscale does not list as a machine of
   expect(savedState(here.home).peerPorts ?? {}).toEqual({});
 });
 
-test("a port saved by hand that is no port is refused, naming the value", async () => {
+test("a port saved by hand that is no port is refused, naming the value @devsite-node", async () => {
   const { here } = await twoMachines();
   const res = await savePeerPort(here, OTHER_MACHINE.name, 70000);
   expect(res.status).toBe(400);

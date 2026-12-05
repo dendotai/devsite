@@ -1,0 +1,5 @@
+#!/bin/sh
+# The build of the Swift devsite node, for the root `bun run e2e`: the npm package's e2e tests that run next start the devsite node it builds.
+set -e
+cd "$(dirname "$0")/.."
+exec swift build

@@ -288,7 +288,7 @@ async function devsite(
 
 // --- no Tailscale ---
 
-test("no Tailscale: doctor has no dnsmasq checks, and init installs nothing", async () => {
+test("no Tailscale: doctor has no dnsmasq checks, and init installs nothing @devsite-node", async () => {
   const m = await setUp();
   const before = snapshot(m.systemRoot);
   const d = await devsite(["doctor"], m, { tailscale: "absent" });
@@ -305,7 +305,7 @@ test("no Tailscale: doctor has no dnsmasq checks, and init installs nothing", as
   expect(i.status).toBe(0);
 });
 
-test("Tailscale gives no IP: the dnsmasq check is skipped, and init installs nothing", async () => {
+test("Tailscale gives no IP: the dnsmasq check is skipped, and init installs nothing @devsite-node", async () => {
   const m = await setUp();
   const d = await devsite(["doctor"], m, { tailscale: "no-ip" });
   expect(d.stdout).toContain("dnsmasq: none, Tailscale is down (no IP)");
@@ -325,7 +325,7 @@ test("Tailscale gives no IP: the dnsmasq check is skipped, and init installs not
 
 // --- a fresh install ---
 
-test("a fresh install: doctor is red with init as the fix", async () => {
+test("a fresh install: doctor is red with init as the fix @devsite-node", async () => {
   const m = await setUp();
   const d = await devsite(["doctor"], m, { tailscale: IP });
   expect(d.stdout).toContain(
@@ -344,7 +344,7 @@ test("a fresh install: doctor is red with init as the fix", async () => {
   expect(d.status).toBe(1);
 });
 
-test("a fresh install: init installs dnsmasq, writes devsite's config and LaunchDaemon, and loads it, in one sudo call", async () => {
+test("a fresh install: init installs dnsmasq, writes devsite's config and LaunchDaemon, and loads it, in one sudo call @devsite-node", async () => {
   const m = await setUp();
   const r = await devsite(["init"], m, { tailscale: IP, digAfter: IP });
   const dry = await devsite(["init", "--dry-run"], m, { tailscale: IP });
@@ -378,7 +378,7 @@ test("a fresh install: init installs dnsmasq, writes devsite's config and Launch
   expect(r.status).toBe(0);
 });
 
-test("the split DNS route and dnsmasq work but this machine's lookup fails: the fix line names this machine's resolver, not the Tailscale checks", async () => {
+test("the split DNS route and dnsmasq work but this machine's lookup fails: the fix line names this machine's resolver, not the Tailscale checks @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const net: Net = { tailscale: IP, dig: IP, resolver: null, loaded: true };
   const d = await devsite(["doctor"], m, net);
@@ -395,7 +395,7 @@ test("the split DNS route and dnsmasq work but this machine's lookup fails: the 
   );
 });
 
-test("a LaunchDaemon file that names another dnsmasq: init unloads it, waits until launchd drops it, and loads the new one", async () => {
+test("a LaunchDaemon file that names another dnsmasq: init unloads it, waits until launchd drops it, and loads the new one @devsite-node", async () => {
   const m = await setUp({
     dnsmasq: true,
     files: IP,
@@ -428,7 +428,7 @@ test("a LaunchDaemon file that names another dnsmasq: init unloads it, waits unt
 
 // --- a set-up machine ---
 
-test("a set-up machine: doctor is green, and init asks nothing and runs no sudo", async () => {
+test("a set-up machine: doctor is green, and init asks nothing and runs no sudo @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const net: Net = { tailscale: IP, dig: IP, resolver: IP, loaded: true };
   const d = await devsite(["doctor"], m, net);
@@ -454,7 +454,7 @@ test("a set-up machine: doctor is green, and init asks nothing and runs no sudo"
 
 // --- a changed Tailscale IP ---
 
-test("a changed Tailscale IP: doctor names the old IP, and init rewrites the config and restarts dnsmasq", async () => {
+test("a changed Tailscale IP: doctor names the old IP, and init rewrites the config and restarts dnsmasq @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: OLD_IP });
   const net: Net = { tailscale: IP, dig: null, digAfter: IP, resolver: null, loaded: true };
   const d = await devsite(["doctor"], m, net);
@@ -483,7 +483,7 @@ test("a changed Tailscale IP: doctor names the old IP, and init rewrites the con
   expect(i.status).toBe(0);
 });
 
-test("devsite's files are current but dnsmasq gives no answer: init restarts it, with no write", async () => {
+test("devsite's files are current but dnsmasq gives no answer: init restarts it, with no write @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const r = await devsite(["init"], m, {
     tailscale: IP,
@@ -499,7 +499,7 @@ test("devsite's files are current but dnsmasq gives no answer: init restarts it,
   expect(r.status).toBe(0);
 });
 
-test("the watcher file is missing: init writes it and restarts the loaded LaunchDaemon", async () => {
+test("the watcher file is missing: init writes it and restarts the loaded LaunchDaemon @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP, noWatcher: true });
   const r = await devsite(["init"], m, {
     tailscale: IP,
@@ -519,7 +519,7 @@ test("the watcher file is missing: init writes it and restarts the loaded Launch
 
 // --- a dnsmasq of the user's own on the Tailscale IP ---
 
-test("a user dnsmasq answers .internal with the Tailscale IP: doctor is green, and init adds no dnsmasq", async () => {
+test("a user dnsmasq answers .internal with the Tailscale IP: doctor is green, and init adds no dnsmasq @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true });
   const net: Net = { tailscale: IP, dig: IP, resolver: IP };
   const d = await devsite(["doctor"], m, net);
@@ -532,7 +532,7 @@ test("a user dnsmasq answers .internal with the Tailscale IP: doctor is green, a
   expect(snapshot(m.systemRoot)).toEqual(before);
 });
 
-test("a user dnsmasq answers .internal with another IP: doctor names the fix in the user's dnsmasq, and init leaves it", async () => {
+test("a user dnsmasq answers .internal with another IP: doctor names the fix in the user's dnsmasq, and init leaves it @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true });
   const net: Net = { tailscale: IP, dig: "127.0.0.1", resolver: "127.0.0.1" };
   const d = await devsite(["doctor"], m, net);
@@ -550,7 +550,7 @@ test("a user dnsmasq answers .internal with another IP: doctor names the fix in 
   expect(i.status).toBe(0);
 });
 
-test("a user dnsmasq answers .internal with NXDOMAIN: doctor names the fix in the user's dnsmasq, and init runs no sudo", async () => {
+test("a user dnsmasq answers .internal with NXDOMAIN: doctor names the fix in the user's dnsmasq, and init runs no sudo @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true });
   const net: Net = { tailscale: IP, dig: "NXDOMAIN", resolver: null };
   const d = await devsite(["doctor"], m, net);
@@ -566,7 +566,7 @@ test("a user dnsmasq answers .internal with NXDOMAIN: doctor names the fix in th
   expect(i.sudo).toEqual([]);
 });
 
-test("a tailscale on PATH: its IP is used, and the app's CLI is not asked", async () => {
+test("a tailscale on PATH: its IP is used, and the app's CLI is not asked @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const d = await devsite(["doctor"], m, {
     tailscale: IP,
@@ -580,7 +580,7 @@ test("a tailscale on PATH: its IP is used, and the app's CLI is not asked", asyn
   expect(d.ran.some((c) => c.startsWith("/Applications/Tailscale.app"))).toBe(false);
 });
 
-test("no Homebrew and nothing answers: doctor names Homebrew as the fix, with no init repair", async () => {
+test("no Homebrew and nothing answers: doctor names Homebrew as the fix, with no init repair @devsite-node", async () => {
   const m = await setUp();
   const d = await devsite(["doctor"], m, { tailscale: IP }, { noBrew: true });
   expect(d.stdout).toContain(
@@ -592,7 +592,7 @@ test("no Homebrew and nothing answers: doctor names Homebrew as the fix, with no
 
 // --- the dnsmasq.run setting ---
 
-test("dnsmasq.run is manual: doctor names what must be true, and init installs and runs no dnsmasq", async () => {
+test("dnsmasq.run is manual: doctor names what must be true, and init installs and runs no dnsmasq @devsite-node", async () => {
   const m = await setUp();
   const settings = { dnsmasq: { run: "manual" } };
   const d = await devsite(["doctor"], m, { tailscale: IP }, { settings });
@@ -614,7 +614,7 @@ test("dnsmasq.run is manual: doctor names what must be true, and init installs a
   expect(i.status).toBe(0);
 });
 
-test("a settings file with a dnsmasq.run devsite cannot use, or an unknown setting, stops doctor", async () => {
+test("a settings file with a dnsmasq.run devsite cannot use, or an unknown setting, stops doctor @devsite-node", async () => {
   const m = await setUp();
   const bad = await devsite(
     ["doctor"],
@@ -676,7 +676,7 @@ async function nodeTailnet(
   return { api, keychain };
 }
 
-test("no secret in the login Keychain: doctor is red with init as the fix", async () => {
+test("no secret in the login Keychain: doctor is red with init as the fix @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const d = await devsite(["doctor"], m, { ...SET_UP, noSecret: true, route: [] });
   expect(d.stdout).toContain(`✗ ${SECRET_LABEL} — no secret`);
@@ -690,7 +690,7 @@ test("no secret in the login Keychain: doctor is red with init as the fix", asyn
   expect(d.status).toBe(1);
 });
 
-test("no secret: --dry-run names the step that asks for it, and asks nothing", async () => {
+test("no secret: --dry-run names the step that asks for it, and asks nothing @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const r = await devsite(["init", "--dry-run"], m, { ...SET_UP, noSecret: true, route: [] });
   expect(r.stdout).toContain(`Step 1 of 1: ${SECRET_STEP}  [manual]`);
@@ -701,7 +701,7 @@ test("no secret: --dry-run names the step that asks for it, and asks nothing", a
   expect(r.status).toBe(0);
 });
 
-test("the secret typed at the prompt goes to the login Keychain through stdin, never an argument, and the node writes this machine's IP into the route", async () => {
+test("the secret typed at the prompt goes to the login Keychain through stdin, never an argument, and the node writes this machine's IP into the route @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   const r = await devsite(
@@ -726,7 +726,7 @@ test("the secret typed at the prompt goes to the login Keychain through stdin, n
 const LIMIT_STEP =
   "store the Tailscale OAuth client secret again, so only devsite.app reads it with no prompt";
 
-test("a secret stored before devsite.app stored it: doctor is red with init as the fix", async () => {
+test("a secret stored before devsite.app stored it: doctor is red with init as the fix @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const d = await devsite(["doctor"], m, { ...SET_UP, oldSecret: true, route: [] });
   expect(d.stdout).toContain(
@@ -738,7 +738,7 @@ test("a secret stored before devsite.app stored it: doctor is red with init as t
   expect(d.status).toBe(1);
 });
 
-test("a secret stored before devsite.app stored it: init deletes it and has devsite.app store it again, through stdin, with no question", async () => {
+test("a secret stored before devsite.app stored it: init deletes it and has devsite.app store it again, through stdin, with no question @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   const r = await devsite(
@@ -763,7 +763,7 @@ test("a secret stored before devsite.app stored it: init deletes it and has devs
   expect(r.status).toBe(0);
 });
 
-test("when devsite.app fails to store the secret, security stores it again the old way through stdin, and init says so", async () => {
+test("when devsite.app fails to store the secret, security stores it again the old way through stdin, and init says so @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const r = await devsite(
     ["init"],
@@ -779,7 +779,7 @@ test("when devsite.app fails to store the secret, security stores it again the o
   expect(r.stdout).not.toContain("Stored in the login Keychain.");
 });
 
-test("a typed value that is no OAuth client secret asks again, and an empty line skips the step", async () => {
+test("a typed value that is no OAuth client secret asks again, and an empty line skips the step @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const r = await devsite(
     ["init"],
@@ -801,7 +801,7 @@ test("a typed value that is no OAuth client secret asks again, and an empty line
   expect(r.status).toBe(0);
 });
 
-test("--tailscale-secret - reads the secret from standard input and stores it, a stored one included", async () => {
+test("--tailscale-secret - reads the secret from standard input and stores it, a stored one included @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet([OTHER_IP]);
   const r = await devsite(
@@ -821,7 +821,7 @@ test("--tailscale-secret - reads the secret from standard input and stores it, a
   expect(r.status).toBe(0);
 });
 
-test("--tailscale-secret - stores the secret while Tailscale is down", async () => {
+test("--tailscale-secret - stores the secret while Tailscale is down @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const r = await devsite(
     ["init", "--tailscale-secret", "-"],
@@ -833,7 +833,7 @@ test("--tailscale-secret - stores the secret while Tailscale is down", async () 
   expect(r.stdout).toContain("Stored in the login Keychain.");
 });
 
-test("--tailscale-secret - with no secret on standard input, or with a terminal there, changes nothing", async () => {
+test("--tailscale-secret - with no secret on standard input, or with a terminal there, changes nothing @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const junk = await devsite(["init", "--tailscale-secret", "-"], m, SET_UP, { piped: "hello\n" });
   expect(junk.stderr).toBe(
@@ -857,7 +857,7 @@ test("--tailscale-secret - with no secret on standard input, or with a terminal 
 
 const PIPE_SECRET_AND_APPLY = { piped: `${SECRET}\n`, keys: ["y"] };
 
-test("a piped secret while the route names another machine: init names that machine, and writes nothing", async () => {
+test("a piped secret while the route names another machine: init names that machine, and writes nothing @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(["::1"], [{ name: "Mac mini", ip: "::1" }]);
   const r = await devsite(
@@ -872,7 +872,7 @@ test("a piped secret while the route names another machine: init names that mach
   expect(api.state.writes).toEqual([]);
 });
 
-test("a stored secret the node does not read: init says so and names the node's log", async () => {
+test("a stored secret the node does not read: init says so and names the node's log @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   // The store lands in no folder the node reads.
   const { api } = await nodeTailnet(null);
@@ -889,7 +889,7 @@ test("a stored secret the node does not read: init says so and names the node's 
   expect(api.state.writes).toEqual([]);
 });
 
-test("a node that does not answer after the store: init says so and names the node's log", async () => {
+test("a node that does not answer after the store: init says so and names the node's log @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   const dead = await freePort();
@@ -909,7 +909,7 @@ test("a node that does not answer after the store: init says so and names the no
   expect(r.stdout).toMatch(/ {2}The devsite node did not answer; its log: \S+\n/);
 });
 
-test("Tailscale's API gives the node no answer: init names why the node did not write the route", async () => {
+test("Tailscale's API gives the node no answer: init names why the node did not write the route @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   api.state.down = true;
@@ -924,7 +924,7 @@ test("Tailscale's API gives the node no answer: init names why the node did not 
   );
 });
 
-test("a piped secret on a fresh machine: init reports the route after the sudo step that starts dnsmasq, so the node can take it", async () => {
+test("a piped secret on a fresh machine: init reports the route after the sudo step that starts dnsmasq, so the node can take it @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true });
   let dnsmasqRuns = false;
   const { api, keychain } = await nodeTailnet(null, [], () => (dnsmasqRuns ? IP : null));
@@ -955,7 +955,7 @@ test("a piped secret on a fresh machine: init reports the route after the sudo s
   expect(api.state.writes).toEqual([[IP]]);
 });
 
-test("init waits for Tailscale to hand this machine its new route before the checks after the run", async () => {
+test("init waits for Tailscale to hand this machine its new route before the checks after the run @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   const r = await devsite(
@@ -968,7 +968,7 @@ test("init waits for Tailscale to hand this machine its new route before the che
   expect(r.stdout).toContain(`✓ ${ROUTE_LABEL} (this machine, ${IP})`);
 });
 
-test("init waits at most 10 s for Tailscale to hand this machine its new route", async () => {
+test("init waits at most 10 s for Tailscale to hand this machine its new route @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const { api, keychain } = await nodeTailnet(null);
   let stored = 0;
@@ -992,7 +992,7 @@ test("init waits at most 10 s for Tailscale to hand this machine its new route",
   expect(r.status).toBe(0);
 }, 20_000);
 
-test("the route names another machine whose node answers: doctor is green on this machine, and this machine resolves .internal to that machine", async () => {
+test("the route names another machine whose node answers: doctor is green on this machine, and this machine resolves .internal to that machine @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const peerPort = await freePort();
   await nodeTailnet(["::1"], [{ name: "Mac mini", ip: "::1" }]);
@@ -1019,7 +1019,7 @@ test("the route names another machine whose node answers: doctor is green on thi
   }
 });
 
-test("the route names a machine whose node does not answer: doctor is red and names where the node logs why", async () => {
+test("the route names a machine whose node does not answer: doctor is red and names where the node logs why @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const net: Net = {
     ...SET_UP,
@@ -1038,7 +1038,7 @@ test("the route names a machine whose node does not answer: doctor is red and na
   expect(d.status).toBe(1);
 });
 
-test("`tailscale dns status` gives no answer: doctor names the Tailscale update", async () => {
+test("`tailscale dns status` gives no answer: doctor names the Tailscale update @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const d = await devsite(["doctor"], m, { ...SET_UP, route: null });
   expect(d.stdout).toContain("— `tailscale dns status` gave no answer");
@@ -1048,7 +1048,7 @@ test("`tailscale dns status` gives no answer: doctor names the Tailscale update"
   expect(d.status).toBe(1);
 });
 
-test("the machine's lookup gets a time limit, so a split DNS route to a machine that is off cannot stall init", async () => {
+test("the machine's lookup gets a time limit, so a split DNS route to a machine that is off cannot stall init @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   // The route names a machine that is off, so the lookup it sends there gets no answer.
   const net: Net = {
@@ -1069,7 +1069,7 @@ test("a command past its time limit is stopped and reads as failed", () => {
   expect(r.status).not.toBe(0);
 });
 
-test("Tailscale is switched off but still reports its IP: doctor reads it as switched off, and init runs no sudo", async () => {
+test("Tailscale is switched off but still reports its IP: doctor reads it as switched off, and init runs no sudo @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const net = { tailscale: IP, stopped: true, dig: null, resolver: null, loaded: true };
   const d = await devsite(["doctor"], m, net);
@@ -1083,7 +1083,7 @@ test("Tailscale is switched off but still reports its IP: doctor reads it as swi
   expect(i.sudo).toEqual([]);
 });
 
-test("Tailscale waits for a login: doctor reads it as needing a login", async () => {
+test("Tailscale waits for a login: doctor reads it as needing a login @devsite-node", async () => {
   const m = await setUp({ dnsmasq: true, files: IP });
   const d = await devsite(["doctor"], m, { tailscale: IP, needsLogin: true, loaded: true });
   expect(d.stdout).toContain("✗ Tailscale is up — Tailscale needs a login");

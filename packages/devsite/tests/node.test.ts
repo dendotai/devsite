@@ -21,7 +21,7 @@ import {
 
 useNodes();
 
-test("a registered project answers at both names through the node", async () => {
+test("a registered project answers at both names through the node @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   expect((await register(node, "web", { port: dev.port })).status).toBe(200);
@@ -31,7 +31,7 @@ test("a registered project answers at both names through the node", async () => 
   expect(localhost.body).toBe("web / host=web.localhost:443");
 });
 
-test("several projects run at once, each on its own port", async () => {
+test("several projects run at once, each on its own port @devsite-node", async () => {
   const node = await startTestNode();
   const web = await startDevServer("web");
   const api = await startDevServer("api");
@@ -41,7 +41,7 @@ test("several projects run at once, each on its own port", async () => {
   expect((await viaNode(node, "api.internal")).body).toStartWith("api ");
 });
 
-test("HMR: a WebSocket upgrade reaches the dev server and its bytes flow both ways", async () => {
+test("HMR: a WebSocket upgrade reaches the dev server and its bytes flow both ways @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port });
@@ -50,7 +50,7 @@ test("HMR: a WebSocket upgrade reaches the dev server and its bytes flow both wa
   expect(got).toEndWith("ping");
 });
 
-test("a stopped project shows the offline page with where it last ran, and not live", async () => {
+test("a stopped project shows the offline page with where it last ran, and not live @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", {
@@ -74,7 +74,7 @@ test("a stopped project shows the offline page with where it last ran, and not l
   expect(page.body).not.toContain("__");
 });
 
-test("the offline page shows the command that last started the dev server, in its folder", async () => {
+test("the offline page shows the command that last started the dev server, in its folder @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   const { pid, folder } = await startedByAgent();
@@ -89,7 +89,7 @@ test("the offline page shows the command that last started the dev server, in it
   });
 });
 
-test("a start whose command the node cannot find drops the earlier start's command", async () => {
+test("a start whose command the node cannot find drops the earlier start's command @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   const { pid } = await startedByAgent();
@@ -99,7 +99,7 @@ test("a start whose command the node cannot find drops the earlier start's comma
   expect((await viaNode(node, "web.localhost")).body).not.toContain("started with");
 });
 
-test("a dev server that died with no stop: the next request shows the offline page, and the project is no longer live", async () => {
+test("a dev server that died with no stop: the next request shows the offline page, and the project is no longer live @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port });
@@ -110,7 +110,7 @@ test("a dev server that died with no stop: the next request shows the offline pa
   expect((await status(node)).projects.web?.live).toBe(false);
 });
 
-test("a browser that drops a request before the dev server answers leaves the project live", async () => {
+test("a browser that drops a request before the dev server answers leaves the project live @devsite-node", async () => {
   const node = await startTestNode();
   // A dev server still busy with the request, as Vite is while it transforms a module.
   const reached = Promise.withResolvers<void>();
@@ -135,7 +135,7 @@ test("a browser that drops a request before the dev server answers leaves the pr
   }
 });
 
-test("status asks each live project's dev server, so a dead one reads as not live", async () => {
+test("status asks each live project's dev server, so a dead one reads as not live @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port });
@@ -144,7 +144,7 @@ test("status asks each live project's dev server, so a dead one reads as not liv
   expect((await status(node)).projects.web?.live).toBe(false);
 });
 
-test("a stop for an old port leaves the project live on its new port", async () => {
+test("a stop for an old port leaves the project live on its new port @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port });
@@ -155,7 +155,7 @@ test("a stop for an old port leaves the project live on its new port", async () 
   expect((await status(node)).projects.web?.live).toBe(true);
 });
 
-test("a port the OS gives a second project ends the first one's claim to it", async () => {
+test("a port the OS gives a second project ends the first one's claim to it @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port });
@@ -164,7 +164,7 @@ test("a port the OS gives a second project ends the first one's claim to it", as
   expect((await viaNode(node, "web.internal")).status).toBe(503);
 });
 
-test("a name no project used on this machine: the offline page says so, with 404", async () => {
+test("a name no project used on this machine: the offline page says so, with 404 @devsite-node", async () => {
   const node = await startTestNode();
   const page = await viaNode(node, "nope.localhost");
   expect(page.status).toBe(404);
@@ -174,7 +174,7 @@ test("a name no project used on this machine: the offline page says so, with 404
 });
 
 // The default test setup gives the node no list of the other machines, as before Tailscale connects.
-test("with no list of the other machines, a .internal name not live here: the page says devsite cannot look for it yet, with 503", async () => {
+test("with no list of the other machines, a .internal name not live here: the page says devsite cannot look for it yet, with 503 @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port, folder: "/Users/me/Projects/web" });
@@ -194,7 +194,7 @@ test("with no list of the other machines, a .internal name not live here: the pa
   expect(ran.body).not.toContain("__");
 });
 
-test("the state lives in Application Support and outlives the node", async () => {
+test("the state lives in Application Support and outlives the node @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port, devsiteVersion: "1.2.3" });
@@ -242,7 +242,7 @@ function homeWithState(
 const savedNames = (file: string) =>
   Object.keys(JSON.parse(readFileSync(file, "utf8")).projects).sort();
 
-test("at start, the node removes each project unused for 90 days, and keeps a live one and a newer one", async () => {
+test("at start, the node removes each project unused for 90 days, and keeps a live one and a newer one @devsite-node", async () => {
   const { home, file } = homeWithState({
     old: { live: false, lastUsed: daysAgo(90) },
     recent: { live: false, lastUsed: daysAgo(89) },
@@ -258,7 +258,7 @@ test("at start, the node removes each project unused for 90 days, and keeps a li
   expect((await fetch(`${node.url}/tls-allowed?domain=old.internal`)).status).toBe(403);
 });
 
-test("a project start removes a project that became unused while the node ran", async () => {
+test("a project start removes a project that became unused while the node ran @devsite-node", async () => {
   const gone = await startDevServer("gone");
   const { home, file } = homeWithState({
     "long-running": { live: true, lastUsed: daysAgo(200), port: gone.port },
@@ -273,12 +273,12 @@ test("a project start removes a project that became unused while the node ran", 
   expect(savedNames(file)).toEqual(["web"]);
 });
 
-test("status names the node's devsite version", async () => {
+test("status names the node's devsite version @devsite-node", async () => {
   const node = await startTestNode();
   expect((await status(node)).version).toBe(pkg.version);
 });
 
-test("Caddy may sign a certificate only for a name the node knows", async () => {
+test("Caddy may sign a certificate only for a name the node knows @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port });
@@ -289,20 +289,20 @@ test("Caddy may sign a certificate only for a name the node knows", async () => 
   expect((await ask("web.example.com")).status).toBe(403);
 });
 
-test("the API answers only at the node's own address, not at a name a web page rebinds to it", async () => {
+test("the API answers only at the node's own address, not at a name a web page rebinds to it @devsite-node", async () => {
   const node = await startTestNode();
   const res = await viaNode(node, "evil.example.com", "/status");
   expect(res.status).toBe(421);
 });
 
-test("a register with no port is refused, and changes nothing", async () => {
+test("a register with no port is refused, and changes nothing @devsite-node", async () => {
   const node = await startTestNode();
   const res = await fetch(`${node.url}/projects/web`, { method: "PUT", body: "{}" });
   expect(res.status).toBe(400);
   expect((await status(node)).projects).toEqual({});
 });
 
-test("a web page's cross-site POST cannot mark a project not live", async () => {
+test("a web page's cross-site POST cannot mark a project not live @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port });
@@ -315,7 +315,7 @@ test("a web page's cross-site POST cannot mark a project not live", async () => 
   expect((await status(node)).projects.web?.live).toBe(true);
 });
 
-test("a dev server that resets mid-response leaves the node running", async () => {
+test("a dev server that resets mid-response leaves the node running @devsite-node", async () => {
   const node = await startTestNode();
   const dev = createServer((_req, res) => {
     res.writeHead(200, { "content-length": "1000" });
@@ -345,7 +345,7 @@ test("a dev server that resets mid-response leaves the node running", async () =
   }
 });
 
-test("a second node on a taken port exits 1 with a devsite message, not a stack", async () => {
+test("a second node on a taken port exits 1 with a devsite message, not a stack @devsite-node", async () => {
   const node = await startTestNode();
   const [program, args] = nodeCommand(String(node.port));
   const r = spawnSync(program, args, {
@@ -358,13 +358,13 @@ test("a second node on a taken port exits 1 with a devsite message, not a stack"
   );
 });
 
-test("an upgrade request for a host that is no project gets a 503 and no API answer", async () => {
+test("an upgrade request for a host that is no project gets a 503 and no API answer @devsite-node", async () => {
   const node = await startTestNode();
   const got = await upgrade(node, `127.0.0.1:${node.port}`, "ping");
   expect(got).toStartWith("HTTP/1.1 503");
 });
 
-test("a project entry the node cannot read leaves the other projects in place", async () => {
+test("a project entry the node cannot read leaves the other projects in place @devsite-node", async () => {
   const dev = await startDevServer();
   const { home, file } = homeWithState({
     web: { live: true, lastUsed: daysAgo(1), port: dev.port },
@@ -378,7 +378,7 @@ test("a project entry the node cannot read leaves the other projects in place", 
   expect(JSON.parse(readFileSync(file, "utf8")).projects.web).toBeDefined();
 });
 
-test("two requests sent at once on one connection get their answers in order", async () => {
+test("two requests sent at once on one connection get their answers in order @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
   await register(node, "web", { port: dev.port });

@@ -36,6 +36,7 @@
     "typecheck": "bun scripts/run-in-every-app.mjs typecheck && tsc --noEmit",
     "test": "bun run test:root && bun scripts/run-in-every-app.mjs test",
     "test:root": "bun test ./tests/ ./maintenance/",
+    "e2e": "bun scripts/run-in-every-app.mjs e2e",
     "lint": "biome check . && bun scripts/run-in-every-app.mjs lint",
     "format": "biome format --write . && bun scripts/run-in-every-app.mjs format",
     "scenarios": "bun --filter @den-ai/devsite scenarios",

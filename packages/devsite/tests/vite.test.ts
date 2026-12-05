@@ -61,7 +61,7 @@ async function start(pkg: object, port: number) {
   return { root, fake };
 }
 
-test("on listening, the node gets the name, the bound port and the folder, and the project opens at both names", async () => {
+test("on listening, the node gets the name, the bound port and the folder, and the project opens at both names @devsite-node", async () => {
   const node = await startTestNode();
   process.env.DEVSITE_NODE = node.url;
   const dev = await startDevServer();
@@ -80,7 +80,7 @@ test("on listening, the node gets the name, the bound port and the folder, and t
   expect(fake.warns).toEqual([]);
 });
 
-test("a mixed-case devSite.name registers the lowercase name", async () => {
+test("a mixed-case devSite.name registers the lowercase name @devsite-node", async () => {
   const node = await startTestNode();
   process.env.DEVSITE_NODE = node.url;
   const dev = await startDevServer();
@@ -88,7 +88,7 @@ test("a mixed-case devSite.name registers the lowercase name", async () => {
   expect(Object.keys((await status(node)).projects)).toEqual(["web"]);
 });
 
-test("a stop of the dev server tells the node, so the project is no longer live", async () => {
+test("a stop of the dev server tells the node, so the project is no longer live @devsite-node", async () => {
   const node = await startTestNode();
   process.env.DEVSITE_NODE = node.url;
   const dev = await startDevServer();

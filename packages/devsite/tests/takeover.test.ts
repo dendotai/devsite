@@ -8,7 +8,7 @@ useNodes();
 // Each test waits through several heartbeat intervals.
 setDefaultTimeout(15_000);
 
-test("with no route, the main machine's node writes its own IP, and the machine that starts later follows it", async () => {
+test("with no route, the main machine's node writes its own IP, and the machine that starts later follows it @devsite-node", async () => {
   const { api, there } = await startMachines(
     null,
     {},
@@ -25,14 +25,14 @@ test("with no route, the main machine's node writes its own IP, and the machine 
   });
 });
 
-test("a machine that starts reads the route first: the main machine it names keeps it, though it sorts last", async () => {
+test("a machine that starts reads the route first: the main machine it names keeps it, though it sorts last @devsite-node", async () => {
   const { api, here } = await startMachines([THIS_MACHINE.ip]);
   await Bun.sleep(6 * HEARTBEAT_MS);
   expect(api.state.writes).toEqual([]);
   expect(await routeOf(here)).toEqual({ role: "main", ip: THIS_MACHINE.ip });
 });
 
-test("a clean stop of the main machine's node moves the route at once", async () => {
+test("a clean stop of the main machine's node moves the route at once @devsite-node", async () => {
   const { api, here } = await startMachines([THIS_MACHINE.ip]);
   await Bun.sleep(3 * HEARTBEAT_MS);
   const stopped = Date.now();
@@ -42,7 +42,7 @@ test("a clean stop of the main machine's node moves the route at once", async ()
   expect(api.state.writes).toEqual([[OTHER_MACHINE.ip]]);
 });
 
-test("a main machine that stops answering moves the route after 3 missed heartbeats, and leaves it there when it comes back", async () => {
+test("a main machine that stops answering moves the route after 3 missed heartbeats, and leaves it there when it comes back @devsite-node", async () => {
   const { api, here } = await startMachines([THIS_MACHINE.ip]);
   await Bun.sleep(3 * HEARTBEAT_MS);
   const paused = Date.now();
@@ -61,7 +61,7 @@ test("a main machine that stops answering moves the route after 3 missed heartbe
   });
 });
 
-test("a main machine that hangs while Tailscale still reaches it moves the route after 3 missed heartbeats", async () => {
+test("a main machine that hangs while Tailscale still reaches it moves the route after 3 missed heartbeats @devsite-node", async () => {
   const { api, here } = await startMachines([THIS_MACHINE.ip], {}, { up: true });
   await Bun.sleep(3 * HEARTBEAT_MS);
   here.pause();
@@ -69,7 +69,7 @@ test("a main machine that hangs while Tailscale still reaches it moves the route
   expect(api.state.writes).toEqual([[OTHER_MACHINE.ip]]);
 });
 
-test("a main machine whose node ends with no word while Tailscale still reaches it moves the route after 3 missed heartbeats", async () => {
+test("a main machine whose node ends with no word while Tailscale still reaches it moves the route after 3 missed heartbeats @devsite-node", async () => {
   const { api, here } = await startMachines([THIS_MACHINE.ip], {}, { up: true });
   await Bun.sleep(3 * HEARTBEAT_MS);
   here.kill();
@@ -78,7 +78,7 @@ test("a main machine whose node ends with no word while Tailscale still reaches 
 });
 
 // The other machine reaches this machine's node on a port where a firewall closes every connection, as the macOS firewall does for a blocked program; this machine calls the other machine's node on a port where nothing listens. Each machine's `tailscale ping` of the other gets a pong.
-test("two machines that are up and cannot reach each other's nodes leave the route with the main machine", async () => {
+test("two machines that are up and cannot reach each other's nodes leave the route with the main machine @devsite-node", async () => {
   const blockedPort = await freePort();
   const unblock = await blockPorts(blockedPort, THIS_MACHINE.ip);
   try {
@@ -95,7 +95,7 @@ test("two machines that are up and cannot reach each other's nodes leave the rou
   }
 });
 
-test("the machine that takes over reads the route again and writes nothing when another machine already moved it", async () => {
+test("the machine that takes over reads the route again and writes nothing when another machine already moved it @devsite-node", async () => {
   const { api, here } = await startMachines([THIS_MACHINE.ip]);
   await Bun.sleep(3 * HEARTBEAT_MS);
   api.state.route = [OTHER_MACHINE.ip];
@@ -104,7 +104,7 @@ test("the machine that takes over reads the route again and writes nothing when 
   expect(api.state.writes).toEqual([]);
 });
 
-test("a main machine whose peer port another program holds sends its heartbeats from its fallback port, and moves back to the peer port, so the route stays", async () => {
+test("a main machine whose peer port another program holds sends its heartbeats from its fallback port, and moves back to the peer port, so the route stays @devsite-node", async () => {
   const peerPort = await freePort();
   const release = await holdPort(peerPort, THIS_MACHINE.ip);
   const { api, here, there } = await startMachines([THIS_MACHINE.ip], {}, { peerPort });

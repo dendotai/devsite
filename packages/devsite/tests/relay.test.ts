@@ -161,7 +161,7 @@ async function relayMachines(served: Ca | null = cas.shared) {
   return machines;
 }
 
-test("a request for a name live on the other machine returns that machine's dev server's answer", async () => {
+test("a request for a name live on the other machine returns that machine's dev server's answer @devsite-node", async () => {
   const { here, there } = await relayMachines();
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
@@ -169,7 +169,7 @@ test("a request for a name live on the other machine returns that machine's dev 
   expect(res).toMatchObject({ status: 200, body: "web /src/main.ts host=web.internal" });
 });
 
-test("HMR: a WebSocket upgrade for a name live on the other machine reaches its dev server", async () => {
+test("HMR: a WebSocket upgrade for a name live on the other machine reaches its dev server @devsite-node", async () => {
   const { here, there } = await relayMachines();
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
@@ -178,7 +178,7 @@ test("HMR: a WebSocket upgrade for a name live on the other machine reaches its 
   expect(got).toEndWith("ping");
 });
 
-test("the other machine's Caddy with a certificate from another CA root gets no request: the answer names that machine and the fix", async () => {
+test("the other machine's Caddy with a certificate from another CA root gets no request: the answer names that machine and the fix @devsite-node", async () => {
   const { here, there } = await relayMachines(cas.other);
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
@@ -189,7 +189,7 @@ test("the other machine's Caddy with a certificate from another CA root gets no 
   expect(res.body).not.toContain("web /");
 });
 
-test("the other machine's Caddy does not answer: the answer names that machine and the address asked", async () => {
+test("the other machine's Caddy does not answer: the answer names that machine and the address asked @devsite-node", async () => {
   const { here, there } = await relayMachines(null);
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
@@ -200,7 +200,7 @@ test("the other machine's Caddy does not answer: the answer names that machine a
   );
 });
 
-test("a name live on no machine shows the offline page with where it last ran on the other machine", async () => {
+test("a name live on no machine shows the offline page with where it last ran on the other machine @devsite-node", async () => {
   const { here, there } = await relayMachines();
   const dev = await startDevServer();
   const started = await startedByAgent();
@@ -222,7 +222,7 @@ test("a name live on no machine shows the offline page with where it last ran on
   expect(page.body).toContain("<span>@acme/web</span>");
 });
 
-test("Caddy may sign a certificate for a name the other machine knows, so the phone reaches it through this machine", async () => {
+test("Caddy may sign a certificate for a name the other machine knows, so the phone reaches it through this machine @devsite-node", async () => {
   const { here, there } = await relayMachines();
   await register(there, "web", { port: 1 });
   const allowed = (d: string) => fetch(`${here.url}/tls-allowed?domain=${d}`);
@@ -230,7 +230,7 @@ test("Caddy may sign a certificate for a name the other machine knows, so the ph
   expect((await allowed("nope.internal")).status).toBe(403);
 });
 
-test("a relayed request is never relayed again, so two nodes never send one request back and forth", async () => {
+test("a relayed request is never relayed again, so two nodes never send one request back and forth @devsite-node", async () => {
   const { here, there } = await relayMachines();
   const dev = await startDevServer();
   await register(here, "web", { port: dev.port });
@@ -239,7 +239,7 @@ test("a relayed request is never relayed again, so two nodes never send one requ
   expect(res.body).not.toContain("web /");
 });
 
-test("a POST body reaches the other machine's dev server whole", async () => {
+test("a POST body reaches the other machine's dev server whole @devsite-node", async () => {
   const { here, there } = await relayMachines();
   const echo = createServer(async (req, res) => {
     let body = "";
@@ -255,7 +255,7 @@ test("a POST body reaches the other machine's dev server whole", async () => {
   expect(res.body).toBe(`POST ${sent}`);
 });
 
-test("an answer that takes 12 s comes through, also on a connection that an earlier request opened", async () => {
+test("an answer that takes 12 s comes through, also on a connection that an earlier request opened @devsite-node", async () => {
   const { here, there } = await relayMachines();
   const slow = createServer((req, res) => {
     setTimeout(() => res.end("slow"), req.url === "/slow" ? 12_000 : 0);
@@ -267,7 +267,7 @@ test("an answer that takes 12 s comes through, also on a connection that an earl
   expect(await viaNode(here, "web.internal", "/slow")).toMatchObject({ status: 200, body: "slow" });
 }, 30_000);
 
-test("the other machine's Caddy accepts the connection and then says nothing: the answer names that machine after 1.5 s", async () => {
+test("the other machine's Caddy accepts the connection and then says nothing: the answer names that machine after 1.5 s @devsite-node", async () => {
   const caddyPort = await freePort();
   const env = { DEVSITE_PEER_CADDY_PORT: String(caddyPort) };
   const { here, there } = await twoMachines({
@@ -287,7 +287,7 @@ test("the other machine's Caddy accepts the connection and then says nothing: th
   expect(res.body).toContain("its Caddy does not answer at [::1]:");
 }, 30_000);
 
-test("the other machine closes its heartbeat connection, as before it sleeps: a relayed request that waits on it ends at once with the page that names it", async () => {
+test("the other machine closes its heartbeat connection, as before it sleeps: a relayed request that waits on it ends at once with the page that names it @devsite-node", async () => {
   const { here, there, peerPort } = await relayMachines();
   // A dev server that never answers.
   const silent = createServer(() => {});

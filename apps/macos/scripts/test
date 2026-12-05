@@ -1,5 +1,5 @@
 #!/bin/sh
-# The Swift node's Swift Testing tests, for the root `bun run test`. The build first, because the npm package's node tests that run next start the node it builds.
+# The Swift devsite node's Swift Testing tests, for the root `bun run test`. The build first, because the npm package's tests that run next name the devsite node binary it builds (`nodeCommand` in its tests/node-helpers.ts fails when it is missing).
 set -e
 cd "$(dirname "$0")/.."
 swift build

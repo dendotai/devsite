@@ -234,7 +234,8 @@ function currentTest(): string | undefined {
     );
     if (m === null) continue;
     const title = m[2] ?? m[1] ?? lines[i + 1]?.trim().replace(/^["'`]|["'`],$/g, "");
-    return `${basename(file)}: ${title}`;
+    // The tags that pick a test's suite (checks/README.md) are no part of the flow a scenario shows.
+    return `${basename(file)}: ${title?.replace(/ @(devsite-node|caddy)\b/g, "")}`;
   }
   return undefined;
 }

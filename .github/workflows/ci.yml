@@ -38,7 +38,7 @@ jobs:
       - run: bun run build
       - run: node packages/devsite/dist/cli.js --help
 
-  # Builds devsite.app with an ad hoc signature and runs the npm package's tests on the Swift node inside it, so a broken app build fails its own PR and not the release.
+  # Builds devsite.app with an ad hoc signature, so a broken app build fails its own PR and not the release, and runs the npm package's tests that start no devsite node (e2e.yml runs the rest). Those tests name the Swift devsite node inside the app.
   app:
     runs-on: macos-26
     timeout-minutes: 20
@@ -80,7 +80,7 @@ jobs:
       - run: maintenance/tools/install-tools.sh
       - run: apps/macos/scripts/lint
 
-  # The Swift node's own logic, in Swift Testing: the `test` that `bun run test` runs in apps/macos. It also runs SwiftLint's analyzer rules on the log of the debug build those tests run on, so no build exists only for the analyzer.
+  # The Swift devsite node's own logic, in Swift Testing: the `test` that `bun run test` runs in apps/macos. It also runs SwiftLint's analyzer rules on the log of the debug build those tests run on, so no build exists only for the analyzer.
   test-swift:
     runs-on: macos-26
     timeout-minutes: 15

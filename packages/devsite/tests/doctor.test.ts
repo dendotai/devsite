@@ -101,7 +101,7 @@ async function doctor(
 
 // --- every check green ---
 
-test("a node that does not run from devsite.app is red, with init as the fix", async () => {
+test("a node that does not run from devsite.app is red, with init as the fix @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const systemRoot = makeSystemRoot();
@@ -121,7 +121,7 @@ test("a node that does not run from devsite.app is red, with init as the fix", a
   expect(r.status).toBe(1);
 });
 
-test("an app that devsite's Team ID did not sign is red, with init as the fix", async () => {
+test("an app that devsite's Team ID did not sign is red, with init as the fix @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const systemRoot = makeSystemRoot();
@@ -139,7 +139,7 @@ test("an app that devsite's Team ID did not sign is red, with init as the fix", 
   expect(r.status).toBe(1);
 });
 
-test("a macOS firewall that blocks the node's runtime is red, with init as the fix", async () => {
+test("a macOS firewall that blocks the node's runtime is red, with init as the fix @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const unblock = await blockSelfCall();
   let r: Awaited<ReturnType<typeof doctor>>;
@@ -155,7 +155,7 @@ test("a macOS firewall that blocks the node's runtime is red, with init as the f
   expect(r.status).toBe(1);
 });
 
-test("a set-up machine: every check is green, exit 0, nothing written, no sudo", async () => {
+test("a set-up machine: every check is green, exit 0, nothing written, no sudo @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const before = snapshot(m.dir);
@@ -234,7 +234,7 @@ test("a set-up machine: every check is green, exit 0, nothing written, no sudo",
   ]);
 });
 
-test("a Caddyfile with no storage line and Caddy stopped: the Setup section names the data dir brew services gives Caddy", async () => {
+test("a Caddyfile with no storage line and Caddy stopped: the Setup section names the data dir brew services gives Caddy @devsite-node", async () => {
   const m = setUpMachine();
   writeFileSync(m.caddyfile, "import devsite.d/*.caddy # devsite\n");
   const r = await doctor(m);
@@ -243,7 +243,7 @@ test("a Caddyfile with no storage line and Caddy stopped: the Setup section name
   );
 });
 
-test("the Setup section names every place devsite writes, written or not, and never turns a check red", async () => {
+test("the Setup section names every place devsite writes, written or not, and never turns a check red @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const systemRoot = makeSystemRoot();
@@ -285,7 +285,7 @@ test("the Setup section names every place devsite writes, written or not, and ne
 
 // --- the Caddy checks, red ---
 
-test("the admin API does not answer: red with its fix, and the route and served-certificate checks are skipped", async () => {
+test("the admin API does not answer: red with its fix, and the route and served-certificate checks are skipped @devsite-node", async () => {
   // The suites' default admin address (tests/setup.ts) has no listener.
   const r = await doctor(setUpMachine());
   expect(r.stdout).toContain("✗ Caddy's admin API answers — no answer");
@@ -298,7 +298,7 @@ test("the admin API does not answer: red with its fix, and the route and served-
   expect(r.status).toBe(1);
 });
 
-test("no route names *.internal: red", async () => {
+test("no route names *.internal: red @devsite-node", async () => {
   await mockAdmin([]);
   const r = await doctor(setUpMachine());
   expect(r.stdout).toContain(
@@ -307,7 +307,7 @@ test("no route names *.internal: red", async () => {
   expect(r.status).toBe(1);
 });
 
-test("a route without the LAN guard: red", async () => {
+test("a route without the LAN guard: red @devsite-node", async () => {
   await mockAdmin([
     {
       match: [{ host: ["*.internal", "*.localhost"] }],
@@ -322,7 +322,7 @@ test("a route without the LAN guard: red", async () => {
   expect(r.status).toBe(1);
 });
 
-test("a route before devsite's that takes every .localhost name: red, naming that route", async () => {
+test("a route before devsite's that takes every .localhost name: red, naming that route @devsite-node", async () => {
   await mockAdmin([
     { match: [{ host: ["*.localhost"] }], handle: [], terminal: true },
     nodeRoute(),
@@ -335,7 +335,7 @@ test("a route before devsite's that takes every .localhost name: red, naming tha
   expect(r.status).toBe(1);
 });
 
-test("routes before devsite's for names of the user's own: green", async () => {
+test("routes before devsite's for names of the user's own: green @devsite-node", async () => {
   await mockAdmin([
     { match: [{ host: ["muxa.internal", "*.api.internal"] }], handle: [], terminal: true },
     nodeRoute(),
@@ -346,14 +346,14 @@ test("routes before devsite's for names of the user's own: green", async () => {
   expect(r.status).toBe(0);
 });
 
-test("a route with no host matcher before the devsite host matches every host: red", async () => {
+test("a route with no host matcher before the devsite host matches every host: red @devsite-node", async () => {
   await mockAdmin([{ handle: [], terminal: true }, nodeRoute()]);
   const r = await doctor(setUpMachine());
   expect(r.stdout).toContain("route 0 of server srv0 (every host) comes first");
   expect(r.status).toBe(1);
 });
 
-test("the served certificate comes from another CA: red", async () => {
+test("the served certificate comes from another CA: red @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctor(setUpMachine({ root: pki.otherRoot }));
   expect(r.stdout).toContain(
@@ -362,14 +362,14 @@ test("the served certificate comes from another CA: red", async () => {
   expect(r.status).toBe(1);
 });
 
-test("no certificate is served: red", async () => {
+test("no certificate is served: red @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctor(setUpMachine(), { answers: { served: "" } });
   expect(r.stdout).toContain(`no certificate served for ${HOST} on 127.0.0.1:443`);
   expect(r.status).toBe(1);
 });
 
-test("no CA in Caddy's storage: red, and the trust check is skipped", async () => {
+test("no CA in Caddy's storage: red, and the trust check is skipped @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctor(setUpMachine({ root: null }));
   expect(r.stdout).toContain(
@@ -380,7 +380,7 @@ test("no CA in Caddy's storage: red, and the trust check is skipped", async () =
   expect(r.status).toBe(1);
 });
 
-test("the CA is not trusted in the keychain: red", async () => {
+test("the CA is not trusted in the keychain: red @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctor(setUpMachine(), { answers: { trusted: false } });
   expect(r.stdout).toContain("✗ that CA is trusted in the keychain");
@@ -389,7 +389,7 @@ test("the CA is not trusted in the keychain: red", async () => {
 
 // --- the checks of this repo ---
 
-test("a project in another repo uses the same name: red, naming its folder", async () => {
+test("a project in another repo uses the same name: red, naming its folder @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctor(setUpMachine(), { node: { web: { folder: "/Users/me/Projects/shop" } } });
   expect(r.stdout).toContain(
@@ -399,7 +399,7 @@ test("a project in another repo uses the same name: red, naming its folder", asy
   expect(r.status).toBe(1);
 });
 
-test("a devSite name that is not one DNS label: red", async () => {
+test("a devSite name that is not one DNS label: red @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctor(setUpMachine(), { cwd: makeRepo("web.test") });
   expect(r.stdout).toContain(
@@ -409,7 +409,7 @@ test("a devSite name that is not one DNS label: red", async () => {
   expect(r.status).toBe(1);
 });
 
-test("two projects of this repo declare one name: red", async () => {
+test("two projects of this repo declare one name: red @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const repo = makeRepo();
   mkdirSync(join(repo, "apps", "api"), { recursive: true });
@@ -422,7 +422,7 @@ test("two projects of this repo declare one name: red", async () => {
   expect(r.status).toBe(1);
 });
 
-test("outside a repo: the machine checks run and the repo checks are skipped", async () => {
+test("outside a repo: the machine checks run and the repo checks are skipped @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const cwd = makeEmptyRepo();
   const r = await doctor(setUpMachine(), { cwd, node: { web: {} } });
@@ -443,7 +443,7 @@ test("doctor as root refuses, with init's reason", async () => {
 
 // --- review follow-ups: Caddy's own matching rules, guards built another way, storage forms ---
 
-test("a wildcard in the first label matches, as Caddy's host matcher does: red", async () => {
+test("a wildcard in the first label matches, as Caddy's host matcher does: red @devsite-node", async () => {
   await mockAdmin([{ match: [{ host: ["*.internal"] }], handle: [], terminal: true }, nodeRoute()]);
   const r = await doctor(setUpMachine());
   expect(r.stdout).toContain("route 0 of server srv0 (*.internal) comes first");
@@ -470,13 +470,13 @@ function routeAllowing(ranges: string[]) {
   };
 }
 
-test("a guard that allows fewer sources still keeps the LAN out: green", async () => {
+test("a guard that allows fewer sources still keeps the LAN out: green @devsite-node", async () => {
   await mockAdmin([routeAllowing(["127.0.0.1"])]);
   const r = await doctor(setUpMachine());
   expect(r.stdout).toContain("✓ devsite's route starts with the LAN guard");
 });
 
-test("a guard that lets the LAN in: red", async () => {
+test("a guard that lets the LAN in: red @devsite-node", async () => {
   await mockAdmin([routeAllowing(["127.0.0.1", "192.168.0.0/16"])]);
   const r = await doctor(setUpMachine());
   expect(r.stdout).toContain(
@@ -485,7 +485,7 @@ test("a guard that lets the LAN in: red", async () => {
   expect(r.status).toBe(1);
 });
 
-test("a one-line `storage file_system <path>`: the CA checks read that storage", async () => {
+test("a one-line `storage file_system <path>`: the CA checks read that storage @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const storage = join(m.dir, "storage");
@@ -496,7 +496,7 @@ test("a one-line `storage file_system <path>`: the CA checks read that storage",
   expect(r.status).toBe(0);
 });
 
-test("a storage kind other than file_system: the CA checks read the CA from GET /pki/ca/local", async () => {
+test("a storage kind other than file_system: the CA checks read the CA from GET /pki/ca/local @devsite-node", async () => {
   await mockAdmin([nodeRoute()], { caRoot: pki.root });
   const m = setUpMachine();
   writeFileSync(m.caddyfile, "{\n\tstorage redis {\n\t\thost 127.0.0.1\n\t}\n}\n");
@@ -509,7 +509,7 @@ test("a storage kind other than file_system: the CA checks read the CA from GET 
   expect(r.status).toBe(0);
 });
 
-test("a storage devsite cannot read and no CA from the admin API: the CA checks are skipped, not red", async () => {
+test("a storage devsite cannot read and no CA from the admin API: the CA checks are skipped, not red @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   writeFileSync(m.caddyfile, "{\n\tstorage redis {\n\t\thost 127.0.0.1\n\t}\n}\n");
@@ -539,7 +539,7 @@ test("no node: the node check is red first, with init and the node's log as the 
   expect(r.status).toBe(1);
 });
 
-test("a project whose devsite is newer than the node: red, with init in that project's folder", async () => {
+test("a project whose devsite is newer than the node: red, with init in that project's folder @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctor(setUpMachine(), {
     node: { shop: { folder: "/Users/me/Projects/shop", devsiteVersion: "99.0.0" } },
@@ -588,7 +588,7 @@ async function doctorWithOtherMachine(
   return { ...r, peerPort };
 }
 
-test("a machine whose node runs an older protocol is red, with update devsite on that machine", async () => {
+test("a machine whose node runs an older protocol is red, with update devsite on that machine @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctorWithOtherMachine(setUpMachine(), 0);
   expect(r.stdout).toContain(
@@ -598,7 +598,7 @@ test("a machine whose node runs an older protocol is red, with update devsite on
   expect(r.status).toBe(1);
 });
 
-test("a machine whose node runs a newer protocol is red, with update devsite on this machine", async () => {
+test("a machine whose node runs a newer protocol is red, with update devsite on this machine @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctorWithOtherMachine(setUpMachine(), 2);
   expect(r.stdout).toContain(
@@ -607,7 +607,7 @@ test("a machine whose node runs a newer protocol is red, with update devsite on 
   expect(r.stdout).toContain("fix: update devsite on this machine: run `bunx devsite init`");
 });
 
-test("a machine whose node speaks this node's protocol is green", async () => {
+test("a machine whose node speaks this node's protocol is green @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctorWithOtherMachine(setUpMachine(), 1);
   expect(r.stdout).toContain("Other machines");
@@ -617,7 +617,7 @@ test("a machine whose node speaks this node's protocol is green", async () => {
   expect(r.status).toBe(0);
 });
 
-test("a machine where another program holds the peer port is red, with the doctor run there", async () => {
+test("a machine where another program holds the peer port is red, with the doctor run there @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctorWithOtherMachine(setUpMachine(), (res) => res.end("hello"));
   expect(r.stdout).toMatch(
@@ -627,7 +627,7 @@ test("a machine where another program holds the peer port is red, with the docto
 });
 
 // Mac mini's peer ports close every connection, as the macOS firewall does for a runtime it blocks; Tailscale's ping of it gets a pong.
-test("a machine that is up while its firewall closes every call to its node is red, as one no call reaches", async () => {
+test("a machine that is up while its firewall closes every call to its node is red, as one no call reaches @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const cwd = makeRepo();
@@ -675,7 +675,7 @@ test("a machine no call reaches on the port its node told names that port in the
 });
 
 // 192.0.2.1 is a documentation address no connection reaches, as a Tailscale access rule drops the port; Tailscale's ping of it gets a pong, as from a machine that is up.
-test("a machine that is up while no call reaches its node is red, with the firewall and the access rules as the fix", async () => {
+test("a machine that is up while no call reaches its node is red, with the firewall and the access rules as the fix @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const m = setUpMachine();
   const cwd = makeRepo();
@@ -708,7 +708,7 @@ test("a machine that is up while no call reaches its node is red, with the firew
   );
 });
 
-test("a machine whose node refuses this machine's calls is red, with one Tailscale user as the fix", async () => {
+test("a machine whose node refuses this machine's calls is red, with one Tailscale user as the fix @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctorWithOtherMachine(setUpMachine(), (res) => {
     res.writeHead(403, { "devsite-protocol": "1" });
@@ -720,7 +720,7 @@ test("a machine whose node refuses this machine's calls is red, with one Tailsca
   expect(r.stdout).toContain("fix: log in both machines to one Tailscale user");
 });
 
-test("a peer port another program holds on this machine is red, naming that program", async () => {
+test("a peer port another program holds on this machine is red, naming that program @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const holder = createServer();
   const peerPort = await freePort();
@@ -752,7 +752,7 @@ test("a peer port another program holds on this machine is red, naming that prog
   expect(r.status).toBe(1);
 });
 
-test("with the peer port and every fallback port taken on this machine, the program on the peer port is named with the port the OS gave the node", async () => {
+test("with the peer port and every fallback port taken on this machine, the program on the peer port is named with the port the OS gave the node @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const peerPort = await freePort();
   const release = await holdAllPorts(peerPort, "::1");
@@ -780,14 +780,14 @@ test("with the peer port and every fallback port taken on this machine, the prog
   );
 });
 
-test("a peer port this machine's node holds is green", async () => {
+test("a peer port this machine's node holds is green @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const r = await doctorWithOtherMachine(setUpMachine(), 1);
   expect(r.stdout).toMatch(/✓ the devsite node listens for other machines on 127\.0\.0\.1:\d+/);
 });
 
 // Both machines have every port of the peer port and its fallback ports taken on their Tailscale IPs, so neither node can tell the other the port the OS gave it (#171).
-test("with every port taken on this machine and another program at the other machine's ports, the fix is the init that carries this node's port there", async () => {
+test("with every port taken on this machine and another program at the other machine's ports, the fix is the init that carries this node's port there @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const peerPort = await freePort();
   const releaseHere = await holdAllPorts(peerPort, THIS_MACHINE.ip);
@@ -806,7 +806,7 @@ test("with every port taken on this machine and another program at the other mac
 });
 
 // Mac mini is up and another program answers at its ports, with no node there to tell this one a port.
-test("with a free peer port on this machine, another program at an up machine's ports keeps the doctor run there as the fix", async () => {
+test("with a free peer port on this machine, another program at an up machine's ports keeps the doctor run there as the fix @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const peerPort = await freePort();
   const releaseThere = await holdAllPorts(peerPort, OTHER_MACHINE.ip);
@@ -821,7 +821,7 @@ test("with a free peer port on this machine, another program at an up machine's 
   expect(r.stdout).not.toContain("--peer-port");
 });
 
-test("with every port taken on this machine, a machine that gives no pong keeps the doctor run there as the fix", async () => {
+test("with every port taken on this machine, a machine that gives no pong keeps the doctor run there as the fix @devsite-node", async () => {
   await mockAdmin([nodeRoute()]);
   const peerPort = await freePort();
   const releaseHere = await holdAllPorts(peerPort, THIS_MACHINE.ip);

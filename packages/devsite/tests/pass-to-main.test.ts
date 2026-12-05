@@ -154,14 +154,14 @@ async function twoCaddys() {
   return { old, main, mainCaddy };
 }
 
-test("a request goes to the main machine with its body and host, and the connection stays open", async () => {
+test("a request goes to the main machine with its body and host, and the connection stays open @caddy", async () => {
   const { old } = await twoCaddys();
   const r = await send(old, { method: "POST", body: "hello" });
   expect(r).toEqual({ status: 200, connection: undefined, altSvc: "clear", body: "main" });
   expect(seen).toEqual([{ method: "POST", host: "web.internal", body: "hello" }]);
 });
 
-test("a request another machine's node relayed gets the page", async () => {
+test("a request another machine's node relayed gets the page @caddy", async () => {
   const { old } = await twoCaddys();
   expect(await send(old, { headers: { "devsite-relayed": "1" } })).toMatchObject({
     status: 502,
@@ -170,7 +170,7 @@ test("a request another machine's node relayed gets the page", async () => {
   expect(seen).toEqual([]);
 });
 
-test("the main machine's Caddy refuses the connection: the page", async () => {
+test("the main machine's Caddy refuses the connection: the page @caddy", async () => {
   const { old, mainCaddy } = await twoCaddys();
   children = children.filter((c) => c !== mainCaddy);
   await new Promise((r) => {
@@ -185,7 +185,7 @@ test("the main machine's Caddy refuses the connection: the page", async () => {
   });
 });
 
-test("Tailscale's DNS names this machine itself, or gives no answer: the page", async () => {
+test("Tailscale's DNS names this machine itself, or gives no answer: the page @caddy", async () => {
   const self = await freePort();
   const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
   await startCaddy(self, { node: deadPort, main: self, dns });
@@ -195,20 +195,20 @@ test("Tailscale's DNS names this machine itself, or gives no answer: the page", 
   expect(await send(noDns)).toMatchObject({ status: 502, body: PAGE });
 });
 
-test("a *.localhost name belongs to this machine: the page", async () => {
+test("a *.localhost name belongs to this machine: the page @caddy", async () => {
   const { old } = await twoCaddys();
   expect(await send(old, { host: "web.localhost" })).toMatchObject({ status: 502, body: PAGE });
   expect(seen).toEqual([]);
 });
 
-test("a request that says it was passed is not passed again", async () => {
+test("a request that says it was passed is not passed again @caddy", async () => {
   const { old } = await twoCaddys();
   const r = await send(old, { headers: { "devsite-pass": "passed" } });
   expect(r).toMatchObject({ status: 502, connection: "close", body: PAGE });
   expect(seen).toEqual([]);
 });
 
-test("a WebSocket opens through the main machine", async () => {
+test("a WebSocket opens through the main machine @caddy", async () => {
   node.on("upgrade", (_req, socket) => {
     socket.end(
       "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
@@ -231,7 +231,7 @@ test("a WebSocket opens through the main machine", async () => {
   expect(head).toStartWith("HTTP/1.1 101");
 });
 
-test("a main machine that accepts the connection and then says nothing: the page after 1.5 s", async () => {
+test("a main machine that accepts the connection and then says nothing: the page after 1.5 s @caddy", async () => {
   const silent = createTcpServer();
   await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
   const old = await freePort();
@@ -244,7 +244,7 @@ test("a main machine that accepts the connection and then says nothing: the page
   silent.close();
 });
 
-test("a node that dies while it answers: the request is not sent a second time", async () => {
+test("a node that dies while it answers: the request is not sent a second time @caddy", async () => {
   const [old, main] = [await freePort(), await freePort()];
   const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
   const dying = createServer((req) => req.socket.destroy());
@@ -259,7 +259,7 @@ test("a node that dies while it answers: the request is not sent a second time",
   dying.close();
 });
 
-test("an answer that takes 12 s comes through, as with no pass", async () => {
+test("an answer that takes 12 s comes through, as with no pass @caddy", async () => {
   node.removeAllListeners("request");
   node.on("request", (_req, res) => {
     setTimeout(() => res.end("slow"), 12_000);
@@ -269,7 +269,7 @@ test("an answer that takes 12 s comes through, as with no pass", async () => {
 }, 30_000);
 
 // Every machine serves from one CA root (#104), so the old main machine's Caddy checks the main machine's certificate against that root; the system's trust store holds it on a real machine.
-test("the main machine's certificate from the shared CA root passes the check; one from another root gets the page", async () => {
+test("the main machine's certificate from the shared CA root passes the check; one from another root gets the page @caddy", async () => {
   const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
   const shared = mkdtempSync(join(tmpdir(), "devsite-pass-"));
   const main = await freePort();
@@ -292,7 +292,7 @@ test("the main machine's certificate from the shared CA root passes the check; o
 });
 
 // Go's resolver, which Caddy uses, tries each nameserver of /etc/resolv.conf `attempts` times (2 when unset), `timeout` seconds each (5 when unset), and Caddy sends every try to its one resolver.
-test("a DNS server that never replies: the page after 10 s for each nameserver of /etc/resolv.conf", async () => {
+test("a DNS server that never replies: the page after 10 s for each nameserver of /etc/resolv.conf @caddy", async () => {
   const conf = readFileSync("/etc/resolv.conf", "utf8");
   const nameservers = conf.match(/^nameserver\s/gm)?.length ?? 1;
   const option = (name: string, unset: number) =>
