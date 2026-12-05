@@ -31,13 +31,6 @@
   "engines": {
     "node": ">=22"
   },
-  "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "26.13.1",
-      "onFail": "warn"
-    }
-  },
   "exports": {
     "./vite": {
       "types": "./src/vite.types.d.mts",
