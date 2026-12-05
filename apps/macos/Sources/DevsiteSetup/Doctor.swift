@@ -1,6 +1,5 @@
 // `devsite doctor`: checks the devsite node first, prints how this machine is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
 import DevsiteNode
-import Foundation
 
 /// Prints to the process's stdout and stderr; returns 1 on any red check.
 public func doctorCommand(env: [String: String], cwd: String) async -> Int32 {

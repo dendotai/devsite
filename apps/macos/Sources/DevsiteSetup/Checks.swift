@@ -1,5 +1,4 @@
 // The checks `doctor` prints, and the setup plans a step for each red one that carries a repair: the devsite node's, Caddy's, and the other machines'.
-import DevsiteNode
 import Foundation
 
 let initFix = "run `bunx devsite init`"
