@@ -1,6 +1,4 @@
 // `devsite setup`: runs the checks `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
-import DevsiteNode
-import Foundation
 
 struct SetupOptions {
     var dryRun = false
@@ -160,7 +158,7 @@ extension Context {
     }
 
     private func askToApply() throws {
-        guard isatty(STDIN_FILENO) == 1 else {
+        guard stdinIsTerminal() else {
             throw StopError("""
             stdin is not a TTY — cannot ask for confirmation; nothing changed. \
             Run interactively, or use --dry-run to inspect the plan.

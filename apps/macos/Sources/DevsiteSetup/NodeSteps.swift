@@ -1,5 +1,4 @@
 // The setup's steps for the devsite node (ADR 0005, ADR 0007): devsite.app registers the node as its own login item, the macOS firewall lets other machines reach it, and the node as devsite 2.0 installed it goes.
-import DevsiteNode
 import Foundation
 
 /// devsite 2.0 ran a copy of the CLI in Application Support, started by this LaunchAgent.

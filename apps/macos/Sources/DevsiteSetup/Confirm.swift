@@ -88,3 +88,8 @@ private func isOtherLayoutLetter(_ key: String) -> Bool {
     !key.allSatisfy(\.isASCII) && key.unicodeScalars.count == 1
         && key.unicodeScalars.allSatisfy(CharacterSet.letters.contains)
 }
+
+/// The question needs a terminal on stdin: a pipe has no key to press.
+func stdinIsTerminal() -> Bool {
+    isatty(STDIN_FILENO) == 1
+}
