@@ -4,10 +4,10 @@
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
 import { caExport } from "./commands/ca";
-import { doctor } from "./commands/doctor";
 import { init } from "./commands/init";
 import { uninstall } from "./commands/uninstall";
 import { type CliContext, processContext } from "./context";
+import { runAppCommand } from "./devsite-app";
 
 type FlagDef = {
   type: "boolean" | "string";
@@ -89,7 +89,7 @@ const COMMANDS: Record<string, Command> = {
       "Writes nothing and runs no sudo; exits 1 on any red check.",
     ],
     flags: {},
-    run: (_values, ctx) => doctor(ctx),
+    run: async (_values, ctx) => runAppCommand(["doctor"], ctx),
   },
   uninstall: {
     summary: [

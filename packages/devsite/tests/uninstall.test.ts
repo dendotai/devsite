@@ -1,4 +1,4 @@
-// `devsite uninstall` scenarios: run(["uninstall"]) over the scratch machine of the init and doctor scenarios, with devsite's own files in a scratch home and a scratch system root, devsite's Caddy config in a scratch Homebrew prefix, a scripted runner, the local mock of Caddy's admin API, and a real node. Each test reads what uninstall printed, which commands it ran, and what is left on disk.
+// `devsite uninstall` scenarios: run(["uninstall"]) over the scratch machine of the init scenarios, with devsite's own files in a scratch home and a scratch system root, devsite's Caddy config in a scratch Homebrew prefix, a scripted runner, the local mock of Caddy's admin API, and a real node. Each test reads what uninstall printed, which commands it ran, and what is left on disk.
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

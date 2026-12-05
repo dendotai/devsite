@@ -1,4 +1,4 @@
-// The output and command helpers that init, doctor, and their shared checks all use.
+// The output and command helpers that init and its checks use.
 import type { CliContext } from "./context";
 
 export function exec(

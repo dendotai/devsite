@@ -1,4 +1,4 @@
-// Tailscale as init and doctor read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; init and doctor only read it.
+// Tailscale as init reads it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; init only reads it.
 import type { Result } from "./checks";
 import type { CliContext } from "./context";
 import { exec } from "./io";
@@ -7,7 +7,7 @@ import type { PeerState } from "./node-api";
 import { nodeLog } from "./paths";
 
 const TAILSCALE_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
-export const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 export const SPLIT_DNS_DOMAIN = "internal";
 export const TRUST_CREDENTIALS_URL =
   "https://console.tailscale.com/admin/settings/trust-credentials";

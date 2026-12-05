@@ -1,17 +1,10 @@
-// The node's API as the clients (init, doctor, uninstall, and the checks) read it. devsite.app's node serves it (apps/macos/Sources/DevsiteNode), with its own Codable copies of these types.
-import { IPV4 } from "./tailscale";
+// The node's API as the clients (init, uninstall, and the checks) read it. devsite.app's node serves it (apps/macos/Sources/DevsiteNode), with its own Codable copies of these types.
 
 // Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
 export const PROTOCOL = 1;
 
 // The receiving node serves a request with this header from its own projects only, so two nodes never pass one request back and forth.
 export const RELAYED_HEADER = "devsite-relayed";
-
-// How often the node reads its Tailscale IPs again and retries a taken port (apps/macos/Sources/DevsiteNode), as Tailscale can start after the node or get a new IP; doctor names it in the fix for a taken port.
-export const TAILNET_REFRESH_MS = 10_000;
-
-// The one Tailscale IP of a machine that other nodes call and key it by.
-export const peerIpOf = (ips: string[]) => ips.find((a) => IPV4.test(a)) ?? ips[0];
 
 export type StartCommand = { cwd: string; command: string };
 

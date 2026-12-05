@@ -140,12 +140,6 @@ test("no storage line and a Caddy whose environment ps hides: no pin, and the ph
   expect(r.stdout).toContain(join(support, "caddy-root.crt"));
   expect(readFileSync(join(support, "caddy-root.crt"), "utf8")).toBe(pki.root);
   expect(r.status).toBe(0);
-
-  const d = await devsite(["doctor"], m.caddyfile, { caddy: running(m, "root") });
-  expect(d.stdout).toContain(
-    "Caddy storage: not read by devsite (the running Caddy's data dir: Caddy runs as ",
-  );
-  expect(d.stdout).not.toContain("which devsite cannot read");
 });
 
 test("a Caddyfile devsite wrote before with no Caddyfile.pre-devsite: the write keeps only Caddyfile.bak @devsite-node", async () => {
@@ -388,11 +382,6 @@ test("a Caddy run with no --config: init writes devsite's objects through the ad
   // The live config now holds devsite's objects, so a rerun writes nothing.
   const again = await devsite(["init"], m.caddyfile, { caddy });
   expect(again.stdout).toContain("Nothing to do: init changed nothing.");
-
-  const d = await devsite(["doctor"], m.caddyfile, { caddy });
-  expect(d.stdout).toContain(
-    "Caddy config: none (Caddy runs (pid 4242) with no --config, so its config came through the admin API)",
-  );
 });
 
 test("a Caddy run with --resume: no line about a restart @devsite-node", async () => {
@@ -426,11 +415,4 @@ test("a Caddy run with no --config and caddy.run manual: init prints the JSON an
   expect(r.stdout).toContain("Add devsite's route to your Caddy config, as JSON");
   expect(adminWrites).toEqual([]);
   expect(r.status).toBe(0);
-
-  const d = await devsite(["doctor"], m.caddyfile, { caddy }, { settings });
-  expect(d.stdout).toContain("✗ Caddy has devsite's route for *.internal and *.localhost");
-  expect(d.stdout).toContain(
-    "fix: run `bunx devsite init`, then add the JSON it prints to your Caddy config",
-  );
-  expect(d.status).toBe(1);
 });

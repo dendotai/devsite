@@ -2,7 +2,7 @@
 import Foundation
 
 /// Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
-let peerProtocol = 1
+public let peerProtocol = 1
 let protocolHeader = "devsite-protocol"
 
 /// A machine that is asleep or off drops the packets, so a call waits this long for no answer.
@@ -29,11 +29,13 @@ struct Tailnet: Sendable {
     }
 }
 
-func isIpv4(_ address: String) -> Bool {
+/// A dotted IPv4 address, as Tailscale lists one beside its IPv6 address.
+public func isIpv4(_ address: String) -> Bool {
     address.wholeMatch(of: /\d{1,3}(?:\.\d{1,3}){3}/) != nil
 }
 
-func peerIp(of ips: [String]) -> String? {
+/// The one Tailscale IP of a machine that other nodes call and key it by.
+public func peerIp(of ips: [String]) -> String? {
     ips.first(where: isIpv4) ?? ips.first
 }
 

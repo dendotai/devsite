@@ -1,4 +1,4 @@
-// The install seam, the settings file, and a root Caddy, as init and doctor see them: run(argv) over a scratch Homebrew prefix, a scripted runner (ps, brew, openssl, security, sudo), and a local mock of Caddy's admin API.
+// The install seam, the settings file, and a root Caddy, as init sees them: run(argv) over a scratch Homebrew prefix, a scripted runner (ps, brew, openssl, security, sudo), and a local mock of Caddy's admin API.
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -110,30 +110,6 @@ async function devsite(
   };
 }
 
-// --- the Homebrew prefix comes from `brew --prefix` ---
-
-function expectPathsUnder(stdout: string, prefix: string) {
-  expect(stdout).toContain(`Caddy: Homebrew at ${prefix}`);
-  expect(stdout).toContain(`Caddy config: ${prefix}/etc/Caddyfile (Homebrew's default)`);
-  expect(stdout).toContain(`devsite's Caddy config: ${prefix}/etc/devsite.d`);
-  expect(stdout).toContain(`Caddy log: ${prefix}/var/log/caddy.log`);
-}
-
-// One test per prefix, each titled with its prefix as a literal: the scenario record reads a title from the source.
-test("brew --prefix /opt/homebrew: doctor reads Caddy's paths under it @devsite-node", async () => {
-  const brewPrefix = "/opt/homebrew";
-  const r = await devsite(["doctor"], { noPrefixOverride: true, answers: { brewPrefix } });
-  expect(r.ran).toContain("brew --prefix");
-  expectPathsUnder(r.stdout, brewPrefix);
-});
-
-test("brew --prefix /usr/local: doctor reads Caddy's paths under it @devsite-node", async () => {
-  const brewPrefix = "/usr/local";
-  const r = await devsite(["doctor"], { noPrefixOverride: true, answers: { brewPrefix } });
-  expect(r.ran).toContain("brew --prefix");
-  expectPathsUnder(r.stdout, brewPrefix);
-});
-
 // --- a running Caddy keeps its config and its service manager ---
 
 test("a running Caddy with another --config: init writes beside that config and reloads it @devsite-node", async () => {
@@ -157,22 +133,6 @@ test("a running Caddy with another --config: init writes beside that config and 
     "*.internal, *.localhost {",
   );
   expect(r.status).toBe(0);
-
-  const d = await devsite(["doctor"], {
-    caddyfile: m.caddyfile,
-    answers: { caddy, brewServicePid: 774 },
-  });
-  expect(d.stdout).toContain(`Caddy config: ${other.caddyfile} (the running Caddy's --config)`);
-  expect(d.stdout).toContain("Service manager: brew services");
-  expect(d.stdout).toContain("Runs as: you (the running Caddy)");
-});
-
-test("a Caddy run by hand in a terminal: doctor names the foreground process @devsite-node", async () => {
-  await mockAdmin([nodeRoute()]);
-  const m = setUpMachine();
-  const caddy = { user: "den", args: `caddy run --config ${m.caddyfile}`, pid: 4242, ppid: 4000 };
-  const r = await devsite(["doctor"], { caddyfile: m.caddyfile, answers: { caddy } });
-  expect(r.stdout).toContain("Service manager: a foreground process (pid 4242)");
 });
 
 test("Caddy runs but its admin API does not answer: init does not start a second Caddy @devsite-node", async () => {
@@ -268,16 +228,7 @@ test("Caddy from outside Homebrew with --config: init writes beside that config 
   expect(r.status).toBe(0);
 });
 
-test("Caddy from outside Homebrew at /etc/caddy: doctor reads its config from the running Caddy's --config @devsite-node", async () => {
-  const caddy = { user: "den", args: "/usr/local/bin/caddy run --config /etc/caddy/Caddyfile" };
-  const d = await devsite(["doctor"], { answers: { caddy } });
-  expect(d.stdout).toContain("Caddy: an install devsite does not know");
-  expect(d.stdout).toContain("Caddy config: /etc/caddy/Caddyfile (the running Caddy's --config)");
-  expect(d.stdout).toContain("devsite's Caddy config: /etc/caddy/devsite.d");
-  expect(d.stdout).not.toContain("devsite knows this machine's Caddy install");
-});
-
-test("Caddy from outside Homebrew with no --config: init stops and names caddy.config, doctor reports the same @devsite-node", async () => {
+test("Caddy from outside Homebrew with no --config: init stops and names caddy.config @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const caddy = { user: "den", args: "/usr/local/bin/caddy run" };
   const r = await devsite(["init"], { caddyfile: m.caddyfile, answers: { caddy } });
@@ -288,13 +239,6 @@ test("Caddy from outside Homebrew with no --config: init stops and names caddy.c
     `set caddy.config to the path of your main Caddy config in ${join(r.home, "Library", "Application Support", "devsite", "config.json")}`,
   );
   expect(r.status).toBe(1);
-
-  const d = await devsite(["doctor"], { caddyfile: m.caddyfile, answers: { caddy } });
-  expect(d.stdout).toContain(
-    "✗ devsite knows this machine's Caddy install — Caddy runs from /usr/local/bin/caddy",
-  );
-  expect(d.stdout).toContain("fix: set caddy.config to the path of your main Caddy config in");
-  expect(d.status).toBe(1);
 });
 
 test("a caddy put under the Homebrew prefix by hand: not Homebrew's, so init stops @devsite-node", async () => {
@@ -352,12 +296,6 @@ test("caddy.user root over a Caddy that runs as the user: init writes and reload
   expect(r.sudo).toHaveLength(1);
   expect(r.sudo[0]).toContain(`caddy reload --config ${m.caddyfile}`);
   expect(r.status).toBe(0);
-  const d = await devsite(["doctor"], {
-    caddyfile: m.caddyfile,
-    answers: { caddy },
-    settings: { caddy: { user: "root" } },
-  });
-  expect(d.stdout).toContain("Runs as: root (the caddy.user setting)");
 });
 
 test("caddy.run manual: init writes the files, does not reload, and prints the reload command @devsite-node", async () => {
@@ -396,28 +334,21 @@ test("caddy.run manual: init writes the files, does not reload, and prints the r
   expect(r.status).toBe(0);
 });
 
-test("a settings file devsite cannot use stops init and doctor, naming the setting @devsite-node", async () => {
-  for (const argv of [["init"], ["doctor"]]) {
-    const r = await devsite(argv, { settings: { caddy: { user: "admin" } } });
-    expect(r.stderr).toContain('caddy.user must be "user" or "root", not "admin"');
-    expect(r.status).toBe(1);
-  }
-  const r = await devsite(["doctor"], { settings: { caddy: { reloads: "manual" } } });
-  expect(r.stderr).toContain("unknown setting caddy.reloads");
+test("a settings file devsite cannot use stops init, naming the setting @devsite-node", async () => {
+  const r = await devsite(["init"], { settings: { caddy: { user: "admin" } } });
+  expect(r.stderr).toContain('caddy.user must be "user" or "root", not "admin"');
   expect(r.status).toBe(1);
 });
 
-test("the old caddy.reload key stops init and doctor with the known keys @devsite-node", async () => {
-  for (const argv of [["init"], ["doctor"]]) {
-    const r = await devsite(argv, { settings: { caddy: { reload: "manual" } } });
-    expect(r.stderr).toContain(
-      "unknown setting caddy.reload (known: caddy.config, caddy.user, caddy.run, dnsmasq.run)",
-    );
-    expect(r.status).toBe(1);
-  }
+test("the old caddy.reload key stops init with the known keys @devsite-node", async () => {
+  const r = await devsite(["init"], { settings: { caddy: { reload: "manual" } } });
+  expect(r.stderr).toContain(
+    "unknown setting caddy.reload (known: caddy.config, caddy.user, caddy.run, dnsmasq.run)",
+  );
+  expect(r.status).toBe(1);
 });
 
-test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services, hands the start to you, and fails; doctor names the setting @devsite-node", async () => {
+test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services, hands the start to you, and fails @devsite-node", async () => {
   const m = setUpMachine({ caddyfile: SET_UP_CADDYFILE });
   const settings = { caddy: { run: "manual" } };
   const r = await devsite(["init"], { caddyfile: m.caddyfile, settings });
@@ -435,13 +366,6 @@ test("caddy.run manual and a stopped Homebrew Caddy: init runs no brew services,
   );
   expect(after).toContain("\n     make Caddy's admin API answer on http://127.0.0.1:");
   expect(r.status).toBe(1);
-
-  const d = await devsite(["doctor"], { caddyfile: m.caddyfile, settings });
-  expect(d.stdout).toMatch(
-    /fix: start Caddy the way you run it, with its admin API on http:\/\/127\.0\.0\.1:\d+; caddy\.run is manual in your devsite settings, so init does not start Caddy\n/,
-  );
-  expect(d.stdout).not.toContain("fix: run `bunx devsite init`\n");
-  expect(d.status).toBe(1);
 });
 
 test(

@@ -1,4 +1,4 @@
-// The install seam: where this machine's Caddy lives and how it runs, so init and doctor never assume one install. This file knows the Homebrew kind; another kind with no config file it can find (no caddy.config setting, no running Caddy's --config) stops init with a message that names the caddy.config setting.
+// The install seam: where this machine's Caddy lives and how it runs, so init never assumes one install. This file knows the Homebrew kind; another kind with no config file it can find (no caddy.config setting, no running Caddy's --config) stops init with a message that names the caddy.config setting.
 import { realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { CliContext } from "./context";

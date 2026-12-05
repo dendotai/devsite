@@ -322,19 +322,6 @@ export function probeDnsmasq(
   };
 }
 
-export function describeDnsmasq(p: DnsmasqProbe): string {
-  if (p.dnsmasq === null) {
-    return p.tailscale.state === "absent"
-      ? "none, Tailscale is not on this machine"
-      : `none, ${p.tailscale.why}`;
-  }
-  const d = p.dnsmasq;
-  if (d.conf.current === null) {
-    return `devsite's config ${d.conf.abs} is not written; the Tailscale IP is ${d.ip}`;
-  }
-  return `devsite's config ${d.conf.abs}, listens on ${d.staleIp ?? d.ip}`;
-}
-
 export type DnsmasqPlan = {
   install: boolean;
   text: string;
