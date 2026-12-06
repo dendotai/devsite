@@ -3,7 +3,8 @@
 import Foundation
 import Testing
 
-private let settle = "0.15"
+/// The watcher's own default: far longer than the pauses inside a burst, even on a busy CI runner.
+private let settle = "0.5"
 private let tailnetLine = "\tinet 100.90.1.2 --> 100.90.1.2 netmask 0xffffffff"
 private let lanLine = "\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1.255"
 /// In 100.0.0.0/8 but outside Tailscale's 100.64.0.0/10.
