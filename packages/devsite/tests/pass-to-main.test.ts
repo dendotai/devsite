@@ -78,9 +78,10 @@ async function startCaddy(
     if (!route.includes(from)) throw new Error(`devsite's route holds no ${from}`);
     route = route.replaceAll(from, into);
   }
+  // Caddy's storage cleanup at start can delete a certificate's folder while Caddy saves into it, and the retry comes 60 s later; a fresh storage has nothing to clean.
   writeFileSync(
     join(dir, "Caddyfile"),
-    `{\nadmin off\nauto_https disable_redirects\nskip_install_trust\nhttps_port ${port}\nstorage file_system ${dir}\n}\n${route}`,
+    `{\nadmin off\nauto_https disable_redirects\nskip_install_trust\nhttps_port ${port}\nstorage file_system ${dir}\nstorage_clean_interval off\n}\n${route}`,
   );
   const child = spawn("caddy", ["run", "--config", join(dir, "Caddyfile")], {
     stdio: ["ignore", "ignore", "pipe"],
