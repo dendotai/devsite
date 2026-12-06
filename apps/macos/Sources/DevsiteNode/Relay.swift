@@ -8,7 +8,7 @@ import NIOTransportServices
 import Security
 
 /// The receiving node serves a request with this header from its own projects only, so two nodes never pass one request back and forth.
-let relayedHeader = "devsite-relayed"
+public let relayedHeader = "devsite-relayed"
 
 private let adminSeconds = 2.0
 /// The limit holds for the whole call, not for each packet.

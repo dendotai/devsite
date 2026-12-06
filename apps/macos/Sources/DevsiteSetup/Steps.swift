@@ -1,16 +1,35 @@
 // The setup's plan and run: the steps, one y for all of them, and one sudo password for every root step, with each root step run on its own so a failed one leaves the ones after it to run (#122).
 import Foundation
 
+/// A command of the one sudo call: a program and its arguments; shown: the line the run prints in place of the command, for one too long to read.
+struct RootCommand {
+    let args: [String]
+    let shown: String?
+
+    init(_ args: [String]) {
+        self.init(args, shown: nil)
+    }
+
+    init(_ args: [String], shown: String?) {
+        self.args = args
+        self.shown = shown
+    }
+}
+
 enum StepAction {
     /// Runs as the user before the root steps; a failure stops the run, because a later step can need what it does.
     case run(() async throws -> Void)
-    /// Joins the run's one sudo call: each command a program and its arguments, run in a chain.
-    case root([[String]])
+    /// Joins the run's one sudo call: each command run in a chain.
+    case root([RootCommand])
+    /// Printed under Next steps in place of a run, because a setting handed this change to the user: a command, or what must be true when devsite cannot know the command.
+    case handed(String)
 }
 
-/// repair: the red check this step fixes, so a check still red after the run names the step.
+/// repair: the red check this step fixes, so a check still red after the run names the step. planNote: printed after the text in the plan only, where it points at what the plan prints below it.
 struct Step {
     let text: String
+    var planNote: String?
+    var details: [String] = []
     let repair: Repair?
     let action: StepAction
 
@@ -19,6 +38,13 @@ struct Step {
             return true
         }
         return false
+    }
+
+    var handedLine: String? {
+        if case let .handed(line) = action {
+            return line
+        }
+        return nil
     }
 }
 
@@ -40,9 +66,16 @@ func shellLine(_ command: [String]) -> String {
     command.map(shellQuote).joined(separator: " ")
 }
 
-/// The order the steps run in, so the plan numbers them the same way.
+/// The order the steps run in, so the plan numbers them the same way: the user's steps, the root steps, then the steps handed to the user.
 func sortSteps(_ steps: [Step]) -> [Step] {
-    steps.filter { !$0.isRoot } + steps.filter(\.isRoot)
+    func rank(_ step: Step) -> Int {
+        switch step.action {
+        case .run: 0
+        case .root: 1
+        case .handed: 2
+        }
+    }
+    return steps.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
 }
 
 /// The script of the one sudo call: each step's commands in a chain, and each step after a failed one still runs; the script fails when any step failed.
@@ -52,31 +85,37 @@ func rootScript(_ steps: [[[String]]]) -> String {
 }
 
 extension Context {
-    func stepLine(_ step: Step, _ index: Int, _ total: Int) -> String {
+    func stepLine(_ step: Step, _ index: Int, _ total: Int, inPlan: Bool) -> String {
         let tag = step.isRoot ? "  \(paint(.yellow, "[sudo]"))" : ""
-        return "\(paint(.bold, "Step \(index + 1) of \(total):")) \(step.text)\(tag)"
+        let note = inPlan ? step.planNote ?? "" : ""
+        return "\(paint(.bold, "Step \(index + 1) of \(total):")) \(step.text)\(note)\(tag)"
     }
 
     func printSteps(_ heading: String, _ steps: [Step]) {
         write("\n\(paint(.bold, heading))\n")
         for (index, step) in steps.enumerated() {
-            write("  \(stepLine(step, index, steps.count))\n")
+            write("  \(stepLine(step, index, steps.count, inPlan: true))\n")
+            for detail in step.details {
+                write("     \(paint(.dim, detail))\n")
+            }
         }
     }
 
-    /// Returns false when a root step failed; a failed user step throws.
+    /// Returns false when a root step failed; a failed user step throws. A step handed to the user does not run.
     func runSteps(_ steps: [Step]) async throws -> Bool {
         var rootCommands: [[[String]]] = []
         var rootLines: [String] = []
         for (index, step) in steps.enumerated() {
             switch step.action {
             case let .run(body):
-                write("\n\(stepLine(step, index, steps.count))\n")
+                write("\n\(stepLine(step, index, steps.count, inPlan: false))\n")
                 try await body()
             case let .root(commands):
-                rootCommands.append(commands)
-                rootLines.append(stepLine(step, index, steps.count))
-                rootLines += commands.map { "  sudo \(shellLine($0))" }
+                rootCommands.append(commands.map(\.args))
+                rootLines.append(stepLine(step, index, steps.count, inPlan: false))
+                rootLines += commands.map { "  \($0.shown ?? "sudo \(shellLine($0.args))")" }
+            case .handed:
+                continue
             }
         }
         guard !rootCommands.isEmpty else { return true }
@@ -86,5 +125,19 @@ extension Context {
             "sudo", ["-p", "\n  Password for sudo (%u): ", "sh", "-c", rootScript(rootCommands)],
         )
         return status == 0
+    }
+
+    /// The steps handed to the user, after what the run did, so none reads as a step that ran; each one's details (a route it drops) come before its command.
+    func printNextSteps(_ steps: [Step]) {
+        let handed = steps.enumerated().compactMap { index, step in step.handedLine.map { (index, step, $0) } }
+        guard !handed.isEmpty else { return }
+        write("\n\(paint(.bold, "Next steps"))\n")
+        for (index, step, line) in handed {
+            write("  \(stepLine(step, index, steps.count, inPlan: false))\n")
+            for detail in step.details {
+                write("     \(paint(.dim, detail))\n")
+            }
+            write("     \(line)\n")
+        }
     }
 }

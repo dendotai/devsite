@@ -332,10 +332,6 @@ export async function caddyChecks(
   );
 }
 
-// The fix of a check a load would fix, for a Caddy that init prints devsite's JSON for below its checks.
-export const JSON_FIX_IN_INIT =
-  "add the JSON below to your Caddy config, then run `bunx devsite doctor`";
-
 export function printSection(heading: string, results: Result[], paint: Paint, ctx: CliContext) {
   ctx.stdout.write(`\n${paint(BOLD, heading)}\n`);
   for (const r of results) {

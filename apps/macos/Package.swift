@@ -14,7 +14,12 @@ let package = Package(
     targets: [
         .executableTarget(name: "devsite", dependencies: ["DevsiteNode", "DevsiteSetup"]),
         // The machine commands: the setup and the checks `doctor` runs, and later `uninstall` and `ca` (ADR 0007).
-        .target(name: "DevsiteSetup", dependencies: ["DevsiteNode"]),
+        .target(
+            name: "DevsiteSetup",
+            dependencies: ["DevsiteNode"],
+            // A link to the npm package's page, as DevsiteNode's offline.html: the "node not running" page Caddy answers.
+            resources: [.embedInCode("node-down.html")],
+        ),
         .target(
             name: "DevsiteNode",
             dependencies: [

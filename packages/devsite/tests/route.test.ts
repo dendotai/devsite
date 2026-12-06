@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NODE_ROUTE_FILE, renderGuardFile, renderNodeRoute } from "../src/commands/init";
 import { SET_UP_CADDYFILE } from "./machine";
+import { writeCaddyFiles } from "./node-helpers";
 
 const PAGE = [
   "<title>devsite</title>",
@@ -37,11 +37,10 @@ type Config = {
   };
 };
 
-// devsite's files laid out as init lays them out, behind a Caddyfile as init writes it, adapted by the real Caddy. page: the "node not running" page; the shipped one when left out.
+// devsite's files laid out as the setup lays them out, behind a Caddyfile as the setup writes it, adapted by the real Caddy. page: the "node not running" page; the shipped one when left out.
 function adapt(page?: string): Config {
   const dir = mkdtempSync(join(tmpdir(), "devsite-route-"));
-  writeFileSync(join(dir, "guard.caddy"), renderGuardFile());
-  writeFileSync(join(dir, NODE_ROUTE_FILE), renderNodeRoute(page));
+  writeCaddyFiles(dir, page);
   const caddyfile = SET_UP_CADDYFILE.replaceAll("STORAGE", join(dir, "storage")).replace(
     "import devsite.d/*.caddy",
     `import ${join(dir, "*.caddy")}`,
@@ -123,25 +122,4 @@ test("a node that does not answer: Caddy answers the 'node not running' page as 
 
 test("the shipped 'node not running' page passes the render checks", () => {
   expect(downHandlers(adapt())[1]?.body).toContain("the devsite node is not running");
-});
-
-test("a page with a brace Caddy would read as a placeholder is refused", () => {
-  expect(() => renderNodeRoute("<p>{env.HOME}</p>")).toThrow(
-    "assets/node-down.html line 1 holds `{e`, which Caddy reads as a placeholder",
-  );
-});
-
-test("a page with a line equal to the heredoc marker is refused", () => {
-  expect(() => renderNodeRoute("<p>\n  HTML\n</p>")).toThrow(
-    "assets/node-down.html line 2 is `HTML`, which ends the page early",
-  );
-});
-
-test("the JSON printed for a Caddy with no Caddyfile answers in one line of text, not the page", () => {
-  const file = renderNodeRoute(null);
-  expect(file).toContain(
-    '\t\trespond "devsite: the devsite node does not answer — run bunx devsite doctor" 502',
-  );
-  expect(file).toContain("\t\t\tConnection close");
-  expect(file).not.toContain("<html");
 });

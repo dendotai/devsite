@@ -11,6 +11,7 @@ usage: devsite node [--port <n>] [--log]
        devsite store-secret < secret
        devsite read-route
        devsite delete-route
+       devsite caddy-files <dir> [--page <file>]
 """
 
 func fail(_ message: String) -> Never {
@@ -46,6 +47,10 @@ if args == ["doctor"] {
 
 if args == ["read-route"] {
     await exit(readRouteCommand(env: ProcessInfo.processInfo.environment))
+}
+
+if args.first == "caddy-files" {
+    exit(caddyFilesCommand(args: Array(args.dropFirst())))
 }
 
 if args == ["delete-route"] {

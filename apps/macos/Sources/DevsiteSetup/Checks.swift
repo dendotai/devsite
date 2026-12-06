@@ -92,8 +92,6 @@ extension Context {
 private let nodeRouteHosts = ["*.internal", "*.localhost"]
 /// A name no project uses, for the routes that come before devsite's.
 private let probeHosts = ["devsite-check.internal", "devsite-check.localhost"]
-/// The LAN guard every devsite route starts with (ADR 0002).
-private let allowedSources = ["127.0.0.1", "::1", "100.64.0.0/10"]
 
 private func hosts(of route: [String: Any]) -> [[String]?] {
     (route["match"] as? [[String: Any]] ?? []).map { $0["host"] as? [String] }
@@ -320,11 +318,10 @@ let jsonFix = "\(initFix), then add the JSON it prints to your Caddy config"
 func setupPrintsJson(_ install: KnownInstall, _ settings: Settings) -> Bool {
     switch install.config {
     case .caddyfile:
-        return false
+        false
     case .api:
-        return settings.caddyRunManual
+        settings.caddyRunManual
     case let .json(path):
-        guard let data = FileManager.default.contents(atPath: path) else { return true }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] == nil
+        readJsonConfig(path) == nil
     }
 }

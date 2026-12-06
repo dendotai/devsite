@@ -1,6 +1,6 @@
 // A real node in its own process, on a scratch home and a free loopback port, plus small local HTTP servers that stand in for dev servers.
 import { afterEach } from "bun:test";
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import { type AddressInfo, connect } from "node:net";
@@ -256,3 +256,15 @@ export const PROTOCOL_HEADER = "devsite-protocol";
 
 // A node whose peer port another program holds on its Tailscale IP listens on the first free port of these instead, so every node can find it with no lookup service (#127).
 export const fallbackPorts = (port: number) => [1, 2, 3, 4].map((i) => port + i);
+
+// devsite.d as devsite.app's setup writes it: guard.caddy and node.caddy in dir, from the devsite program. page: the text in place of the "node not running" page.
+export function writeCaddyFiles(dir: string, page?: string) {
+  const pageArgs: string[] = [];
+  if (page !== undefined) {
+    const file = join(mkdtempSync(join(tmpdir(), "devsite-page-")), "page.html");
+    writeFileSync(file, page);
+    pageArgs.push("--page", file);
+  }
+  const r = spawnSync(testNodeProgram(), ["caddy-files", dir, ...pageArgs], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`devsite caddy-files failed: ${r.stderr}`);
+}

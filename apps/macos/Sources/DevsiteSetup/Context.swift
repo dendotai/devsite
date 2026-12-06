@@ -87,6 +87,7 @@ enum Style: Int {
     case red = 31
     case green = 32
     case yellow = 33
+    case cyan = 36
 }
 
 /// The message a command prints when it stops: a repo or a settings file it cannot use.
@@ -204,17 +205,17 @@ func httpGet(_ url: String, seconds: Double) async -> HttpAnswer? {
 }
 
 func httpGet(_ url: String, headers: [String: String], seconds: Double) async -> HttpAnswer? {
-    await httpCall(url, method: "GET", body: nil, headers: headers, seconds: seconds)
+    await httpSend(url, method: "GET", body: nil, headers: headers, seconds: seconds)
 }
 
 func httpPost(_ url: String, json body: Any, seconds: Double) async -> HttpAnswer? {
     let data = try? JSONSerialization.data(withJSONObject: body)
-    return await httpCall(
+    return await httpSend(
         url, method: "POST", body: data, headers: ["content-type": "application/json"], seconds: seconds,
     )
 }
 
-private func httpCall(
+func httpSend(
     _ url: String, method: String, body: Data?, headers: [String: String], seconds: Double,
 ) async -> HttpAnswer? {
     guard let target = URL(string: url) else { return nil }
