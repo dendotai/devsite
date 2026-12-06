@@ -1,12 +1,7 @@
-// The LAN guard every devsite route starts with (ADR 0002): devsite's route to the node, and each site block of the user's own that imports devsite-guard.
+// The LAN guard every devsite route starts with (ADR 0002), as Caddy's live config holds it; devsite.app's setup writes its lines (apps/macos/Sources/DevsiteSetup/CaddyFiles.swift).
 export const ALLOWED_SOURCES = ["127.0.0.1", "::1", "100.64.0.0/10"];
-
-export function guardCaddyfileLines() {
-  return [`\t@outside not remote_ip ${ALLOWED_SOURCES.join(" ")}`, "\tabort @outside"];
-}
-
 /**
- * The sources outside ALLOWED_SOURCES that the guard of a route from Caddy's live config lets in, or null when the route starts with no guard. A guard starts the way Caddy's adapter makes guardCaddyfileLines(): a subroute whose first route aborts every request from outside the sources it lists. A guard that allows fewer sources still keeps the LAN out, so it lets in none.
+ * The sources outside ALLOWED_SOURCES that the guard of a route from Caddy's live config lets in, or null when the route starts with no guard. A guard starts the way Caddy's adapter makes devsite's guard lines: a subroute whose first route aborts every request from outside the sources it lists. A guard that allows fewer sources still keeps the LAN out, so it lets in none.
  *
  * @param {{ handle?: unknown[] }} route
  * @returns {string[] | null}

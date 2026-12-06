@@ -8,6 +8,8 @@ struct CaddyProcess {
     let binary: String
     let config: String?
     let adapter: String?
+    /// `caddy run --resume` loads the config Caddy saved last (autosave.json) in place of --config.
+    let resume: Bool
 }
 
 /// caddyfile and json: a config file, json for any format other than a Caddyfile, which Caddy loads as JSON. api: no config file, the config came through the admin API.
@@ -21,6 +23,13 @@ enum CaddyConfig {
         case let .caddyfile(path), let .json(path): path
         case .api: nil
         }
+    }
+
+    var caddyfilePath: String? {
+        if case let .caddyfile(path) = self {
+            return path
+        }
+        return nil
     }
 }
 
@@ -65,6 +74,7 @@ extension Context {
             return CaddyProcess(
                 pid: Int(match.1) ?? 0, ppid: Int(match.2) ?? 0, user: String(match.3), binary: binary,
                 config: config, adapter: args.firstMatch(of: /\s--adapter[= ](\S+)/).map { String($0.1) },
+                resume: args.contains(/\s--resume(?:=true)?(?:\s|$)/),
             )
         }
         return nil
@@ -190,5 +200,12 @@ func describeKind(_ install: KnownInstall) -> String {
     switch install.kind {
     case let .homebrew(prefix): "Homebrew at \(prefix)"
     case .other: "an install devsite does not know"
+    }
+}
+
+extension KnownInstall {
+    /// The directory of the main Caddy config, which holds devsite.d.
+    var caddyDir: String {
+        (devsiteDir as NSString).deletingLastPathComponent
     }
 }

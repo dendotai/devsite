@@ -77,7 +77,7 @@ extension Context {
             steps.append(Step(
                 text: "let other machines reach the devsite node through the macOS firewall",
                 repair: .unblockNode,
-                action: .root([[socketfilterfw, "--unblockapp", runtime]]),
+                action: .root([RootCommand([socketfilterfw, "--unblockapp", runtime])]),
             ))
         }
         return steps
@@ -99,8 +99,7 @@ extension Context {
 
     /// Earlier runs of `init` left their temp files behind, and a crash still can. A running pid is another run, which deletes its own.
     func removeDeadRunsTempFiles() {
-        // TMPDIR, as `init`'s Node read it for the folder it wrote its temp files to.
-        let dir = env["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory()
+        let dir = tempDir
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
         for name in names {
             guard let match = name.wholeMatch(of: /devsite\.next\.(\d+)\.\d+/), let pid = Int32(match.1) else {
@@ -115,7 +114,7 @@ extension Context {
 }
 
 /// 0.3 for 300 ms, 5 for 5000 ms.
-private func formatSeconds(_ seconds: Double) -> String {
+func formatSeconds(_ seconds: Double) -> String {
     seconds == seconds.rounded() ? String(Int(seconds)) : String(seconds)
 }
 

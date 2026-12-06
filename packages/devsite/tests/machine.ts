@@ -14,10 +14,9 @@ import { type AddressInfo, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type AdminOp, applyOp } from "../src/caddy-json";
-import { NODE_ROUTE_FILE, renderGuardFile, renderNodeRoute } from "../src/commands/init";
 import type { CliContext } from "../src/context";
 import { scratchCaddyfile } from "./helpers";
-import { startTestNode, type TestNode } from "./node-helpers";
+import { startTestNode, type TestNode, writeCaddyFiles } from "./node-helpers";
 
 export const HOST = "web.internal";
 
@@ -252,12 +251,11 @@ export function runningCaddy(
 export const servedWhileUp = (served: string) =>
   adminUp() ? { stdout: served } : { status: 1, stdout: "" };
 
-// devsite's route as Caddy holds it once it loaded devsite.d: what `caddy adapt` makes of the files init writes.
+// devsite's route as Caddy holds it once it loaded devsite.d: what `caddy adapt` makes of the files the setup writes.
 export function nodeRoute(): unknown {
   const dir = mkdtempSync(join(tmpdir(), "devsite-adapt-"));
-  writeFileSync(join(dir, "guard.caddy"), renderGuardFile());
-  writeFileSync(join(dir, NODE_ROUTE_FILE), renderNodeRoute());
-  writeFileSync(join(dir, "Caddyfile"), `import ${join(dir, NODE_ROUTE_FILE)}\n`);
+  writeCaddyFiles(dir);
+  writeFileSync(join(dir, "Caddyfile"), `import ${join(dir, "node.caddy")}\n`);
   const r = spawnSync("caddy", ["adapt", "--config", join(dir, "Caddyfile")], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`caddy adapt failed: ${r.stderr}`);
   const servers = JSON.parse(r.stdout).apps.http.servers as Record<string, { routes: unknown[] }>;
@@ -339,9 +337,7 @@ export function setUpMachine(
   const home = mkdtempSync(join(tmpdir(), "devsite-home-"));
   process.env.DEVSITE_USER_HOME = home;
   if (opts.devsiteFiles !== false) {
-    mkdirSync(join(dir, "devsite.d"));
-    writeFileSync(join(dir, "devsite.d", NODE_ROUTE_FILE), renderNodeRoute());
-    writeFileSync(join(dir, "devsite.d", "guard.caddy"), renderGuardFile());
+    writeCaddyFiles(join(dir, "devsite.d"));
   }
   return { caddyfile, dir, storage, prefix, home };
 }
@@ -352,15 +348,6 @@ export function installCaddy(prefix: string) {
   writeFileSync(join(prefix, "opt", "caddy", "bin", "caddy"), "");
   mkdirSync(join(prefix, "bin"), { recursive: true });
   symlinkSync(join(prefix, "opt", "caddy", "bin", "caddy"), join(prefix, "bin", "caddy"));
-}
-
-// devsite's route file as an older devsite left it, so init rewrites it.
-export function staleRoute(m: Machine): Machine {
-  writeFileSync(
-    join(m.dir, "devsite.d", NODE_ROUTE_FILE),
-    `# an older devsite\n${renderNodeRoute()}`,
-  );
-  return m;
 }
 
 // A Caddyfile with a global options block of the user's own, as init leaves it: init keeps the block as it is.

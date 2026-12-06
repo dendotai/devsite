@@ -8,7 +8,7 @@ import { type AddressInfo, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
-import { renderNodeRoute } from "../src/commands/init";
+import { writeCaddyFiles } from "./node-helpers";
 import { serving } from "./serving";
 import { freePort } from "./two-machines";
 
@@ -60,7 +60,9 @@ async function startCaddy(
     trust,
   }: { dir?: string; trust?: string } = {},
 ) {
-  let route = renderNodeRoute(PAGE);
+  const files = mkdtempSync(join(tmpdir(), "devsite-route-"));
+  writeCaddyFiles(files, PAGE);
+  let route = readFileSync(join(files, "node.caddy"), "utf8");
   for (const [from, into] of [
     ["*.internal, *.localhost {", `*.internal:${port}, *.localhost:${port} {`],
     ["\t\ton_demand\n", ""],

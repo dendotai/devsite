@@ -1,8 +1,31 @@
 // The parts of the scratch machine that only the setup's tests use: a node that devsite.app's register starts, the requests the node got, and the terminal a person answers the setup's prompt on.
+@testable import DevsiteSetup
 import Foundation
 import Testing
 
 extension Machine {
+    var devsiteDir: String {
+        "\(prefix)/etc/devsite.d"
+    }
+
+    /// devsite.d as the setup writes it.
+    func writeDevsiteFiles() {
+        write(renderGuardFile(), to: "\(devsiteDir)/guard.caddy")
+        // swiftlint:disable:next force_try
+        write(try! renderNodeRoute(page: nodeDownPage), to: "\(devsiteDir)/node.caddy")
+    }
+
+    /// The file that is there while a Caddy of adminAnswers(whileUp: true) runs.
+    var caddyUp: String {
+        "\(dir)/caddy-up"
+    }
+
+    /// Each request Caddy's admin API got, as `<method> <path> <body>`.
+    var adminRequests: [String] {
+        ((try? String(contentsOfFile: "\(dir)/admin-requests.log", encoding: .utf8)) ?? "")
+            .split(separator: "\n").map(String.init)
+    }
+
     /// The node also answers `extra` paths, and logs each request to nodeRequests.
     func nodeAnswers(extra: [String: (Int, String)]) throws {
         try nodeAnswers(projects: ["web": [:]], status: [:], peers: [], extra: extra, whileUp: false)

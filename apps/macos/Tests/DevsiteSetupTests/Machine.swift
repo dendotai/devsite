@@ -69,9 +69,13 @@ func nodeRoute(allowing ranges: [String]) -> [String: Any] {
 /// The Caddyfile the setup writes on a machine with no Caddyfile and Caddy's storage at STORAGE.
 let setUpCaddyfile = """
 {
+\t# Pin PKI storage so Caddy's local CA is the SAME no matter how Caddy runs
+\t# it (the always-on service vs a foreground process). Every device trusts
+\t# this one CA root: STORAGE/pki/authorities/local/root.crt
 \tstorage file_system {
 \t\troot "STORAGE"
 \t}
+\t# devsite: Caddy asks the devsite node before it signs a certificate for a name.
 \ton_demand_tls {
 \t\task http://127.0.0.1:47380/tls-allowed
 \t}
@@ -139,6 +143,7 @@ final class Machine {
             atPath: "\(prefix)/bin/caddy", withDestinationPath: "\(prefix)/opt/caddy/bin/caddy",
         )
         write(text.replacingOccurrences(of: "STORAGE", with: storage), to: caddyfile)
+        writeDevsiteFiles()
         if let root {
             write(root, to: "\(storage)/pki/authorities/local/root.crt")
         }
@@ -210,9 +215,14 @@ final class Machine {
     }
 
     func adminAnswers(routes: [[String: Any]], extra: [String: (Int, String)]) throws {
+        try adminAnswers(routes: routes, extra: extra, whileUp: false)
+    }
+
+    /// whileUp: the admin API answers only while caddyUp exists, as a Caddy that a stand-in start brings up. Each request goes to adminRequests.
+    func adminAnswers(routes: [[String: Any]], extra: [String: (Int, String)], whileUp: Bool) throws {
         var paths: [String: (Int, String)] = ["/config/apps/http/servers": (200, json(["srv0": ["routes": routes]]))]
         paths.merge(extra) { $1 }
-        let admin = try HttpStandIn(paths)
+        let admin = try HttpStandIn(paths, answersWhile: whileUp ? caddyUp : nil, log: "\(dir)/admin-requests.log")
         servers.append(admin)
         env["DEVSITE_CADDY_ADMIN"] = admin.url
         env["DEVSITE_TEST_ADMIN_UP"] = "1"

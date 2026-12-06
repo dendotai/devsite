@@ -5,26 +5,19 @@
  *   bunx devsite init            # apply
  *   bunx devsite init --dry-run  # print the plan; touch nothing
  *
- * The Caddyfile helpers below are `uninstall`'s and the route tests', until those move into devsite.app (#225, #227).
+ * The Caddyfile helpers below are `uninstall`'s, until it moves into devsite.app (#227).
  */
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-// bun-types types every .html import as an HTMLBundle for Bun.serve; the text attribute gives the file's text, which `bun build` inlines into dist, so the package ships no asset file.
-import nodeDownPage from "../../assets/node-down.html" with { type: "text" };
 import { caddy } from "../caddy-admin";
 import type { AdminOp, CaddyConfig } from "../caddy-json";
 import { NODE_PORT } from "../client.mjs";
 import { type CliContext, processContext } from "../context";
 import { appNode, installApp, releaseToInstall, runAppCommand, userId } from "../devsite-app";
-import { guardCaddyfileLines } from "../guard.mjs";
 import type { KnownInstall } from "../install";
 import { BOLD, CYAN, exec, GREEN, type Paint, RED } from "../io";
-import { RELAYED_HEADER } from "../node-api";
 import { rootCrtIn } from "../storage";
-
-// Shorter than the 7-day intermediate, as Caddy's docs require (168h made each leaf end at the same second as its intermediate); 120h still outlasts a weekend with the machine asleep.
-const LEAF_LIFETIME = "120h";
 
 // The one line devsite ever puts in the user's Caddyfile. The trailing comment tags the line for humans; the match tolerates it moving or losing the comment.
 const IMPORT_RE = /^import devsite\.d\/\*\.caddy(?:[ \t]+#.*)?$/m;
@@ -68,9 +61,6 @@ function storagePinLines(root: string): string[] {
   ];
 }
 
-// Caddy reads it on every machine: to-main on the pass through the Caddy's own route, passed on the request the main machine gets, which is never passed again.
-const PASS_HEADER = "Devsite-Pass";
-
 // Caddy signs a certificate for a devsite name at its first TLS handshake (`on_demand` in the route); it asks the node first, so a LAN host cannot make it sign one per name it sends.
 const ASK_URL = `http://127.0.0.1:${NODE_PORT}/tls-allowed`;
 function askLines(): string[] {
@@ -80,142 +70,6 @@ function askLines(): string[] {
     `\t\task ${ASK_URL}`,
     "\t}",
   ];
-}
-
-// The snippet a site block of the user's own imports to take devsite's LAN guard in place of a default_bind. Its matcher name is devsite's, so it cannot clash with one in the user's block.
-export function renderGuardFile(): string {
-  return [
-    "# devsite: `import devsite-guard` in a site block keeps the LAN out of it",
-    "(devsite-guard) {",
-    ...guardCaddyfileLines().map((l) => l.replace("@outside", "@devsite_outside")),
-    "}",
-    "",
-  ].join("\n");
-}
-
-export const NODE_ROUTE_FILE = "node.caddy";
-
-const HEREDOC_END = "HTML";
-
-// The page goes into a Caddyfile heredoc that Caddy fills with placeholders, so a `{` followed by a name (`{env.X}` prints an env var) or a line equal to the heredoc's end must never reach it.
-function heredocLines(page: string, indent: string): string[] {
-  page.split("\n").forEach((line, i) => {
-    const brace = line.match(/\{\S/)?.[0];
-    if (brace !== undefined) {
-      throw new Error(
-        `assets/node-down.html line ${i + 1} holds \`${brace}\`, which Caddy reads as a placeholder`,
-      );
-    }
-    if (line.trim() === HEREDOC_END) {
-      throw new Error(
-        `assets/node-down.html line ${i + 1} is \`${HEREDOC_END}\`, which ends the page early`,
-      );
-    }
-  });
-  // The page's comments are notes for its editor, not for a visitor.
-  return page
-    .replace(/<!--[\s\S]*?-->\n?/g, "")
-    .replace(/\n$/, "")
-    .split("\n")
-    .map((line) => (line === "" ? "" : `${indent}${line}`));
-}
-
-// Caddy's one route for every devsite name: the LAN guard, then the node; when the node does not answer, Caddy passes the request to the main machine or answers the "node not running" page itself. page null answers one line of text, for the JSON printed to a Caddy with no Caddyfile. The page closes the connection: a browser keeps an open one whatever the DNS now says, so a phone would stay on this machine after another one took over (#110). Caddy closes HTTP/1.1 and HTTP/2 on that header but not HTTP/3, so Alt-Svc tells browsers not to use HTTP/3 for these names.
-// A phone keeps the old DNS answer for up to about 20 s, so a machine whose node refused the connection passes the request to the machine Tailscale's DNS names. The pass goes through this Caddy's own route (Devsite-Pass: to-main), because an error inside handle_errors shows no page. A request that may have run is not passed: Caddy itself sends only a safe one (a GET) to the node again, and passes it when that try is refused. A passed answer other than a 502 keeps the connection open, because Chrome loses modules of a page when each answer closes it.
-export function renderNodeRoute(page: string | null = nodeDownPage as unknown as string): string {
-  const down =
-    page === null
-      ? [
-          "\t\theader {",
-          "\t\t\tAlt-Svc clear",
-          "\t\t\tConnection close",
-          "\t\t}",
-          '\t\trespond "devsite: the devsite node does not answer — run bunx devsite doctor" 502',
-        ]
-      : [
-          "\t\theader {",
-          '\t\t\tContent-Type "text/html; charset=utf-8"',
-          "\t\t\tCache-Control no-store",
-          "\t\t\tAlt-Svc clear",
-          "\t\t\tConnection close",
-          "\t\t}",
-          `\t\trespond <<${HEREDOC_END}`,
-          ...heredocLines(page, "\t\t\t"),
-          `\t\t\t${HEREDOC_END} 502`,
-        ];
-  return [
-    "# devsite: the route for every devsite name, to the devsite node. init writes this file whole.",
-    "*.internal, *.localhost {",
-    "\ttls {",
-    "\t\tissuer internal {",
-    `\t\t\tlifetime ${LEAF_LIFETIME}`,
-    "\t\t}",
-    "\t\ton_demand",
-    "\t}",
-    ...guardCaddyfileLines(),
-    `\t@to-main header ${PASS_HEADER} to-main`,
-    "\treverse_proxy @to-main {",
-    "\t\tdynamic a {",
-    // The dot at the end: with no search domains, a DNS server that never replies costs 10 s for each nameserver in /etc/resolv.conf (20 s with Tailscale's two), not a minute.
-    "\t\t\tname {host}.",
-    "\t\t\tport 443",
-    "\t\t\tresolvers 100.100.100.100",
-    "\t\t\trefresh 1s",
-    "\t\t\tversions ipv4",
-    "\t\t}",
-    "\t\theader_up Host {host}",
-    `\t\theader_up ${PASS_HEADER} passed`,
-    "\t\ttransport http {",
-    "\t\t\ttls_server_name {host}",
-    "\t\t\tdial_timeout 1500ms",
-    "\t\t\ttls_timeout 1500ms",
-    "\t\t}",
-    "\t}",
-    // Inside reverse_proxy, because Caddy runs a bare header line before the guard. A 101 goes past it, so a WebSocket still opens.
-    `\treverse_proxy 127.0.0.1:${NODE_PORT} {`,
-    "\t\t@answer status 2xx 3xx 4xx 5xx",
-    "\t\thandle_response @answer {",
-    "\t\t\theader >Alt-Svc clear",
-    "\t\t\tcopy_response",
-    "\t\t}",
-    "\t}",
-    "\thandle_errors 502 503 504 {",
-    "\t\t@pass {",
-    "\t\t\thost *.internal",
-    `\t\t\tnot header ${PASS_HEADER} *`,
-    `\t\t\tnot header ${RELAYED_HEADER} *`,
-    `\t\t\texpression \`{http.error.message}.startsWith("dial tcp 127.0.0.1:${NODE_PORT}")\``,
-    "\t\t}",
-    "\t\thandle @pass {",
-    "\t\t\treverse_proxy 127.0.0.1:443 {",
-    "\t\t\t\theader_up Host {host}",
-    `\t\t\t\theader_up ${PASS_HEADER} to-main`,
-    "\t\t\t\ttransport http {",
-    "\t\t\t\t\ttls_server_name {host}",
-    "\t\t\t\t\ttls_insecure_skip_verify",
-    "\t\t\t\t}",
-    "\t\t\t\t@down status 502",
-    "\t\t\t\thandle_response @down {",
-    "\t\t\t\t\theader {",
-    "\t\t\t\t\t\t>Alt-Svc clear",
-    "\t\t\t\t\t\t>Connection close",
-    "\t\t\t\t\t}",
-    "\t\t\t\t\tcopy_response",
-    "\t\t\t\t}",
-    "\t\t\t\t@answer status 2xx 3xx 4xx 5xx",
-    "\t\t\t\thandle_response @answer {",
-    "\t\t\t\t\theader >Alt-Svc clear",
-    "\t\t\t\t\tcopy_response",
-    "\t\t\t\t}",
-    "\t\t\t}",
-    "\t\t}",
-    "\t\thandle {",
-    ...down.map((l) => (l === "" ? l : `\t${l}`)),
-    "\t\t}",
-    "\t}",
-    "}",
-    "",
-  ].join("\n");
 }
 
 // One planned file operation; next === null deletes the file. rel is the diff's label: the path relative to the Caddyfile's directory, or the absolute path of a file outside it.
