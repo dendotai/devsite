@@ -61,16 +61,18 @@ extension Machine {
     }
 
     /// With DEVSITE_SCENARIOS_FILE set (`scripts/scenarios`), each setup run appends what it printed to that file, so every flow's words read as one transcript.
-    func recordScenario(_ args: [String], keys: String?, _ result: Run) {
+    func recordScenario(_ args: [String], input: Input, _ result: Run) {
         guard args.first == "setup", let file = ProcessInfo.processInfo.environment["DEVSITE_SCENARIOS_FILE"] else {
             return
         }
-        let typed = keys.map { "   (keys: \($0.debugDescription))" } ?? ""
+        let piped = input.piped.map { _ in "<piped> | " } ?? ""
+        let keys = input.keys.map(\.keys).joined()
+        let typed = keys.isEmpty ? "" : "   (keys: \(keys.debugDescription))"
         let block = """
         ## \(Test.current?.displayName ?? "a setup run")
 
         ```text
-        $ devsite \(args.joined(separator: " "))\(typed)
+        $ \(piped)devsite \(args.joined(separator: " "))\(typed)
         \(result.stdout)\(result.stderr)(exit \(result.status))
         ```
 
@@ -86,43 +88,87 @@ extension Machine {
     }
 }
 
-/// Runs the built program, with no calls; with keys, its stdin is a terminal the keys are typed on once the prompt is out, as a person types them: the program's raw mode is on by then.
-func runProgram(
-    _ args: [String], env: [String: String], cwd: String, keys: String?,
-) -> Run {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: devsiteProgram)
-    process.arguments = args
-    process.environment = env
-    process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-    let out = Pipe(), err = Pipe()
-    process.standardOutput = out
-    process.standardError = err
-    var terminal: Int32 = -1, stdinSide: Int32 = -1
-    if keys != nil {
-        openpty(&terminal, &stdinSide, nil, nil, nil)
-        process.standardInput = FileHandle(fileDescriptor: stdinSide, closeOnDealloc: true)
-    } else {
-        process.standardInput = FileHandle.nullDevice
-    }
-    defer {
-        if terminal >= 0 {
-            close(terminal)
+let applyPrompt = "Apply these changes?"
+
+/// What a run reads. piped: stdin is a pipe that carries this text, and the terminal the program asks on is a separate one it opens through DEVSITE_TTY, as `--ca -` opens /dev/tty; with no pipe and some keys, stdin is the terminal. keys: each sequence is typed once its prompt is out.
+struct Input {
+    var piped: String?
+    var keys: [(prompt: String, keys: String)] = []
+}
+
+/// The terminal a run's keys are typed on, and the side the program holds: its stdin, or, with a pipe on stdin, the terminal DEVSITE_TTY names.
+private struct TestTerminal {
+    var typed: Int32 = -1
+    var programSide: Int32 = -1
+
+    init(_ input: Input) {
+        if !input.keys.isEmpty || input.piped != nil {
+            openpty(&typed, &programSide, nil, nil, nil)
         }
     }
-    try? process.run()
+
+    func close(piped: Bool) {
+        if typed >= 0 {
+            Darwin.close(typed)
+        }
+        if piped, programSide >= 0 {
+            Darwin.close(programSide)
+        }
+    }
+}
+
+/// Types each key sequence once its prompt is out on the program's stdout; the stdout read so far.
+private func typeKeys(_ keys: [(prompt: String, keys: String)], _ out: Pipe, _ terminal: Int32) -> Data {
     var stdout = Data()
-    if let keys {
-        while String(bytes: stdout, encoding: .utf8)?.contains("Apply these changes?") != true {
+    var seen = 0
+    for (prompt, sequence) in keys {
+        let needle = Data(prompt.utf8)
+        while true {
+            if let found = stdout.range(of: needle, in: seen ..< stdout.count) {
+                seen = found.upperBound
+                break
+            }
             let chunk = out.fileHandleForReading.availableData
             if chunk.isEmpty {
                 break
             }
             stdout.append(chunk)
         }
-        let typed = Array(keys.utf8)
-        _ = Darwin.write(terminal, typed, typed.count)
+        let bytes = Array(sequence.utf8)
+        _ = Darwin.write(terminal, bytes, bytes.count)
     }
+    return stdout
+}
+
+/// Runs the built program, with no calls. Each key sequence is typed once its prompt is out, as a person types it: the program's raw mode is on by then.
+func runProgram(_ args: [String], env: [String: String], cwd: String, input: Input) -> Run {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: devsiteProgram)
+    process.arguments = args
+    process.currentDirectoryURL = URL(fileURLWithPath: cwd)
+    let out = Pipe(), err = Pipe()
+    process.standardOutput = out
+    process.standardError = err
+    let terminal = TestTerminal(input)
+    defer { terminal.close(piped: input.piped != nil) }
+    var environment = env
+    let stdinPipe = input.piped.map { _ in Pipe() }
+    if let stdinPipe {
+        process.standardInput = stdinPipe
+        if environment["DEVSITE_TTY"] == nil, let name = ttyname(terminal.programSide) {
+            environment["DEVSITE_TTY"] = String(cString: name)
+        }
+    } else {
+        process.standardInput = terminal.programSide >= 0
+            ? FileHandle(fileDescriptor: terminal.programSide, closeOnDealloc: true) : FileHandle.nullDevice
+    }
+    process.environment = environment
+    try? process.run()
+    if let stdinPipe, let piped = input.piped {
+        try? stdinPipe.fileHandleForWriting.write(contentsOf: Data(piped.utf8))
+        try? stdinPipe.fileHandleForWriting.close()
+    }
+    var stdout = typeKeys(input.keys, out, terminal.typed)
     stdout.append(out.fileHandleForReading.readDataToEndOfFile())
     let stderr = err.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()

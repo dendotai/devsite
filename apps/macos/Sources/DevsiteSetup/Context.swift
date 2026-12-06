@@ -134,8 +134,13 @@ extension Context {
         exec(program, args, seconds: nil, extraEnv: extraEnv)
     }
 
+    /// input: written to the program's stdin, so a secret never shows in the process list as an argument would.
+    func exec(_ program: String, _ args: [String], input: String) -> CommandResult {
+        exec(program, args, seconds: nil, extraEnv: [:], input: Data(input.utf8))
+    }
+
     private func exec(
-        _ program: String, _ args: [String], seconds: Double?, extraEnv: [String: String],
+        _ program: String, _ args: [String], seconds: Double?, extraEnv: [String: String], input: Data? = nil,
     ) -> CommandResult {
         guard let path = programPath(program) else {
             return CommandResult(status: 1, out: "", raw: "", missing: true)
@@ -148,9 +153,16 @@ extension Context {
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        let stdin = input.map { _ in Pipe() }
+        process.standardInput = stdin ?? FileHandle.nullDevice
         do { try process.run() } catch {
             return CommandResult(status: 1, out: "", raw: "", missing: true)
+        }
+        if let stdin, let input {
+            // A program that exits before it reads gives EPIPE, which the throwing write reports, once SIGPIPE is ignored.
+            signal(SIGPIPE, SIG_IGN)
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+            try? stdin.fileHandleForWriting.close()
         }
         let limit = DispatchWorkItem { process.terminate() }
         if let seconds {

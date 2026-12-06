@@ -14,25 +14,25 @@ private let otherLayoutAnswers: [String: Bool] = [
 private let pressYOrN = "Press y or n."
 private let switchLayout = "Press y or n. A non-Latin layout types another letter, so switch to a Latin layout."
 
-/// Reads keys from stdin, which must be a terminal; the default shows as `[Y/n]` or `[y/N]`.
-func confirm(_ question: String, defaultYes: Bool) -> Bool {
+/// Reads keys from `terminal`; the default shows as `[Y/n]` or `[y/N]`.
+func confirm(_ question: String, defaultYes: Bool, terminal: Int32) -> Bool {
     let prompt = "\(question) \(defaultYes ? "[Y/n]" : "[y/N]") "
     var saved = termios()
-    tcgetattr(STDIN_FILENO, &saved)
+    tcgetattr(terminal, &saved)
     var raw = saved
     raw.c_lflag &= ~tcflag_t(ICANON | ECHO | ISIG)
     // Raw mode first: the terminal echoes a key typed between the two calls, and the answer would print it again.
-    tcsetattr(STDIN_FILENO, TCSANOW, &raw)
-    defer { tcsetattr(STDIN_FILENO, TCSANOW, &saved) }
+    tcsetattr(terminal, TCSANOW, &raw)
+    defer { tcsetattr(terminal, TCSANOW, &saved) }
     let out = FileHandle.standardOutput
     out.write(Data(prompt.utf8))
     while true {
         let answer: Bool
-        switch readKey() {
+        switch readKey(terminal) {
         case nil, "\r", "\n":
             answer = defaultYes
         case "\u{03}":
-            tcsetattr(STDIN_FILENO, TCSANOW, &saved)
+            tcsetattr(terminal, TCSANOW, &saved)
             out.write(Data("\n".utf8))
             kill(getpid(), SIGINT)
             return false
@@ -41,7 +41,7 @@ func confirm(_ question: String, defaultYes: Bool) -> Bool {
         case "n", "N":
             answer = false
         case "\u{1B}":
-            dropEscapeSequence(raw)
+            dropEscapeSequence(raw, terminal)
             continue
         case let .some(key) where otherLayoutAnswers[key] != nil:
             answer = otherLayoutAnswers[key] ?? defaultYes
@@ -55,11 +55,11 @@ func confirm(_ question: String, defaultYes: Bool) -> Bool {
 }
 
 /// One key as the text it types; nil at the end of the input.
-private func readKey() -> String? {
+private func readKey(_ terminal: Int32) -> String? {
     var bytes: [UInt8] = []
     while true {
         var byte: UInt8 = 0
-        guard read(STDIN_FILENO, &byte, 1) == 1 else { return nil }
+        guard read(terminal, &byte, 1) == 1 else { return nil }
         bytes.append(byte)
         if let key = String(bytes: bytes, encoding: .utf8) {
             return key
@@ -72,15 +72,15 @@ private func readKey() -> String? {
 }
 
 /// An escape sequence (an arrow key, a function key) is one key, not letters: the rest of it, which follows at once, is dropped.
-private func dropEscapeSequence(_ raw: termios) {
+private func dropEscapeSequence(_ raw: termios, _ terminal: Int32) {
     var wait = raw
     wait.c_cc.16 = 0 // VMIN
     wait.c_cc.17 = 1 // VTIME, in tenths of a second
-    tcsetattr(STDIN_FILENO, TCSANOW, &wait)
+    tcsetattr(terminal, TCSANOW, &wait)
     var rest = [UInt8](repeating: 0, count: 8)
-    _ = read(STDIN_FILENO, &rest, rest.count)
+    _ = read(terminal, &rest, rest.count)
     var back = raw
-    tcsetattr(STDIN_FILENO, TCSANOW, &back)
+    tcsetattr(terminal, TCSANOW, &back)
 }
 
 /// A letter outside Latin comes from another layout, so the hint names the layout.
@@ -92,4 +92,54 @@ private func isOtherLayoutLetter(_ key: String) -> Bool {
 /// The question needs a terminal on stdin: a pipe has no key to press.
 func stdinIsTerminal() -> Bool {
     isatty(STDIN_FILENO) == 1
+}
+
+/// A line typed with nothing shown, as a password prompt reads it; nil for Ctrl-C or the end of the input.
+func readHidden(_ question: String, terminal: Int32) -> String? {
+    var saved = termios()
+    tcgetattr(terminal, &saved)
+    var raw = saved
+    raw.c_lflag &= ~tcflag_t(ICANON | ECHO | ISIG)
+    tcsetattr(terminal, TCSANOW, &raw)
+    defer { tcsetattr(terminal, TCSANOW, &saved) }
+    let out = FileHandle.standardOutput
+    out.write(Data(question.utf8))
+    defer { out.write(Data("\n".utf8)) }
+    var line = ""
+    while true {
+        switch readKey(terminal) {
+        case nil, "\u{03}":
+            return nil
+        case "\r", "\n":
+            return line.trimmingCharacters(in: .whitespaces)
+        case "\u{7F}", "\u{08}":
+            if !line.isEmpty {
+                line.removeLast()
+            }
+        case let .some(key):
+            line += key
+        }
+    }
+}
+
+extension Context {
+    /// The terminal the setup asks on: stdin, or, when stdin was a pipe a flag read (`--ca -`), the process's controlling terminal. DEVSITE_TTY names a test's terminal. nil when there is none.
+    func askTerminal(stdinPiped: Bool) -> Int32? {
+        guard stdinPiped else { return stdinIsTerminal() ? STDIN_FILENO : nil }
+        let path = env["DEVSITE_TTY"].flatMap { $0.isEmpty ? nil : $0 } ?? "/dev/tty"
+        let terminal = open(path, O_RDWR | O_NOCTTY)
+        guard terminal >= 0 else { return nil }
+        guard isatty(terminal) == 1 else {
+            close(terminal)
+            return nil
+        }
+        return terminal
+    }
+}
+
+/// Closes a terminal askTerminal opened; stdin stays open.
+func closeAskTerminal(_ terminal: Int32?) {
+    if let terminal, terminal != STDIN_FILENO {
+        close(terminal)
+    }
 }

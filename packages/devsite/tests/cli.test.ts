@@ -108,3 +108,14 @@ test("doctor with no devsite.app names init, and exits 1", () => {
   expect(r.stderr).toBe("devsite.app is not installed. Run `bunx devsite init`.\n");
   expect(r.status).toBe(1);
 });
+
+test("ca export runs devsite.app's ca export, with its exit code", () => {
+  const app = standInApp();
+  const r = spawnSync("bun", [CLI, "ca", "export"], {
+    encoding: "utf8",
+    input: "",
+    env: { ...process.env, DEVSITE_SYSTEM_ROOT: app.root },
+  });
+  expect(readFileSync(app.heard, "utf8")).toBe("ca export\n");
+  expect(r.status).toBe(3);
+});

@@ -2,23 +2,24 @@
 import Foundation
 import Security
 
-/// The names packages/devsite/src/keychain.ts reads through `security`.
-private let service = "devsite"
-private let account = "tailscale-oauth-client-secret"
+/// The Keychain item's service and account, which the setup and packages/devsite/src/keychain.ts also read through `security`.
+public let secretService = "devsite"
+/// As above.
+public let secretAccount = "tailscale-oauth-client-secret"
 private let label = "devsite: Tailscale OAuth client secret (dns scope) for the split DNS route"
-/// `init` and `doctor` read this comment through `security`, which shows an item's attributes with no prompt, to tell an item stored this way from one stored before #180.
+/// The setup and `doctor` read this comment through `security`, which shows an item's attributes with no prompt, to tell an item stored this way from one stored before #180.
 private let comment = "Only devsite.app reads this secret with no prompt."
 
 private func item() -> [String: Any] {
     [
         kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: service,
-        kSecAttrAccount as String: account,
+        kSecAttrService as String: secretService,
+        kSecAttrAccount as String: secretAccount,
     ]
 }
 
 public enum StoreError: Error {
-    /// The item was stored by another program, which this binary may not delete (errSecInvalidOwnerEdit); `init` deletes it through `security` first.
+    /// The item was stored by another program, which this binary may not delete (errSecInvalidOwnerEdit); the setup deletes it through `security` first.
     case notOwner
     case status(OSStatus)
 }
@@ -41,7 +42,7 @@ public func storeSecret(_ secret: String) throws(StoreError) {
 /// The node's read. DEVSITE_SECURITY names a stand-in for the Keychain in tests. nil when the Keychain holds no secret, is locked, or holds an item stored before #180, which trusts only `security`.
 func readSecret(env: [String: String]) async -> String? {
     if let program = env["DEVSITE_SECURITY"], !program.isEmpty {
-        let args = ["find-generic-password", "-s", service, "-a", account, "-w"]
+        let args = ["find-generic-password", "-s", secretService, "-a", secretAccount, "-w"]
         let secret = await run(program, args, env: env, seconds: 3)?.trimmingCharacters(in: .whitespacesAndNewlines)
         return secret?.isEmpty == false ? secret : nil
     }

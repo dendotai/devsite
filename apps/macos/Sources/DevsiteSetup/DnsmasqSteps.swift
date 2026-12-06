@@ -1,0 +1,208 @@
+// The setup's dnsmasq steps (ADR 0003): Homebrew's dnsmasq, devsite's config, watcher, and LaunchDaemon, written root-owned and loaded in the one sudo call. A dnsmasq the user runs is never changed.
+import Foundation
+
+let dnsmasqLabel = "ai.den.devsite.dnsmasq"
+
+func renderDnsmasqConf(_ ip: String) -> String {
+    """
+    # devsite's dnsmasq (ADR 0003): answers .internal with this machine's Tailscale IP, on that IP only.
+    # `devsite init` rewrites this file when the Tailscale IP changes.
+    listen-address=\(ip)
+    bind-interfaces
+    no-resolv
+    no-hosts
+    no-poll
+    pid-file=
+    address=/internal/\(ip)
+
+    """
+}
+
+// swiftlint:disable line_length
+/// The watcher starts a dnsmasq that exited only on the next settled change, so a failing dnsmasq never loops. zsh, because macOS's bash 3.2 takes no fractional read timeout. `tailscale down` removes the address from the interface, though `tailscale ip -4` still reports it, so the ifconfig test agrees with doctor's BackendState read; the reason sits here, not in the script, so a change to it does not rewrite the installed watcher.
+func renderDnsmasqWatcher() -> String {
+    #"""
+    #!/bin/zsh -f
+    # devsite's dnsmasq watcher (ADR 0003): runs dnsmasq while this machine has a Tailscale IP. `devsite init` writes this file.
+    # Usage: dnsmasq-watcher.zsh <dnsmasq binary> <dnsmasq config>
+    zmodload zsh/parameter
+    dnsmasq=$1 conf=$2
+    # Seconds with no notification before the watcher acts: one change sends a burst of them. DEVSITE_WATCHER_SETTLE is for tests.
+    settle=${DEVSITE_WATCHER_SETTLE:-0.5}
+    child= notifier=
+    trap 'stop; [[ -n $notifier ]] && kill $notifier 2>/dev/null; exit 0' TERM INT
+
+    # Tailscale's IP is in 100.64.0.0/10; its utun interface name differs per machine.
+    tailscale_up() {
+      ifconfig | grep -Eq '^[[:space:]]+inet 100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.'
+    }
+
+    # zsh's job table drops dnsmasq once it exits, so a reused PID never reads as dnsmasq.
+    running() { [[ -n $child && " ${(v)jobstates} " == *":$child="* ]] }
+
+    stop() {
+      running && { kill $child; wait $child }
+      child=
+    }
+
+    apply() {
+      if tailscale_up; then
+        running || { $dnsmasq --keep-in-foreground --conf-file=$conf & child=$! }
+      else
+        stop
+      fi
+    }
+
+    # A coprocess keeps scutil's stdin open, so it watches until the watcher stops it.
+    coproc scutil
+    notifier=$!
+    print -p 'n.add State:/Network/Global/IPv4'
+    print -p 'n.add State:/Network/Interface/[^/]+/IPv4 pattern'
+    print -p 'n.watch'
+    apply
+    # Any line from scutil is a notification; the state is read after the burst ends.
+    while read -p -r _; do
+      while read -p -r -t $settle _; do :; done
+      apply
+    done
+    # scutil ended with no SIGTERM: a non-zero exit makes launchd start the watcher again.
+    stop
+    exit 1
+
+    """#
+}
+
+// swiftlint:enable line_length
+
+private func xmlEscaped(_ text: String) -> String {
+    text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+}
+
+/// KeepAlive starts the watcher again only after a non-zero exit, which it gives when scutil ends; a SIGTERM exits 0, so a bootout stays stopped. launchd waits at least 10 s between starts.
+func renderDnsmasqPlist(binary: String, conf: String, watcher: String) -> String {
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+    \t<key>Label</key>
+    \t<string>\(dnsmasqLabel)</string>
+    \t<key>ProgramArguments</key>
+    \t<array>
+    \t\t<string>/bin/zsh</string>
+    \t\t<string>-f</string>
+    \t\t<string>\(xmlEscaped(watcher))</string>
+    \t\t<string>\(xmlEscaped(binary))</string>
+    \t\t<string>\(xmlEscaped(conf))</string>
+    \t</array>
+    \t<key>RunAtLoad</key>
+    \t<true/>
+    \t<key>KeepAlive</key>
+    \t<dict>
+    \t\t<key>SuccessfulExit</key>
+    \t\t<false/>
+    \t</dict>
+    </dict>
+    </plist>
+
+    """
+}
+
+/// The setup's dnsmasq work: the steps, and the files they write, which the plan names and --dry-run diffs.
+struct DnsmasqPlan {
+    let steps: [Step]
+    let changes: [FileChange]
+}
+
+/// launchctl bootout returns before launchd has removed the job, and a bootstrap right after fails with "5: Input/output error", so the shell waits until the job is gone.
+private let unloadTries = 50
+
+private func waitUntilUnloaded() -> RootCommand {
+    let script = """
+    i=0; while launchctl print system/\(dnsmasqLabel) >/dev/null 2>&1; do i=$((i+1)); \
+    [ $i -ge \(unloadTries) ] && exit 1; sleep 0.1; done
+    """
+    return RootCommand(
+        ["sh", "-c", script], shown: "wait up to \(unloadTries / 10) s until launchd drops devsite's dnsmasq",
+    )
+}
+
+extension Context {
+    /// `launchctl print` reads the system domain without root: exit 0 loaded, 113 not.
+    private var dnsmasqLoaded: Bool {
+        exec("launchctl", ["print", "system/\(dnsmasqLabel)"]).status == 0
+    }
+
+    /// devsite's files that differ from what the setup writes. They sit outside the Caddy directory, so their diff labels are absolute paths.
+    private func dnsmasqChanges(_ dnsmasq: Dnsmasq) -> [FileChange] {
+        let paths = dnsmasq.paths
+        let plist = renderDnsmasqPlist(binary: dnsmasq.binary ?? "dnsmasq", conf: paths.conf, watcher: paths.watcher)
+        let wanted = [
+            (paths.conf, "devsite's dnsmasq config", renderDnsmasqConf(dnsmasq.ip)),
+            (paths.watcher, "devsite's dnsmasq watcher", renderDnsmasqWatcher()),
+            (paths.plist, "devsite's dnsmasq LaunchDaemon", plist),
+        ]
+        return wanted.filter { readText($0.0) != $0.2 }
+            .map { FileChange(rel: $0.0, abs: $0.0, next: $0.2, generated: $0.1) }
+    }
+
+    /// Loads the LaunchDaemon, or restarts dnsmasq so it rereads its config; a changed LaunchDaemon is unloaded first.
+    private func launchdCommands(_ paths: DnsmasqPaths, plistChanged: Bool) -> [RootCommand] {
+        let loaded = dnsmasqLoaded
+        var commands: [RootCommand] = []
+        if loaded, plistChanged {
+            commands += [RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]), waitUntilUnloaded()]
+        }
+        if !loaded || plistChanged {
+            commands.append(RootCommand(["launchctl", "bootstrap", "system", paths.plist]))
+        } else {
+            commands.append(RootCommand(["launchctl", "kickstart", "-k", "system/\(dnsmasqLabel)"]))
+        }
+        return commands
+    }
+
+    /// One root step: write devsite's files when they differ, then load or restart dnsmasq. dnsmasq runs as root and reads its config as root, so both files are root-owned: a config the user could write would let any process of the user's run code as root.
+    func planDnsmasq(_ dnsmasq: Dnsmasq, _ temps: TempFiles) -> DnsmasqPlan {
+        let paths = dnsmasq.paths
+        let changes = dnsmasqChanges(dnsmasq)
+        let dir = (paths.conf as NSString).deletingLastPathComponent
+        let owner = ["-m", "644", "-o", "root", "-g", "wheel"]
+        let writes = changes.isEmpty ? [] : [RootCommand(["install", "-d", "-m", "755", dir])]
+            + changes.map { RootCommand(["install"] + owner + [temps.write($0.next), $0.abs]) }
+        let launchd = launchdCommands(paths, plistChanged: changes.contains { $0.abs == paths.plist })
+        let runs = """
+        devsite's LaunchDaemon \(paths.plist) runs dnsmasq as root with \(paths.conf) while this machine has a \
+        Tailscale IP: it listens on \(dnsmasq.ip) only and answers .internal with \(dnsmasq.ip)
+        """
+        var details = [runs]
+        if let stale = dnsmasq.staleIp {
+            details
+                .append(
+                    "the Tailscale IP changed from \(stale); dnsmasq rereads it only on a restart, so sudo runs again",
+                )
+        }
+        var steps: [Step] = []
+        if let formula = dnsmasq.binary, !exists(formula) {
+            steps.append(Step(text: "install dnsmasq with Homebrew", repair: nil, action: .run {
+                guard runInTerminal("brew", ["install", "dnsmasq"]) == 0 else {
+                    throw StepFailure("`brew install dnsmasq` failed")
+                }
+            }))
+        }
+        steps.append(Step(
+            text: "\(changes.isEmpty ? "restart" : "run") devsite's dnsmasq on \(dnsmasq.ip)", details: details,
+            repair: .runDnsmasq, action: .root(writes + launchd),
+        ))
+        return DnsmasqPlan(steps: steps, changes: changes)
+    }
+
+    /// launchd returns before dnsmasq binds, and the checks after the run ask it. DEVSITE_DNSMASQ_WAIT_MS shortens the wait in tests.
+    func waitForDnsmasq(_ ip: String) async {
+        let wait = env["DEVSITE_DNSMASQ_WAIT_MS"].flatMap(Double.init).map { $0 / 1000 } ?? 3
+        let deadline = Date().addingTimeInterval(wait)
+        while digAnswer(ip) != ip, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+}

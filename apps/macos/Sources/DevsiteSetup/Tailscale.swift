@@ -8,7 +8,7 @@ private let secretLabel = """
 the login Keychain holds the Tailscale OAuth client secret, so the devsite node can write the split DNS route
 """
 
-let secretItem = "login Keychain, service devsite, account tailscale-oauth-client-secret"
+let secretItem = "login Keychain, service \(secretService), account \(secretAccount)"
 /// The comment devsite.app's node gives the item it stores (apps/macos/Sources/DevsiteNode/Keychain.swift); an item with no such comment was stored before #180, through `security`, which it trusts.
 private let secretComment = "Only devsite.app reads this secret with no prompt."
 
@@ -132,7 +132,7 @@ extension Context {
     /// `security` with no -w prints the item's attributes and never the password, so this check keeps the secret out of the output and shows no prompt.
     func secretState() -> SecretState {
         let found = exec(
-            "security", ["find-generic-password", "-s", "devsite", "-a", "tailscale-oauth-client-secret"],
+            "security", ["find-generic-password"] + secretArgs,
         )
         guard found.status == 0 else { return .missing }
         return found.out.contains("\"icmt\"<blob>=\"\(secretComment)\"") ? .devsiteApp : .anyProgram
