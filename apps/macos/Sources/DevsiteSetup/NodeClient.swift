@@ -80,13 +80,20 @@ private struct Lossy<Value: Decodable>: Decodable {
 enum NodeAnswer {
     case answered(NodeStatus)
     case failed(why: String)
+
+    var isAnswered: Bool {
+        if case .answered = self {
+            return true
+        }
+        return false
+    }
 }
 
 let nodeAddress = "127.0.0.1:\(nodePort)"
 
 extension Context {
     /// DEVSITE_NODE points the client at a test's node.
-    private var nodeUrl: String {
+    var nodeUrl: String {
         env["DEVSITE_NODE"] ?? "http://\(nodeAddress)"
     }
 
