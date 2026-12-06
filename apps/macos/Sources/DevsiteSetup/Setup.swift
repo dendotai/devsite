@@ -1,5 +1,4 @@
 // `devsite setup`: runs the checks `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
-import Foundation
 
 struct SetupOptions {
     var dryRun = false
