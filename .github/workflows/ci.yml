@@ -122,3 +122,21 @@ jobs:
           env -u GITHUB_ACTIONS bunx semantic-release@26.0.1 --dry-run --branches "$GITHUB_HEAD_REF" --plugins @semantic-release/commit-analyzer,@semantic-release/release-notes-generator,@semantic-release/github
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # An open issue labelled blocks-release leaves `dev` in a state that must not reach `main` (a change spread over several PRs), so a PR into main fails here, naming each one, until those issues close.
+  release-blockers:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    steps:
+      - run: |
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label blocks-release --state open --json number,title --jq '.[] | "#\(.number) \(.title)"')
+          if [ -n "$open" ]; then
+            echo "These open issues hold back the release; each one's PR closes it:"
+            echo "$open"
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
