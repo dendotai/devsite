@@ -28,7 +28,3 @@ export const CYAN = 36;
 
 // A command a root step runs inside the run's one sudo call; shown, when set, prints in place of `sudo …`, for a command whose shell text tells the user nothing.
 export type RootCommand = string[] & { shown?: string };
-
-// Text inside a plist's <string>.
-export const xml = (s: string) =>
-  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

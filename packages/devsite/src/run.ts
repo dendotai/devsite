@@ -3,7 +3,6 @@
 // run() is three named steps: parse (argv → values/positionals, strict per command), resolve (a COMMANDS table lookup and nothing else), then the command's handler. Commands are data: one COMMANDS row per command carries its help lines, its flags, and its handler, and USAGE is generated from the table — help text and the parser cannot drift apart. Command-like global flags (--help, --version) map to their command through GLOBAL_FLAGS' `command` field — adding one adds a table entry, never a branch. parseArgs is strict, scoped per command: an unknown flag (--dyr-run), or a command flag outside its command (--dry-run with no init), fails with usage instead of silently reaching the privileged bootstrap.
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
-import { caExport } from "./commands/ca";
 import { init } from "./commands/init";
 import { uninstall } from "./commands/uninstall";
 import { type CliContext, processContext } from "./context";
@@ -105,7 +104,7 @@ const COMMANDS: Record<string, Command> = {
       "Writes no file; `devsite init --ca -` on another machine reads the output.",
     ],
     flags: {},
-    run: (_values, ctx) => caExport(ctx),
+    run: async (_values, ctx) => runAppCommand(["ca", "export"], ctx),
   },
   help: {
     summary: ["Print this help."],

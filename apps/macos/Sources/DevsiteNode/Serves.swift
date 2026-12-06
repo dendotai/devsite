@@ -2,7 +2,7 @@
 import Foundation
 import NIOCore
 
-/// The name dnsmasq answers with this machine's own IP, as `doctor` asks it (src/dnsmasq.ts).
+/// The name dnsmasq answers with this machine's own IP, as `doctor` asks it (Sources/DevsiteSetup/Dnsmasq.swift).
 private let probeName = "devsite-check.internal"
 private let dnsSeconds = 0.5
 private let caddySeconds = 0.5

@@ -144,8 +144,11 @@ final class Machine {
         )
         write(text.replacingOccurrences(of: "STORAGE", with: storage), to: caddyfile)
         writeDevsiteFiles()
+        // Also in the storage Caddy uses with no storage line (Sources/DevsiteSetup/Storage.swift), so a machine of any install has a CA.
         if let root {
-            write(root, to: "\(storage)/pki/authorities/local/root.crt")
+            for storageRoot in [storage, "\(prefix)/var/lib/caddy", "\(home)/Library/Application Support/Caddy"] {
+                write(root, to: "\(storageRoot)/pki/authorities/local/root.crt")
+            }
         }
         write(json(["name": "web", "devSite": ["name": "web"]]), to: "\(repo)/apps/web/package.json")
         write("", to: nodeProgram)
@@ -355,15 +358,20 @@ final class Machine {
     }
 
     private func run(_ args: [String], cwd: String) -> Run {
-        run(args, cwd: cwd, keys: nil)
+        run(args, cwd: cwd, input: Input())
     }
 
     /// Runs with a terminal as stdin, as in a person's shell, and types keys there once the program asks "Apply these changes?".
     func run(_ args: [String], typing keys: String) -> Run {
-        run(args, cwd: repo, keys: keys)
+        run(args, cwd: repo, input: Input(keys: [(applyPrompt, keys)]))
     }
 
-    private func run(_ args: [String], cwd: String, keys: String?) -> Run {
+    /// Runs with `input`: stdin a pipe that carries its text, or a terminal; each key sequence is typed once the program prints its prompt.
+    func run(_ args: [String], input: Input) -> Run {
+        run(args, cwd: repo, input: input)
+    }
+
+    private func run(_ args: [String], cwd: String, input: Input) -> Run {
         try? FileManager.default.removeItem(atPath: callLog)
         let environment = [
             "PATH": bin,
@@ -374,7 +382,7 @@ final class Machine {
             "DEVSITE_NODE": closedUrl,
             "TMPDIR": "\(dir)/",
         ].merging(env) { $1 }
-        let ran = runProgram(args, env: environment, cwd: cwd, keys: keys)
+        let ran = runProgram(args, env: environment, cwd: cwd, input: input)
         let calls = (try? String(contentsOfFile: callLog, encoding: .utf8)) ?? ""
         let result = Run(
             status: ran.status,
@@ -382,7 +390,7 @@ final class Machine {
             stderr: ran.stderr,
             calls: calls.split(separator: "\n").map(String.init),
         )
-        recordScenario(args, keys: keys, result)
+        recordScenario(args, input: input, result)
         return result
     }
 }

@@ -25,11 +25,9 @@ const IMPORT_RE = /^import devsite\.d\/\*\.caddy(?:[ \t]+#.*)?$/m;
 const SUDO_NOTE = {
   init: "it calls sudo itself for the steps that need it",
   uninstall: "it calls sudo itself for the steps that need it",
-  "ca export": "it never needs sudo",
 };
 
 // init: as root, `brew services` would install a root service for a Caddy that runs as the user by default (ADR 0002), and every write would be root-owned; a root Caddy the user chose gets sudo for its own steps.
-// ca export, as root, reads root's own Caddy storage when the Caddyfile has no `storage` line, and prints a root no device trusts.
 export function refuseRoot(command: keyof typeof SUDO_NOTE, ctx: CliContext): boolean {
   // DEVSITE_UID lets tests take the root path without being root.
   if (userId(ctx) !== 0) return false;

@@ -52,7 +52,7 @@ extension Context {
     }
 
     /// What answers on the Tailscale IP: an A record, the status of a reply with none (NXDOMAIN, REFUSED), or nil when no server replies.
-    private func digAnswer(_ ip: String) -> String? {
+    func digAnswer(_ ip: String) -> String? {
         let dig = exec("dig", ["@\(ip)", "+time=1", "+tries=1", probeName, "A"])
         if let address = dig.out.firstMatch(of: /^\S+\s+\d+\s+IN\s+A\s+(\S+)$/.anchorsMatchLineEndings())?.1 {
             return String(address)

@@ -1,17 +1,13 @@
-// The Tailscale OAuth client secret (`dns` scope) that lets the node write the split DNS route (#110). The working copy is a generic password in the login Keychain, where the node reads it with no one present; the user keeps a copy in their secret store.
-// devsite.app's node binary stores it (#180), so the item trusts the node alone and any other program, `security` included, gets a prompt for it.
+// The Tailscale OAuth client secret (`dns` scope) that lets the node write the split DNS route (#110), as `uninstall` reads and deletes it. The working copy is a generic password in the login Keychain, where the node reads it with no one present; the user keeps a copy in their secret store.
+// devsite.app stores it (#180, apps/macos/Sources/DevsiteSetup/SecretSteps.swift), so the item trusts devsite.app alone and any other program, `security` included, gets a prompt for it.
 import type { CliContext } from "./context";
-import { appNode } from "./devsite-app";
 import { exec } from "./io";
 
 const KEYCHAIN_SERVICE = "devsite";
 const KEYCHAIN_ACCOUNT = "tailscale-oauth-client-secret";
 export const SECRET_ITEM_DESCRIPTION = `login Keychain, service ${KEYCHAIN_SERVICE}, account ${KEYCHAIN_ACCOUNT}`;
-// The comment the node gives the item it stores (apps/macos/Sources/DevsiteNode/Keychain.swift); an item with no such comment was stored before #180, through `security`, which it trusts.
+// The comment devsite.app gives the item it stores (apps/macos/Sources/DevsiteNode/Keychain.swift); an item with no such comment was stored before #180, through `security`, which it trusts.
 export const SECRET_COMMENT = "Only devsite.app reads this secret with no prompt.";
-
-// Tailscale prints an OAuth client secret as `tskey-client-<client ID>-<secret>`.
-export const SECRET_RE = /^tskey-client-[A-Za-z0-9]+-[A-Za-z0-9]+$/;
 
 const SECURITY = "security";
 
@@ -27,36 +23,6 @@ export function secretState(ctx: CliContext): SecretState {
 }
 
 export const hasSecret = (ctx: CliContext) => secretState(ctx) !== "none";
-
-// The node binary reads the secret from stdin, so it never shows in the process list as an argument would. The binary cannot replace an item that `security` stored, and `security` deletes either kind with no prompt, so the old item goes first. When the binary fails, `security` stores the secret the old way, so the user keeps it.
-export function storeSecret(secret: string, ctx: CliContext): boolean {
-  deleteSecret(ctx);
-  const r = ctx.runCommand(appNode(ctx), ["store-secret"], { capture: true, input: `${secret}\n` });
-  if (r.status === 0 && !r.error && secretState(ctx) === "devsite-app") return true;
-  deleteSecret(ctx);
-  storeWithSecurity(secret, ctx);
-  return false;
-}
-
-// `security -i` reads its command from stdin, so the secret stays out of the process list.
-function storeWithSecurity(secret: string, ctx: CliContext) {
-  const line = [
-    "add-generic-password",
-    "-s",
-    KEYCHAIN_SERVICE,
-    "-a",
-    KEYCHAIN_ACCOUNT,
-    "-w",
-    secret,
-  ];
-  ctx.runCommand(SECURITY, ["-i"], { capture: true, input: `${line.join(" ")}\n` });
-}
-
-// Moves a secret stored before #180 to an item only devsite.app reads. `security` reads the old item with no prompt, because the item trusts it.
-export function limitSecret(ctx: CliContext): boolean {
-  const secret = readSecret(ctx);
-  return secret !== null && storeSecret(secret, ctx);
-}
 
 const READ_ARGS = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"];
 

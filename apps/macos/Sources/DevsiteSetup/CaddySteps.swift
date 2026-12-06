@@ -195,9 +195,9 @@ extension Context {
         "\(manualNote("caddy.run")), so init does not \(action) it"
     }
 
-    /// The steps in the order they run, before sortSteps: the user's steps, the root steps, then the steps a setting hands to the user.
-    func caddySteps(
-        _ plan: CaddyPlan, _ install: KnownInstall, _ settings: Settings, _ repairs: Set<Repair>, temps: TempFiles,
+    /// The steps before the config reaches Caddy: the install, and the write of devsite's files. The setup's other steps for Caddy (the import of `--ca -`'s root) go between these and the load.
+    func caddyWriteSteps(
+        _ plan: CaddyPlan, _ install: KnownInstall, _ repairs: Set<Repair>, temps: TempFiles,
     ) -> [Step] {
         var steps: [Step] = []
         if repairs.contains(.install) {
@@ -208,10 +208,16 @@ extension Context {
         if !plan.changes.isEmpty {
             steps.append(writeStep(plan, install, temps))
         }
+        return steps
+    }
+
+    /// The steps that bring the config into Caddy: the start, or the load, and the admin API requests. manual: the caddy.run setting hands the start and the load to the user.
+    func caddyLoadSteps(_ plan: CaddyPlan, _ install: KnownInstall, _ repairs: Set<Repair>, manual: Bool) -> [Step] {
+        var steps: [Step] = []
         if repairs.contains(.start) {
-            steps.append(startStep(install, manual: settings.caddyRunManual))
+            steps.append(startStep(install, manual: manual))
         } else if let userFile = plan.userFile, loadsConfig(plan, repairs) {
-            steps.append(loadStep(plan, reloadCommand(install, userFile), install, manual: settings.caddyRunManual))
+            steps.append(loadStep(plan, reloadCommand(install, userFile), install, manual: manual))
         }
         if !plan.adminOps.isEmpty {
             steps.append(Step(

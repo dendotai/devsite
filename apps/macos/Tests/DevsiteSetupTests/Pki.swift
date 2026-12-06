@@ -5,6 +5,10 @@ struct Pki {
     let root: String
     let served: String
     let otherRoot: String
+    /// The roots' keys, and the chain Caddy serves once the other root is in its storage.
+    let rootKey: String
+    let otherKey: String
+    let otherServed: String
 
     static let shared = make()
 
@@ -17,6 +21,7 @@ struct Pki {
             openssl(
                 [
                     "req", "-x509", "-sha256", "-days", "2", "-subj", "/CN=\(commonName)",
+                    "-addext", "basicConstraints=critical,CA:true",
                     "-keyout", "\(name).key", "-out", "\(name).crt",
                 ] + curveKey, in: dir,
             )
@@ -37,10 +42,16 @@ struct Pki {
         root("other", "Other Root")
         signed("inter", "Test Intermediate", by: "root", isCA: true)
         signed("leaf", host, by: "inter", isCA: false)
-        func read(_ name: String) -> String {
-            (try? String(contentsOfFile: "\(dir)/\(name).crt", encoding: .utf8)) ?? ""
+        signed("otherInter", "Other Intermediate", by: "other", isCA: true)
+        signed("otherLeaf", host, by: "otherInter", isCA: false)
+        func read(_ name: String, _ ext: String = "crt") -> String {
+            (try? String(contentsOfFile: "\(dir)/\(name).\(ext)", encoding: .utf8)) ?? ""
         }
-        return Pki(root: read("root"), served: read("leaf") + read("inter"), otherRoot: read("other"))
+        return Pki(
+            root: read("root"), served: read("leaf") + read("inter"), otherRoot: read("other"),
+            rootKey: read("root", "key"), otherKey: read("other", "key"),
+            otherServed: read("otherLeaf") + read("otherInter"),
+        )
     }
 
     /// A named curve, as Caddy's keys use: macOS reads no key with explicit curve parameters, which LibreSSL writes by default.

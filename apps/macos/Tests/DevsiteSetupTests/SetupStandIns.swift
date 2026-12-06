@@ -1,0 +1,192 @@
+// The scratch machine's parts for the tests of the setup's dnsmasq, CA, and Tailscale secret steps: a sudo that runs its script, Tailscale and dig as the run changes them, devsite's dnsmasq files, and devsite.app's `store-secret`.
+@testable import DevsiteSetup
+import Foundation
+
+let tailscaleIp = "100.90.1.2"
+let oldTailscaleIp = "100.90.9.9"
+let otherTailscaleIp = "100.90.7.7"
+let testSecret = "tskey-client-k123CNTRL-abcdef0123456789"
+
+/// What Tailscale, dig, launchd, and macOS's resolver answer. dig and digAfter: what answers .internal on the Tailscale IP before the sudo call and after it, an address or a status, nil for no reply. route: the nameservers of the `internal` route, nil when `tailscale dns status` fails. loaded: launchd holds devsite's dnsmasq.
+struct DnsNet {
+    var backend = "Running"
+    var route: [String]? = [tailscaleIp]
+    var dig: String? = tailscaleIp
+    var digAfter: String?
+    var resolver: String? = tailscaleIp
+    var loaded = true
+    var devices = ""
+}
+
+extension Machine {
+    var dnsmasqConf: String {
+        "\(systemRoot)/Library/Application Support/devsite/dnsmasq.conf"
+    }
+
+    var dnsmasqWatcher: String {
+        "\(systemRoot)/Library/Application Support/devsite/dnsmasq-watcher.zsh"
+    }
+
+    var dnsmasqPlist: String {
+        "\(systemRoot)/Library/LaunchDaemons/ai.den.devsite.dnsmasq.plist"
+    }
+
+    var dnsmasqBinary: String {
+        "\(prefix)/opt/dnsmasq/sbin/dnsmasq"
+    }
+
+    /// The file a stand-in sudo touches before it runs its script.
+    var sudoRan: String {
+        "\(dir)/sudo-ran"
+    }
+
+    /// sudo runs its `sh -c` script with no password, so a test sees each root step's command run; `install` copies as `install -o root` would.
+    func sudoRunsScript() {
+        // /bin after the stand-ins, for the `sh -c` a root step runs.
+        fake("sudo", """
+        export PATH="$PATH:/bin"
+        /usr/bin/touch '\(sudoRan)'
+        printf '%s' "$5" > '\(dir)/sudo-script'
+        shift 3
+        exec /bin/sh "$@"
+        """)
+        fake("install", """
+        if [ "$1" = -d ]; then /bin/mkdir -p "$4"; else /bin/cp "$7" "$8"; fi
+        """)
+    }
+
+    /// Homebrew's dnsmasq formula is installed.
+    func dnsmasqInstalled() {
+        write("", to: dnsmasqBinary)
+    }
+
+    /// devsite's dnsmasq files as the setup writes them for `ip`.
+    func dnsmasqFiles(_ ip: String) {
+        dnsmasqFiles(ip, binary: dnsmasqBinary, watcher: true)
+    }
+
+    /// As above; binary: the dnsmasq the LaunchDaemon names; watcher: false leaves the watcher file out.
+    func dnsmasqFiles(_ ip: String, binary: String, watcher: Bool) {
+        write(renderDnsmasqConf(ip), to: dnsmasqConf)
+        if watcher {
+            write(renderDnsmasqWatcher(), to: dnsmasqWatcher)
+        }
+        write(
+            renderDnsmasqPlist(binary: binary, conf: dnsmasqConf, watcher: dnsmasqWatcher),
+            to: dnsmasqPlist,
+        )
+    }
+
+    /// `brew --prefix`, `brew services info` for a Caddy that runs under `brew services`, and `brew install`, which makes the formula's binary.
+    func brewInstalls() {
+        let caddy: [String: Any] = [
+            "name": "caddy", "pid": 701, "loaded": true, "log_path": "\(prefix)/var/log/caddy.log",
+        ]
+        let service = json([caddy])
+        fake("brew", """
+        case "$1" in
+        --prefix) echo '/opt/homebrew' ;;
+        services) [ "$2" = info ] && echo '\(service)'; true ;;
+        install) /bin/mkdir -p '\(prefix)/opt/'"$2"'/sbin' && /usr/bin/touch '\(prefix)/opt/'"$2"'/sbin/'"$2" ;;
+        esac
+        """)
+    }
+
+    func tailnet(_ net: DnsNet) {
+        let status = json(["BackendState": net.backend, "Self": ["TailscaleIPs": [tailscaleIp, "fd7a::1"]]])
+        let dns = net.route.map { route in
+            let lines = ["Split DNS Routes:"] + route.map { "  - internal                       -> \($0)" }
+                + ["  - ts.net.                        -> 199.247.155.53", "", "Search Domains:"]
+            return "/bin/cat <<'DNS'\n\(lines.joined(separator: "\n"))\nDNS"
+        } ?? "exit 1"
+        fake("tailscale", """
+        case "$1 $2" in
+        "status --json") echo '\(status)' ;;
+        "dns status") \(dns)
+          ;;
+        "status ") printf '\(net.devices)' ;;
+        esac
+        """)
+        fake("dig", """
+        answer=\(shellQuote(net.dig ?? ""))
+        [ -e '\(sudoRan)' ] && \(net.digAfter == nil ? ":" : "answer=\(shellQuote(net.digAfter ?? ""))")
+        [ -z "$answer" ] && { echo ';; connection timed out; no servers could be reached'; exit 9; }
+        case $answer in
+        [0-9]*) echo ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1'
+          printf 'devsite-check.internal.\\t0\\tIN\\tA\\t%s\\n' "$answer" ;;
+        *) echo ";; ->>HEADER<<- opcode: QUERY, status: $answer, id: 1" ;;
+        esac
+        """)
+        fake("dscacheutil", net.resolver.map { "printf 'name: x\\nip_address: \($0)\\n\\n'" } ?? "exit 0")
+        let loaded = "\(dir)/dnsmasq-loaded"
+        if net.loaded {
+            write("", to: loaded)
+        }
+        fake("launchctl", """
+        case "$1" in
+        print) [ -e '\(loaded)' ] || exit 113 ;;
+        bootstrap) /usr/bin/touch '\(loaded)' ;;
+        bootout) /bin/rm -f '\(loaded)' ;;
+        esac
+        """)
+    }
+
+    /// The script of the one sudo call, as the stand-in sudo saved it; empty with no sudo call in the run.
+    func sudoScripts(_ result: Run) -> [String] {
+        guard result.programs.contains("sudo") else { return [] }
+        return readText("\(dir)/sudo-script").map { [$0] } ?? []
+    }
+
+    /// The file devsite.app's stand-in `store-secret` writes the secret it reads from stdin to.
+    var storedSecret: String {
+        "\(dir)/stored-secret"
+    }
+
+    /// devsite.app's `store-secret` stores what it reads from stdin, and the login Keychain then shows devsite.app's comment. locked: it first answers that the login Keychain is locked, until `security unlock-keychain` runs. fails: it fails.
+    func keychain(_ state: StandInKeychain) {
+        let unlocked = "\(dir)/keychain-unlocked"
+        let oldItem = "\(dir)/old-secret"
+        if state.old {
+            write(testSecret, to: oldItem)
+        } else if state.secret {
+            write(testSecret, to: storedSecret)
+        }
+        // The node's program is what devsite.app's executable links to.
+        write("""
+        #!/bin/sh
+        printf '%s\\n' "store-secret $*" >> '\(callLog)'
+        \(state.fails ? "exit 1" : "")
+        \(state.locked ? "[ -e '\(unlocked)' ] || exit 3" : "")
+        [ -e '\(oldItem)' ] && exit 1
+        /bin/cat > '\(storedSecret)'
+        """, to: nodeProgram)
+        chmod(nodeProgram, 0o755)
+        fake("security", """
+        case "$1" in
+        find-generic-password)
+          if [ -s '\(storedSecret)' ]; then
+            [ "$6" = -w ] && { /bin/cat '\(storedSecret)'; exit 0; }
+            echo '    "icmt"<blob>="Only devsite.app reads this secret with no prompt."'
+          elif [ -e '\(oldItem)' ]; then
+            [ "$6" = -w ] && { echo '\(testSecret)'; exit 0; }
+            echo '    "svce"<blob>="devsite"'
+          else
+            exit 44
+          fi ;;
+        delete-generic-password) /bin/rm -f '\(storedSecret)' '\(oldItem)' ;;
+        unlock-keychain) \(state.stayLocked ? ":" : "/usr/bin/touch '\(unlocked)'") ;;
+        -i) /bin/cat > /dev/null ;;
+        esac
+        """)
+    }
+}
+
+/// The login Keychain and devsite.app's `store-secret`: secret, the Keychain holds a secret devsite.app stored; old, one stored before #180, which `store-secret` may not replace; locked, `store-secret` first answers that the Keychain is locked; fails, `store-secret` fails.
+struct StandInKeychain {
+    var secret = false
+    var old = false
+    var locked = false
+    var fails = false
+    /// `security unlock-keychain` leaves the Keychain locked, as a wrong password does.
+    var stayLocked = false
+}
