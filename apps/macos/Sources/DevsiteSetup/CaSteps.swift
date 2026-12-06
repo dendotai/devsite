@@ -1,5 +1,4 @@
 // The setup's CA steps: the root import of `--ca -`, the Caddy restart that serves it, the trust of the root in the System keychain, and the per-phone steps after the trust or a replaced root.
-import Foundation
 
 /// A root from `--ca -` that differs from the one in Caddy's storage; replaces: the old root's description, nil for a storage with none.
 struct CaImport {

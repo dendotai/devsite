@@ -1,5 +1,4 @@
 // `devsite ca export`: prints this machine's CA root certificate and key, for the user to pipe into a secret store; writes no file. `bunx devsite ca export` runs it.
-import Foundation
 
 /// Prints to the process's stdout and stderr; 1 when there is no root to print.
 public func caExportCommand(env: [String: String], cwd: String) async -> Int32 {

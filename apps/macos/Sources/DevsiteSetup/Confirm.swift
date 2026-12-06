@@ -136,3 +136,10 @@ extension Context {
         return terminal
     }
 }
+
+/// Closes a terminal askTerminal opened; stdin stays open.
+func closeAskTerminal(_ terminal: Int32?) {
+    if let terminal, terminal != STDIN_FILENO {
+        close(terminal)
+    }
+}

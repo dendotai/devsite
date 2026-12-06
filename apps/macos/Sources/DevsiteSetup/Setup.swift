@@ -1,5 +1,4 @@
 // `devsite setup`: runs the checks `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
-import Foundation
 
 struct SetupOptions {
     var dryRun = false
@@ -146,11 +145,7 @@ extension Context {
         let caddy = try await findCaddyToPlan(settings)
         let caImport = try planImport(piped.caRoot, caddy, settings)
         let terminal = askTerminal(stdinPiped: options.pipedFlag != nil)
-        defer {
-            if let terminal, terminal != STDIN_FILENO {
-                close(terminal)
-            }
-        }
+        defer { closeAskTerminal(terminal) }
         write("\(paint(.bold, "devsite setup"))\n")
         let read = await readChecks(settings, before: caddy, readAgain: false)
         printSection("Checks", read.checks)
