@@ -1,11 +1,28 @@
-// devsite.app's main executable: registers the node as the app's agent, so macOS names devsite with its icon in the "App Background Activity" notice and in Login Items.
+// devsite.app's main executable. With no arguments, as Finder launches it, it runs `devsite opened-from-finder`, which registers the node when every check is green and opens the setup in Terminal when one is red. `register` and `unregister` register the node as the app's agent, so macOS names devsite with its icon in the "App Background Activity" notice and in Login Items.
 // register() fails with "Operation not permitted" from a program a shell started; run it through `open` (`open -a devsite --args unregister`).
 import Foundation
 import ServiceManagement
 
 let agent = SMAppService.agent(plistName: "ai.den.devsite.app.node.plist")
 
-switch CommandLine.arguments.dropFirst().first ?? "register" {
+/// Finder gives an app no shell PATH, so `brew`, Caddy, and dnsmasq would read as missing; the user's login shell sets the PATH their terminal has.
+func runChecksInLoginShell() -> Int32 {
+    let devsite = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/devsite").path
+    let shell = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_shell) } ?? "/bin/zsh"
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: shell)
+    process.arguments = ["-l", "-c", "exec \"$0\" opened-from-finder", devsite]
+    do { try process.run() } catch {
+        FileHandle.standardError.write(Data("devsite: could not run \(shell): \(error)\n".utf8))
+        return 1
+    }
+    process.waitUntilExit()
+    return process.terminationStatus
+}
+
+switch CommandLine.arguments.dropFirst().first {
+case nil:
+    exit(runChecksInLoginShell())
 case "register":
     do { try agent.register() } catch {
         FileHandle.standardError.write(Data("devsite: could not register the devsite node: \(error)\n".utf8))

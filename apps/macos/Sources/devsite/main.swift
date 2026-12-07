@@ -10,6 +10,7 @@ usage: devsite node [--port <n>] [--log]
        devsite setup [--dry-run] [--ca -] [--tailscale-secret -] [--peer-port <machine>=<port>]
        devsite doctor
        devsite ca export
+       devsite opened-from-finder
        devsite store-secret < secret
        devsite read-route
        devsite delete-route
@@ -53,6 +54,13 @@ if args.first == "setup" {
 
 if args == ["doctor"] {
     await exit(doctorCommand(env: ProcessInfo.processInfo.environment, cwd: FileManager.default.currentDirectoryPath))
+}
+
+if args == ["opened-from-finder"] {
+    await exit(openedFromFinderCommand(
+        env: ProcessInfo.processInfo.environment,
+        cwd: FileManager.default.currentDirectoryPath,
+    ))
 }
 
 if args == ["read-route"] {

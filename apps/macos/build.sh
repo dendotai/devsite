@@ -23,6 +23,7 @@ cp "$src/Info.plist" "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 cp "$src/ai.den.devsite.app.node.plist" "$app/Contents/Library/LaunchAgents/"
+install -m 755 "$src/devsite setup.command" "$app/Contents/Resources/"
 
 iconset=$(mktemp -d)/AppIcon.iconset
 swift "$src/icon.swift" "$src/AppIcon.svg" "$iconset"
