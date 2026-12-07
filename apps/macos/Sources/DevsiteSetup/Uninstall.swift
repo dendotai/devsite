@@ -1,5 +1,4 @@
 // `devsite uninstall`: removes what the setup wrote on this machine (ADR 0007), then asks before it changes the Caddy config or a thing the user or other machines also use. `bunx devsite uninstall` runs it.
-import DevsiteNode
 import Foundation
 
 /// Prints to the process's stdout and stderr; 1 when it stopped, a change failed, or it could not read the Caddy config.
