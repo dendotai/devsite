@@ -19,8 +19,15 @@ extension Context {
         }
         // -n: the launcher that runs this command is still open, and `open` would only bring it to the front.
         let args = red
-            ? ["-a", "Terminal", "\(appPath)/Contents/Resources/\(setupScriptName)"]
+            ? ["-a", "Terminal", "\(launchedApp)/Contents/Resources/\(setupScriptName)"]
             : ["-n", "-a", appPath, "--args", "register"]
         return exec("open", args).status
+    }
+
+    /// The copy that was double-clicked, from the launcher's DEVSITE_PROGRAM: a copy outside /Applications still opens its own setup, which tells the user to install the app.
+    private var launchedApp: String {
+        let program = "/Contents/MacOS/devsite"
+        guard let path = env["DEVSITE_PROGRAM"], path.hasSuffix(program) else { return appPath }
+        return String(path.dropLast(program.count))
     }
 }

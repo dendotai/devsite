@@ -28,6 +28,16 @@ private func openCalls(_ result: Run) -> [String] {
     #expect(result.status == 0)
 }
 
+@Test func `a copy outside /Applications: a red check opens that copy's setup, which /Applications may lack`() throws {
+    let machine = Machine()
+    try machine.caddyRuns(routes: [nodeRoute()])
+    let copy = "\(machine.dir)/Downloads/devsite.app"
+    machine.env["DEVSITE_PROGRAM"] = "\(copy)/Contents/MacOS/devsite"
+    machine.fake("open", "exit 0")
+    let result = machine.run(["opened-from-finder"])
+    #expect(openCalls(result) == ["open -a Terminal \(copy)/Contents/Resources/devsite setup.command"])
+}
+
 @Test func `a settings file the setup cannot read: the launch opens Terminal, where the setup says why`() throws {
     let machine = Machine()
     try machine.caddyRuns(routes: [nodeRoute()])
