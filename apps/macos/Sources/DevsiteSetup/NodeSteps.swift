@@ -41,22 +41,28 @@ extension Context {
         _ = exec("open", ["-W", "-a", appPath, "--args"] + args)
     }
 
-    /// launchctl and the app's launcher stop a node by SIGTERM, which closes it and tells each follower it is going, so a follower starts a takeover (ADR 0005). A node that still answers after both is no node devsite started.
+    /// launchctl and the app's launcher stop a node by SIGTERM, which closes it and tells each follower it is going, so a follower starts a takeover (ADR 0005). A node that still answers after both is no node devsite started. Then devsite 2.0's LaunchAgent goes. rerun: the command the user runs again once they stop that node.
+    func stopNode(rerun: String) async throws {
+        _ = exec("launchctl", ["bootout", "gui/\(userId)/\(launchAgentLabel)"])
+        if exists(appPath) {
+            launchApp(["unregister"])
+        }
+        if case let .answered(old) = await waitForNode(answering: false) {
+            throw StepFailure("""
+            process \(old.pid) (devsite \(old.version)) holds \(nodeAddress), and devsite.app did not start it. \
+            Stop it, then run \(rerun) again.
+            """)
+        }
+        try? FileManager.default.removeItem(atPath: launchAgentPlist)
+        try? FileManager.default.removeItem(atPath: launchAgentProgramDir)
+    }
+
     private func startNodeAtLogin() async throws {
         // Checked before the old node stops, so a machine with no app keeps the node it has.
         guard exists(appNode) else {
             throw StepFailure("\(appPath) is missing. Run `bunx devsite init`, which installs it.")
         }
-        _ = exec("launchctl", ["bootout", "gui/\(userId)/\(launchAgentLabel)"])
-        launchApp(["unregister"])
-        if case let .answered(old) = await waitForNode(answering: false) {
-            throw StepFailure("""
-            process \(old.pid) (devsite \(old.version)) holds \(nodeAddress), and devsite.app did not start it. \
-            Stop it, then run `bunx devsite init` again.
-            """)
-        }
-        try? FileManager.default.removeItem(atPath: launchAgentPlist)
-        try? FileManager.default.removeItem(atPath: launchAgentProgramDir)
+        try await stopNode(rerun: "`bunx devsite init`")
         launchApp(["register"])
         guard case .answered = await waitForNode(answering: true) else {
             throw StepFailure(

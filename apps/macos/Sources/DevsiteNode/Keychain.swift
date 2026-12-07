@@ -2,7 +2,7 @@
 import Foundation
 import Security
 
-/// The Keychain item's service and account, which the setup and packages/devsite/src/keychain.ts also read through `security`.
+/// The Keychain item's service and account, which the setup and `uninstall` also read through `security`.
 public let secretService = "devsite"
 /// As above.
 public let secretAccount = "tailscale-oauth-client-secret"

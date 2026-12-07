@@ -21,6 +21,8 @@ enum StepAction {
     case run(() async throws -> Void)
     /// Joins the run's one sudo call: each command run in a chain.
     case root([RootCommand])
+    /// Runs as the user after the sudo call, so a root step can still use what it deletes.
+    case afterRoot(() async throws -> Void)
     /// Runs after the sudo call and asks its own questions, so it needs no y: a value only the user has, typed at a prompt.
     case manual(() async throws -> Void)
     /// Printed under Next steps in place of a run, because a setting handed this change to the user: a command, or what must be true when devsite cannot know the command.
@@ -81,8 +83,9 @@ func sortSteps(_ steps: [Step]) -> [Step] {
         switch step.action {
         case .run: 0
         case .root: 1
-        case .manual: 2
-        case .handed: 3
+        case .afterRoot: 2
+        case .manual: 3
+        case .handed: 4
         }
     }
     return steps.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
@@ -99,7 +102,7 @@ extension Context {
         let tag = switch step.action {
         case .root: "  \(paint(.yellow, "[sudo]"))"
         case .manual: "  \(paint(.cyan, "[manual]"))"
-        case .run, .handed: ""
+        case .run, .afterRoot, .handed: ""
         }
         let note = inPlan ? step.planNote ?? "" : ""
         return "\(paint(.bold, "Step \(index + 1) of \(total):")) \(step.text)\(note)\(tag)"
@@ -128,19 +131,22 @@ extension Context {
                 rootCommands.append(commands.map(\.args))
                 rootLines.append(stepLine(step, index, steps.count, inPlan: false))
                 rootLines += commands.map { "  \($0.shown ?? "sudo \(shellLine($0.args))")" }
-            case .manual, .handed:
+            case .afterRoot, .manual, .handed:
                 continue
             }
         }
         var succeeded = true
         if !rootCommands.isEmpty {
             write("\n\(rootLines.joined(separator: "\n"))\n")
-            // sudo prints its prompt only when it asks; the blank line sets it apart from the steps above.
-            succeeded = runInTerminal(
-                "sudo", ["-p", "\n  Password for sudo (%u): ", "sh", "-c", rootScript(rootCommands)],
-            ) == 0
+            succeeded = runAsRoot(rootCommands)
         }
         await afterRoot()
+        // A step after a failed sudo call would remove what the root steps still need, as the secret uninstall deletes last.
+        for (index, step) in steps.enumerated() where succeeded {
+            guard case let .afterRoot(body) = step.action else { continue }
+            write("\n\(stepLine(step, index, steps.count, inPlan: false))\n")
+            try await body()
+        }
         for (index, step) in steps.enumerated() {
             guard case let .manual(body) = step.action else { continue }
             write("\n\(stepLine(step, index, steps.count, inPlan: false))\n")
@@ -150,6 +156,11 @@ extension Context {
             try await body()
         }
         return succeeded
+    }
+
+    /// One sudo call that runs each step's commands; true when every step succeeded. sudo prints its prompt only when it asks; the blank line sets it apart from the steps above.
+    func runAsRoot(_ steps: [[[String]]]) -> Bool {
+        runInTerminal("sudo", ["-p", "\n  Password for sudo (%u): ", "sh", "-c", rootScript(steps)]) == 0
     }
 
     /// The steps handed to the user, after what the run did, so none reads as a step that ran; each one's details (a route it drops) come before its command.

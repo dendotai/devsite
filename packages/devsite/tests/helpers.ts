@@ -18,9 +18,7 @@ import { Readable } from "node:stream";
 import type { Plugin } from "vite";
 import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
-import { SECRET_COMMENT } from "../src/keychain";
 import { run } from "../src/run";
-import { runningCaddy } from "./machine";
 import { testNodeProgram } from "./node-helpers";
 
 export function sink() {
@@ -98,10 +96,7 @@ export function makeIo(opts: IoOpts = {}) {
     terminal: () => opts.terminal ?? null,
     cwd: opts.cwd ?? makeEmptyRepo(),
     env,
-    runCommand: runningCaddy(
-      signedApps(opts.runCommand ?? quietRunner().runCommand, opts.signed),
-      env,
-    ),
+    runCommand: signedApps(opts.runCommand ?? quietRunner().runCommand, opts.signed),
   };
   const root = ctx.env.DEVSITE_SYSTEM_ROOT as string;
   if (opts.app !== false && !existsSync(join(root, "Applications", "devsite.app"))) makeApp(root);
@@ -126,9 +121,6 @@ export type CommandCall = {
   timeoutMs?: number;
   input?: string;
 };
-
-// What `security find-generic-password` prints for the secret devsite.app stored: its attributes, the comment that marks the item among them.
-export const STORED_SECRET_ATTRS = `    "icmt"<blob>="${SECRET_COMMENT}"\n`;
 
 // The calls of devsite.app's node binary that store the secret.
 export const storesSecret = (ran: string[]) =>

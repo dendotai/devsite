@@ -47,13 +47,12 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test --parallel -t '^(?!.*@(devsite-node|caddy)\\b)'",
     "e2e": "bun test --parallel -t '@(devsite-node|caddy)\\b'",
-    "scenarios": "rm -f scenarios.md && DEVSITE_SCENARIOS_FILE=$PWD/scenarios.md bun test tests/init.test.ts tests/ca.test.ts tests/uninstall.test.ts"
+    "scenarios": "rm -f scenarios.md && DEVSITE_SCENARIOS_FILE=$PWD/scenarios.md bun test tests/init.test.ts"
   },
   "peerDependencies": {
     "vite": "^8.0.0"
   },
   "devDependencies": {
-    "@den-ai/yeah-no": "1.1.1",
     "@types/bun": "1.4.5",
     "typescript": "7.0.2",
     "vite": "8.4.0"

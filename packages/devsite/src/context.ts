@@ -24,13 +24,8 @@ export type CliContext = {
   // The named keys are the full set of env vars the CLI reads; the index signature is what lets process.env (and test env objects) assign.
   env: {
     DEVSITE_UID?: string;
-    DEVSITE_BREW_PREFIX?: string;
     DEVSITE_USER_HOME?: string;
     DEVSITE_SYSTEM_ROOT?: string;
-    DEVSITE_NODE_WAIT_MS?: string;
-    DEVSITE_PEER_PORT?: string;
-    DEVSITE_TAILNET_REFRESH_MS?: string;
-    DEVSITE_TAILSCALE?: string;
     DEVSITE_RELEASE_URL?: string;
     [key: string]: string | undefined;
   };

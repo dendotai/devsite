@@ -94,7 +94,7 @@ extension Context {
     }
 
     /// The live config, for the admin API requests planned against it: .null for a Caddy with no config yet, nil when the admin API does not answer.
-    private func readLiveConfig() async -> Json? {
+    func readLiveConfig() async -> Json? {
         guard let answer = await caddy("/config/"), answer.succeeded else { return nil }
         return Json.parse(answer.body) ?? .null
     }

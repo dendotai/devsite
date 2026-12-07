@@ -43,7 +43,7 @@ final class TempFiles {
 
 private let adminWaitSeconds = 5.0
 
-private func backups(_ userFile: String) -> (first: String, last: String) {
+func backups(_ userFile: String) -> (first: String, last: String) {
     ("\(userFile).pre-devsite", "\(userFile).bak")
 }
 
@@ -168,12 +168,14 @@ extension Context {
         plan.userFile != nil && !repairs.contains(.start) && (!plan.changes.isEmpty || repairs.contains(.load))
     }
 
-    private func sendOps(_ requests: [AdminOp]) async throws(StepFailure) {
+    func sendOps(_ requests: [AdminOp]) async throws(StepFailure) {
         for request in requests {
+            let deletes = request.method == "DELETE"
             let answer = await httpSend(
                 "\(adminBase)\(request.path)", method: request.method,
-                body: Data(request.body.stringify(indent: nil).utf8),
-                headers: ["Origin": adminBase, "content-type": "application/json"], seconds: 10,
+                body: deletes ? nil : Data(request.body.stringify(indent: nil).utf8),
+                headers: deletes ? ["Origin": adminBase] : ["Origin": adminBase, "content-type": "application/json"],
+                seconds: 10,
             )
             guard let answer, answer.succeeded else {
                 let why = answer.map { answer in

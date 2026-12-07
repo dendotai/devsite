@@ -60,9 +60,11 @@ extension Machine {
             .split(separator: "\n").map(String.init)
     }
 
-    /// With DEVSITE_SCENARIOS_FILE set (`scripts/scenarios`), each setup run appends what it printed to that file, so every flow's words read as one transcript.
+    /// With DEVSITE_SCENARIOS_FILE set (`scripts/scenarios`), each setup and uninstall run appends what it printed to that file, so every flow's words read as one transcript.
     func recordScenario(_ args: [String], input: Input, _ result: Run) {
-        guard args.first == "setup", let file = ProcessInfo.processInfo.environment["DEVSITE_SCENARIOS_FILE"] else {
+        guard ["setup", "uninstall"].contains(args.first),
+              let file = ProcessInfo.processInfo.environment["DEVSITE_SCENARIOS_FILE"]
+        else {
             return
         }
         let piped = input.piped.map { _ in "<piped> | " } ?? ""

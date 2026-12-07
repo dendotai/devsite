@@ -3,7 +3,7 @@ import DevsiteNode
 import Foundation
 
 /// The environment variables the commands read; tests set them, so no run reads this machine's real setup:
-/// DEVSITE_USER_HOME (devsite's files in the home), DEVSITE_SYSTEM_ROOT (the paths outside the home), DEVSITE_BREW_PREFIX (in place of `brew --prefix`), DEVSITE_CADDY_ADMIN (Caddy's admin API), DEVSITE_NODE (the devsite node), DEVSITE_UID (the user id), and NO_COLOR.
+/// DEVSITE_USER_HOME (devsite's files in the home), DEVSITE_SYSTEM_ROOT (the paths outside the home), DEVSITE_BREW_PREFIX (in place of `brew --prefix`), DEVSITE_CADDY_ADMIN (Caddy's admin API), DEVSITE_NODE (the devsite node), DEVSITE_UID (the user id), and NO_COLOR. devsite.app's launcher sets DEVSITE_PROGRAM, the devsite program of the copy that was double-clicked.
 struct Context {
     let env: [String: String]
     let cwd: String

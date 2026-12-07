@@ -1,4 +1,4 @@
-// The y/n question the setup asks before it changes anything, on the terminal, as the npm package's yeah-no asks it: one key answers, Enter takes the default, and Ctrl-C ends the process as it always does.
+// The y/n question the setup asks before it changes anything, on the terminal, as the yeah-no package asks it: one key answers, Enter takes the default, and Ctrl-C ends the process as it always does.
 import Foundation
 
 /// The letters the Y and N keys type on the macOS layouts in yeah-no's table (src/tables.generated.ts, from Unicode CLDR release-43, which does not change), so the keys answer on every layout there: `н` and `т` on Russian.

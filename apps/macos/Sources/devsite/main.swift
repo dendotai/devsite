@@ -1,4 +1,4 @@
-// The app's devsite program. `devsite setup` sets up this machine, `devsite doctor` checks it, and `devsite ca export` prints its CA root (Sources/DevsiteSetup). `devsite node` runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one machine their shared port for each other.
+// The app's devsite program. `devsite setup` sets up this machine, `devsite doctor` checks it, `devsite ca export` prints its CA root, and `devsite uninstall` removes what the setup wrote (Sources/DevsiteSetup). `devsite node` runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one machine their shared port for each other.
 // --log appends stdout and stderr to ~/Library/Logs/devsite/node.log: the app's agent plist passes it, because a plist inside the app cannot name the user's home folder.
 import DevsiteNode
 import DevsiteSetup
@@ -10,9 +10,9 @@ usage: devsite node [--port <n>] [--log]
        devsite setup [--dry-run] [--ca -] [--tailscale-secret -] [--peer-port <machine>=<port>]
        devsite doctor
        devsite ca export
+       devsite opened-from-finder
        devsite store-secret < secret
-       devsite read-route
-       devsite delete-route
+       devsite uninstall
        devsite caddy-files <dir> [--page <file>]
 """
 
@@ -55,16 +55,22 @@ if args == ["doctor"] {
     await exit(doctorCommand(env: ProcessInfo.processInfo.environment, cwd: FileManager.default.currentDirectoryPath))
 }
 
-if args == ["read-route"] {
-    await exit(readRouteCommand(env: ProcessInfo.processInfo.environment))
+if args == ["opened-from-finder"] {
+    await exit(openedFromFinderCommand(
+        env: ProcessInfo.processInfo.environment,
+        cwd: FileManager.default.currentDirectoryPath,
+    ))
+}
+
+if args == ["uninstall"] {
+    await exit(uninstallCommand(
+        env: ProcessInfo.processInfo.environment,
+        cwd: FileManager.default.currentDirectoryPath,
+    ))
 }
 
 if args.first == "caddy-files" {
     exit(caddyFilesCommand(args: Array(args.dropFirst())))
-}
-
-if args == ["delete-route"] {
-    await exit(deleteRouteCommand(env: ProcessInfo.processInfo.environment))
 }
 
 guard args.first == "node" else { fail(usage) }

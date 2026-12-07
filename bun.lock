@@ -20,7 +20,6 @@
         "devsite": "dist/cli.js",
       },
       "devDependencies": {
-        "@den-ai/yeah-no": "1.1.1",
         "@types/bun": "1.4.5",
         "typescript": "7.0.2",
         "vite": "8.4.0",
@@ -96,8 +95,6 @@
     "@conventional-changelog/template": ["@conventional-changelog/template@1.4.1", "", {}, "sha512-mHyyEL0eIEqJ6+aF24+AdZRo4bu4W5GdUiCiCx5X7kfDY51ye8GQJ264uOINObrRSKxtSRCOWPpl9hbOy4UzxQ=="],
 
     "@den-ai/devsite": ["@den-ai/devsite@workspace:packages/devsite"],
-
-    "@den-ai/yeah-no": ["@den-ai/yeah-no@1.1.1", "", {}, "sha512-CzwKEIvErkP+z1IXubpYDfy1KEVt7hb0emHMgfVW0r9Q+AOiWcECl/BxrbI+MJx/3b7XxHONXETOodP0N7EZuw=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.160.0", "", {}, "sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA=="],
 

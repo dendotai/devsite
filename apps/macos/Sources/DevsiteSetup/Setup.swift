@@ -82,7 +82,7 @@ extension Context {
     }
 
     /// The checks `doctor` runs, without this repo's. before: the install read before the plan. readAgain: read the install again, as after the run, which can install and start Caddy; an install that then reads as unknown keeps the one read before.
-    private func readChecks(_ settings: Settings, before: PlannedCaddy?, readAgain: Bool) async -> ChecksRead {
+    func readChecks(_ settings: Settings, before: PlannedCaddy?, readAgain: Bool) async -> ChecksRead {
         let node = await readNode()
         var checks = nodeChecks(node)
         var caddy = readAgain ? nil : before.map { ($0.install, $0.storage) }

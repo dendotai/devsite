@@ -10,7 +10,7 @@ private let lanLine = "\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1
 /// In 100.0.0.0/8 but outside Tailscale's 100.64.0.0/10.
 private let other100Line = "\tinet 100.20.1.2 netmask 0xffffff00"
 
-/// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would; FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it.
+/// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would; FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it; a full test run can hold up this test's next look for over 30 s, and a scutil that ended by then sends the watcher down its exit 1 path.
 private let fakeScutil = """
 #!/bin/zsh -f
 looked() { local n=$1; while (( $(wc -l < $FAKE_LOOKS) < n )); do sleep 0.01; done; sleep 0.1 }
@@ -27,7 +27,7 @@ for step in "${(@f)$(<$FAKE_STEPS)}"; do
   esac
 done
 print end >> $FAKE_LOG
-[[ -n $FAKE_HOLD ]] && exec sleep 30
+[[ -n $FAKE_HOLD ]] && exec sleep 600
 
 """
 
@@ -116,9 +116,12 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false,
     try process.run()
     // Each wait has its own limit, as a machine busy with the other tests runs the scripts slowly.
     if term {
-        let ended = Date().addingTimeInterval(10)
+        let ended = Date().addingTimeInterval(30)
         while readText(log)?.contains("end") != true, Date() < ended {
             try await Task.sleep(for: .milliseconds(20))
+        }
+        if readText(log)?.contains("end") != true {
+            Issue.record("the watcher did not reach its last step within 30 s")
         }
         process.terminate()
     }
