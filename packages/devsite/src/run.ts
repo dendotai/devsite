@@ -92,7 +92,8 @@ const COMMANDS: Record<string, Command> = {
   uninstall: {
     summary: [
       "Remove devsite's own files from this machine: the devsite node, its dnsmasq, the Tailscale secret.",
-      "Prints the plan and asks once; every root step runs in one sudo call.",
+      "Prints the plan and asks once, then asks about each thing other programs also use: the tailnet's split DNS route, Caddy's CA trust, Homebrew's Caddy and dnsmasq.",
+      "Runs sudo for the steps that need root.",
     ],
     flags: {},
     run: async (_values, ctx) => runAppCommand(["uninstall"], ctx),
