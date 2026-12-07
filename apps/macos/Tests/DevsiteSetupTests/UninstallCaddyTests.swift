@@ -67,17 +67,15 @@ private func value(_ text: String, at path: [String]) -> NSObject? {
     let plan = before(caddyQuestion, in: afterOwnFiles(result.stdout))
     #expect(plan.contains("deletes devsite's route in server srv0 (devsite.node.srv0)"))
     #expect(plan.contains("deletes the server devsite, which init added"))
-    let writes = devsite.machine.adminRequests.map { $0.split(separator: " ").prefix(2).joined(separator: " ") }
-        .filter { !$0.hasPrefix("GET ") }
-    // Caddy's admin API deletes what each path names; these leave srv0 with the user's route alone.
-    #expect(Set(writes) == [
-        "DELETE /config/apps/http/servers/devsite",
-        "DELETE /id/devsite.node.srv0",
-        "DELETE /id/devsite.errors.srv0",
-        "DELETE /id/devsite.tls",
-        "DELETE /id/devsite.ask",
+    // Each request as the stand-in logs it: method, path, and an empty body. Caddy's admin API deletes what each
+    // path names; the server goes first, then each tag in document order, which leaves srv0 with the user's route.
+    #expect(devsite.machine.adminRequests.filter { !$0.hasPrefix("GET ") } == [
+        "DELETE /config/apps/http/servers/devsite ",
+        "DELETE /id/devsite.node.srv0 ",
+        "DELETE /id/devsite.errors.srv0 ",
+        "DELETE /id/devsite.tls ",
+        "DELETE /id/devsite.ask ",
     ])
-    #expect(writes.count == 5)
     #expect(!result.programs.contains("caddy"))
 }
 
