@@ -5,13 +5,14 @@ import ServiceManagement
 
 let agent = SMAppService.agent(plistName: "ai.den.devsite.app.node.plist")
 
-/// Finder gives an app no shell PATH, so `brew`, Caddy, and dnsmasq would read as missing; the user's login shell sets the PATH their terminal has.
+/// Finder gives an app no shell PATH, so `brew`, Caddy, and dnsmasq would read as missing; the user's login shell sets the PATH their terminal has. The program's path comes in an environment variable, because fish has no `$0` for an argument after `-c`.
 func runChecksInLoginShell() -> Int32 {
     let devsite = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/devsite").path
     let shell = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_shell) } ?? "/bin/zsh"
     let process = Process()
     process.executableURL = URL(fileURLWithPath: shell)
-    process.arguments = ["-l", "-c", "exec \"$0\" opened-from-finder", devsite]
+    process.arguments = ["-l", "-c", "exec \"$DEVSITE_PROGRAM\" opened-from-finder"]
+    process.environment = ProcessInfo.processInfo.environment.merging(["DEVSITE_PROGRAM": devsite]) { $1 }
     do { try process.run() } catch {
         FileHandle.standardError.write(Data("devsite: could not run \(shell): \(error)\n".utf8))
         return 1
