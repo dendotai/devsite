@@ -12,7 +12,8 @@ func runChecksInLoginShell() -> Int32 {
     let shell = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_shell) } ?? "/bin/zsh"
     let name = "-" + URL(fileURLWithPath: shell).lastPathComponent
     let environment = ProcessInfo.processInfo.environment.merging(["DEVSITE_PROGRAM": devsite]) { $1 }
-    let argv = [name, "-c", "exec \"$DEVSITE_PROGRAM\" opened-from-finder"].map { strdup($0) } + [nil]
+    let args: [String] = [name, "-c", "exec \"$DEVSITE_PROGRAM\" opened-from-finder"]
+    let argv = args.map { strdup($0) } + [nil]
     let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
     defer { (argv + envp).forEach { free($0) } }
     var pid: pid_t = 0
