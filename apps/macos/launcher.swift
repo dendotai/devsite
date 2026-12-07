@@ -6,19 +6,27 @@ import ServiceManagement
 let agent = SMAppService.agent(plistName: "ai.den.devsite.app.node.plist")
 
 /// Finder gives an app no shell PATH, so `brew`, Caddy, and dnsmasq would read as missing; the user's login shell sets the PATH their terminal has. The program's path comes in an environment variable, because fish has no `$0` for an argument after `-c`.
+/// The shell starts as `login` starts it, by a name that begins with a dash, because csh and tcsh reject `-l` beside `-c`; Process cannot set that name, so posix_spawn runs it.
 func runChecksInLoginShell() -> Int32 {
     let devsite = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/devsite").path
     let shell = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_shell) } ?? "/bin/zsh"
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: shell)
-    process.arguments = ["-l", "-c", "exec \"$DEVSITE_PROGRAM\" opened-from-finder"]
-    process.environment = ProcessInfo.processInfo.environment.merging(["DEVSITE_PROGRAM": devsite]) { $1 }
-    do { try process.run() } catch {
-        FileHandle.standardError.write(Data("devsite: could not run \(shell): \(error)\n".utf8))
+    let name = "-" + URL(fileURLWithPath: shell).lastPathComponent
+    let environment = ProcessInfo.processInfo.environment.merging(["DEVSITE_PROGRAM": devsite]) { $1 }
+    let argv = [name, "-c", "exec \"$DEVSITE_PROGRAM\" opened-from-finder"].map { strdup($0) } + [nil]
+    let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer { (argv + envp).forEach { free($0) } }
+    var pid: pid_t = 0
+    let spawned = posix_spawn(&pid, shell, nil, nil, argv, envp)
+    guard spawned == 0 else {
+        let reason = String(cString: strerror(spawned))
+        FileHandle.standardError.write(Data("devsite: could not run \(shell): \(reason)\n".utf8))
         return 1
     }
-    process.waitUntilExit()
-    return process.terminationStatus
+    var status: Int32 = 0
+    while waitpid(pid, &status, 0) == -1, errno == EINTR {}
+    // The wait status holds a signal in its low 7 bits, else the exit code in the next byte.
+    let signal = status & 0x7F
+    return signal == 0 ? (status >> 8) & 0xFF : 128 + signal
 }
 
 switch CommandLine.arguments.dropFirst().first {
