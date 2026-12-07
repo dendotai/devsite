@@ -39,7 +39,7 @@ private func hasAsk(_ inner: String) -> Bool {
     inner.contains(/^[ \t]*on_demand_tls \{[\s\S]*?^[ \t]*\}/.anchorsMatchLineEndings())
 }
 
-private func storagePinLines(_ root: String) -> [String] {
+func storagePinLines(_ root: String) -> [String] {
     [
         "\t# Pin PKI storage so Caddy's local CA is the SAME no matter how Caddy runs",
         "\t# it (the always-on service vs a foreground process). Every device trusts",
@@ -201,13 +201,13 @@ private func errorLines(down: [String]) -> [String] {
 // MARK: - The Caddyfile edit
 
 /// A global options block is a bare `{` at column 0 (Caddy allows at most one, and it must precede every site block). Nested braces are indented in any conventionally formatted file, so the first column-0 `}` closes it.
-private struct GlobalBlock {
+struct GlobalBlock {
     let range: Range<String.Index>
     let full: String
     let inner: String
 }
 
-private func findGlobalBlock(_ text: String) -> GlobalBlock? {
+func findGlobalBlock(_ text: String) -> GlobalBlock? {
     guard let match = text.firstMatch(of: /^\{[ \t]*\n([\s\S]*?)^\}[ \t]*(?:\n|$)/.anchorsMatchLineEndings())
     else { return nil }
     return GlobalBlock(range: match.range, full: String(match.0), inner: String(match.1))

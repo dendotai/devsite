@@ -4,7 +4,6 @@
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
 import { init } from "./commands/init";
-import { uninstall } from "./commands/uninstall";
 import { type CliContext, processContext } from "./context";
 import { runAppCommand } from "./devsite-app";
 
@@ -96,7 +95,7 @@ const COMMANDS: Record<string, Command> = {
       "Prints the plan and asks once; every root step runs in one sudo call.",
     ],
     flags: {},
-    run: (_values, ctx) => uninstall(ctx),
+    run: async (_values, ctx) => runAppCommand(["uninstall"], ctx),
   },
   "ca export": {
     summary: [

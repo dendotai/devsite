@@ -206,3 +206,16 @@ extension Context {
         }
     }
 }
+
+extension Context {
+    /// The root commands that stop devsite's dnsmasq and delete its files, for `uninstall`; nil when none of them is left. A dnsmasq of the user's own is never touched (ADR 0003).
+    func removeDnsmasqCommands() -> [RootCommand]? {
+        let paths = dnsmasqPaths
+        let dir = (paths.conf as NSString).deletingLastPathComponent
+        let loaded = dnsmasqLoaded
+        guard loaded || exists(paths.plist) || exists(dir) else { return nil }
+        let unload = loaded ? [RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]), waitUntilUnloaded()] :
+            []
+        return unload + [RootCommand(["rm", "-f", paths.plist]), RootCommand(["rm", "-rf", dir])]
+    }
+}

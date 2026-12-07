@@ -4,8 +4,26 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SET_UP_CADDYFILE } from "./machine";
 import { writeCaddyFiles } from "./node-helpers";
+
+// The Caddyfile the setup writes on a machine with no Caddyfile and Caddy's storage at STORAGE.
+const SET_UP_CADDYFILE = [
+  "{",
+  "\t# Pin PKI storage so Caddy's local CA is the SAME no matter how Caddy runs",
+  "\t# it (the always-on service vs a foreground process). Every device trusts",
+  "\t# this one CA root: STORAGE/pki/authorities/local/root.crt",
+  "\tstorage file_system {",
+  '\t\troot "STORAGE"',
+  "\t}",
+  "\t# devsite: Caddy asks the devsite node before it signs a certificate for a name.",
+  "\ton_demand_tls {",
+  "\t\task http://127.0.0.1:47380/tls-allowed",
+  "\t}",
+  "}",
+  "",
+  "import devsite.d/*.caddy # devsite",
+  "",
+].join("\n");
 
 const PAGE = [
   "<title>devsite</title>",

@@ -12,8 +12,15 @@ final class HttpStandIn {
         try self.init(paths, answersWhile: nil, log: nil)
     }
 
-    init(_ paths: [String: (Int, String)], answersWhile: String?, log: String?) throws {
-        let answers = paths
+    convenience init(_ paths: [String: (Int, String)], answersWhile: String?, log: String?) throws {
+        try self.init(answersWhile: answersWhile, log: log) { _, path, _ in paths[path] ?? (404, "{}") }
+    }
+
+    /// An HTTP server whose answer to each request `answer` gives from its method, path, and body, so a stand-in can keep state between requests.
+    init(
+        answersWhile: String?, log: String?,
+        answer answers: @escaping @Sendable (String, String, String) -> (Int, String),
+    ) throws {
         // NIO's shared group: a group per stand-in whose shutdown each test waits on blocks the test threads when many tests end at once.
         channel = try ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
@@ -34,14 +41,16 @@ final class HttpStandIn {
 private final class HttpStandInAnswer: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
-    private let answers: [String: (Int, String)]
+    private let answers: @Sendable (String, String, String) -> (Int, String)
     private let answersWhile: String?
     private let log: String?
     private var method = ""
     private var path = ""
     private var body = ""
 
-    init(_ answers: [String: (Int, String)], answersWhile: String?, log: String?) {
+    init(
+        _ answers: @escaping @Sendable (String, String, String) -> (Int, String), answersWhile: String?, log: String?,
+    ) {
         self.answers = answers
         self.answersWhile = answersWhile
         self.log = log
@@ -70,7 +79,7 @@ private final class HttpStandInAnswer: ChannelInboundHandler, @unchecked Sendabl
                     FileManager.default.createFile(atPath: log, contents: line)
                 }
             }
-            let (status, answer) = answers[path] ?? (404, "{}")
+            let (status, answer) = answers(method, path, body)
             var headers = HTTPHeaders()
             headers.add(name: "content-type", value: "application/json")
             headers.add(name: "content-length", value: String(answer.utf8.count))

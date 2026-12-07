@@ -4,18 +4,17 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { callNode, NODE_PORT } from "./client.mjs";
+import { callNode } from "./client.mjs";
 import type { CliContext } from "./context";
 import { exec } from "./io";
-import type { PeerState, Status } from "./node-api";
-import { supportDir, systemPath, userHome } from "./paths";
+import type { Status } from "./node-api";
+import { systemPath } from "./paths";
 import { isOlder } from "./version";
 
 export const appPath = (ctx: CliContext) => systemPath(ctx.env, "Applications", "devsite.app");
@@ -29,12 +28,6 @@ const SIGNED_BY_DEVSITE = `=anchor apple generic and certificate leaf[subject.OU
 const RELEASE_URL = "https://api.github.com/repos/dendotai/devsite/releases/latest";
 const APP_ASSET = "devsite.app.zip";
 
-// The node as devsite 2.0 installed it: a copy of the CLI in Application Support, started by a LaunchAgent. init moves a machine off it, and uninstall removes what is left.
-const LAUNCH_AGENT_LABEL = "ai.den.devsite.node";
-export const launchAgentPlist = (ctx: CliContext) =>
-  join(userHome(ctx.env), "Library", "LaunchAgents", `${LAUNCH_AGENT_LABEL}.plist`);
-export const launchAgentProgramDir = (ctx: CliContext) => join(supportDir(ctx.env), "node");
-
 export type NodeAnswer = { ok: true; status: Status } | { ok: false; why: string };
 
 export async function readNode(): Promise<NodeAnswer> {
@@ -46,38 +39,6 @@ export async function readNode(): Promise<NodeAnswer> {
     return { ok: false, why: "no answer" };
   }
 }
-
-// The node's answer can take 3 s for `tailscale status` plus 1.5 s for a machine that does not reply, so the wait is longer than both.
-export async function readPeers(): Promise<PeerState[]> {
-  try {
-    const res = await callNode("/peers", { signal: AbortSignal.timeout(6000) });
-    return res.ok ? ((await res.json()) as PeerState[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-const NODE_WAIT_MS = 5000;
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-// DEVSITE_NODE_WAIT_MS shortens the wait in tests.
-function nodeWaitMs(ctx: CliContext): number {
-  const set = Number(ctx.env.DEVSITE_NODE_WAIT_MS);
-  return ctx.env.DEVSITE_NODE_WAIT_MS && Number.isFinite(set) ? set : NODE_WAIT_MS;
-}
-
-// Polls the node until its answer is `wanted` or the wait ends; returns the last answer.
-async function waitForAnswer(wanted: boolean, waitMs: number): Promise<NodeAnswer> {
-  const deadline = Date.now() + waitMs;
-  for (;;) {
-    const answer = await readNode();
-    if (answer.ok === wanted || Date.now() >= deadline) return answer;
-    await sleep(100);
-  }
-}
-
-export const nodeAddress = () => `127.0.0.1:${NODE_PORT}`;
 
 // An empty DEVSITE_UID must not count: Number("") is 0, which would read as root.
 export const userId = (ctx: CliContext) =>
@@ -102,20 +63,6 @@ export function signedByDevsite(app: string, ctx: CliContext): boolean {
   );
 }
 
-// The node's executable is the app's when both paths lead to one file; a test's app links to the program its node runs from.
-export function runsFromApp(runtime: string | undefined, ctx: CliContext): boolean {
-  if (runtime === undefined) return false;
-  const real = (p: string) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return null;
-    }
-  };
-  const node = real(runtime);
-  return node !== null && node === real(appNode(ctx));
-}
-
 // The CLI's commands that run in the app (ADR 0007): the app's program shares the terminal and stdin, and its exit code is the CLI's.
 export function runAppCommand(args: string[], ctx: CliContext): number {
   if (!existsSync(appNode(ctx))) {
@@ -124,38 +71,6 @@ export function runAppCommand(args: string[], ctx: CliContext): number {
   }
   const r = ctx.runCommand(appNode(ctx), args, { capture: false });
   return r.error ? 1 : r.status;
-}
-
-export function nodeInstalled(ctx: CliContext): boolean {
-  return existsSync(appPath(ctx)) || existsSync(launchAgentPlist(ctx));
-}
-
-// launchctl and the app's launcher stop a node by SIGTERM, which closes it and tells each follower it is going, so a follower starts a takeover (ADR 0005). A node that still answers after both is no node devsite started.
-async function stopNode(command: string, ctx: CliContext) {
-  exec("launchctl", ["bootout", `gui/${userId(ctx)}/${LAUNCH_AGENT_LABEL}`], ctx, true);
-  if (existsSync(appPath(ctx))) launchApp(["unregister"], ctx);
-  const old = await waitForAnswer(false, nodeWaitMs(ctx));
-  if (old.ok) {
-    throw new Error(
-      `process ${old.status.pid} (devsite ${old.status.version}) holds ${nodeAddress()}, and devsite.app did not start it. Stop it, then run ${command} again.`,
-    );
-  }
-}
-
-function removeLaunchAgent(ctx: CliContext) {
-  rmSync(launchAgentPlist(ctx), { force: true });
-  rmSync(launchAgentProgramDir(ctx), { recursive: true, force: true });
-}
-
-// macOS refuses SMAppService's register from a program a shell started, so the launcher runs through `open`; -W waits until it exits.
-function launchApp(args: string[], ctx: CliContext) {
-  return exec("open", ["-W", "-a", appPath(ctx), "--args", ...args], ctx, true);
-}
-
-export async function uninstallNode(ctx: CliContext) {
-  await stopNode("uninstall", ctx);
-  removeLaunchAgent(ctx);
-  rmSync(appPath(ctx), { recursive: true, force: true });
 }
 
 type Release = { version: string; zip: string };

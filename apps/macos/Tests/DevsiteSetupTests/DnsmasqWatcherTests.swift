@@ -115,10 +115,14 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false,
     process.standardError = FileHandle.nullDevice
     try process.run()
     // Each wait has its own limit, as a machine busy with the other tests runs the scripts slowly.
+    // SIGTERM before "end" reaches the watcher before its trap is set, so the wait is long enough for a full test run.
     if term {
-        let ended = Date().addingTimeInterval(10)
+        let ended = Date().addingTimeInterval(30)
         while readText(log)?.contains("end") != true, Date() < ended {
             try await Task.sleep(for: .milliseconds(20))
+        }
+        if readText(log)?.contains("end") != true {
+            Issue.record("the watcher did not reach its last step within 30 s")
         }
         process.terminate()
     }

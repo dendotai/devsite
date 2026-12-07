@@ -72,7 +72,7 @@ private func listensOn443(_ server: Json) -> Bool {
 }
 
 /// The outermost object whose tag is `tag`, searched in document order.
-private func findTagged(_ node: Json, _ tag: String) -> Json? {
+func findTagged(_ node: Json, _ tag: String) -> Json? {
     switch node {
     case let .array(items):
         return items.lazy.compactMap { findTagged($0, tag) }.first
@@ -87,7 +87,7 @@ private func findTagged(_ node: Json, _ tag: String) -> Json? {
 }
 
 /// encodeURIComponent's set: letters, digits, and -_.!~*'() stay.
-private func adminConfigPath(_ path: [String]) -> String {
+func adminConfigPath(_ path: [String]) -> String {
     var allowed = CharacterSet.alphanumerics
         .intersection(CharacterSet(charactersIn: Unicode.Scalar(0) ..< Unicode.Scalar(128)))
     allowed.insert(charactersIn: "-_.!~*'()")
@@ -233,19 +233,66 @@ private func swapTagged(_ node: inout Json, _ tag: String, _ body: Json) -> Bool
     return false
 }
 
-/// What a PUT or PATCH does to a config, as Caddy's admin API does it: for a JSON file the setup edits, and for the plan of the ops after it.
+/// Removes the first object tagged `tag`: a child of this node first, then one deeper, in document order; false when none holds the tag.
+private func removeTagged(_ node: inout Json, _ tag: String) -> Bool {
+    switch node {
+    case var .object(fields):
+        if let index = fields.firstIndex(where: { $0.value["@id"]?.text == tag }) {
+            fields.remove(at: index)
+            node = .object(fields)
+            return true
+        }
+        for index in fields.indices where removeTagged(&fields[index].value, tag) {
+            node = .object(fields)
+            return true
+        }
+    case var .array(items):
+        if let index = items.firstIndex(where: { $0["@id"]?.text == tag }) {
+            items.remove(at: index)
+            node = .array(items)
+            return true
+        }
+        for index in items.indices where removeTagged(&items[index], tag) {
+            node = .array(items)
+            return true
+        }
+    default:
+        break
+    }
+    return false
+}
+
+/// What a request does to a config, as Caddy's admin API does it: for a JSON file the setup or `uninstall` edits, and for the plan of the ops after it.
 func applyOp(_ config: Json, _ request: AdminOp) -> Json {
     var next = config
+    let tag = String(request.path.dropFirst("/id/".count))
     if request.method == "PATCH" {
-        _ = swapTagged(&next, String(request.path.dropFirst("/id/".count)), request.body)
+        _ = swapTagged(&next, tag, request.body)
+        return next
+    }
+    if request.method == "DELETE", request.path.hasPrefix("/id/") {
+        _ = removeTagged(&next, tag)
         return next
     }
     let path = request.path.replacing(/^\/config\/?/, with: "").split(separator: "/").map {
         String($0).removingPercentEncoding ?? String($0)
     }
-    guard let last = path.last else { return request.body }
+    guard let last = path.last else { return request.method == "DELETE" ? .null : request.body }
     _ = next.update(at: path.dropLast()[...]) { parent in
-        if case var .array(items) = parent, let index = Int(last) {
+        if request.method == "DELETE" {
+            switch parent {
+            case var .object(fields):
+                fields.removeAll { $0.key == last }
+                parent = .object(fields)
+            case var .array(items):
+                if let index = Int(last), items.indices.contains(index) {
+                    items.remove(at: index)
+                }
+                parent = .array(items)
+            default:
+                break
+            }
+        } else if case var .array(items) = parent, let index = Int(last) {
             items.insert(request.body, at: min(index, items.count))
             parent = .array(items)
         } else {

@@ -13,7 +13,7 @@ let package = Package(
     ],
     targets: [
         .executableTarget(name: "devsite", dependencies: ["DevsiteNode", "DevsiteSetup"]),
-        // The machine commands: the setup and the checks `doctor` runs, and later `uninstall` and `ca` (ADR 0007).
+        // The machine commands (ADR 0007): the setup, the checks `doctor` runs, `uninstall`, and `ca`.
         .target(
             name: "DevsiteSetup",
             dependencies: ["DevsiteNode"],

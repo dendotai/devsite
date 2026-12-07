@@ -1,17 +1,20 @@
-// `devsite read-route` and `devsite delete-route`, for `uninstall` on the last machine (#180). Only this signed binary reads the Tailscale secret with no prompt, so the binary calls Tailscale's API itself and the secret never leaves it.
+// The split DNS route as `uninstall` on the last machine reads and deletes it (#180). Only this signed binary reads the Tailscale secret with no prompt, so the binary calls Tailscale's API itself and the secret never leaves it.
 
-/// Prints the nameservers of the `internal` route, one per line, none for no route.
-public func readRouteCommand(env: [String: String]) async -> Int32 {
-    guard let secret = await readSecret(env: env),
-          let route = await SplitDnsApi(secret: secret, env: env).read() else { return 1 }
-    for nameserver in route {
-        print(nameserver)
-    }
-    return 0
+/// The nameservers of the `internal` route, none for no route; nil when the secret or Tailscale's API gives no answer. secret: one read elsewhere, as `security` reads one stored before #180; nil reads the one this binary stored.
+public func readRoute(secret: String?, env: [String: String]) async -> [String]? {
+    guard let key = await secretOrStored(secret, env) else { return nil }
+    return await SplitDnsApi(secret: key, env: env).read()
 }
 
-/// Deletes the `internal` route; 0 once Tailscale's API shows none.
-public func deleteRouteCommand(env: [String: String]) async -> Int32 {
-    guard let secret = await readSecret(env: env) else { return 1 }
-    return await SplitDnsApi(secret: secret, env: env).clear() ? 0 : 1
+/// True once Tailscale's API shows no `internal` route.
+public func deleteRoute(secret: String?, env: [String: String]) async -> Bool {
+    guard let key = await secretOrStored(secret, env) else { return false }
+    return await SplitDnsApi(secret: key, env: env).clear()
+}
+
+private func secretOrStored(_ secret: String?, _ env: [String: String]) async -> String? {
+    if let secret {
+        return secret
+    }
+    return await readSecret(env: env)
 }
