@@ -166,7 +166,7 @@ extension Context {
     func planDnsmasq(_ dnsmasq: Dnsmasq, _ temps: TempFiles) -> DnsmasqPlan {
         let paths = dnsmasq.paths
         let changes = dnsmasqChanges(dnsmasq)
-        let dir = (paths.conf as NSString).deletingLastPathComponent
+        let dir = paths.rootDir
         let owner = ["-m", "644", "-o", "root", "-g", "wheel"]
         let writes = changes.isEmpty ? [] : [RootCommand(["install", "-d", "-m", "755", dir])]
             + changes.map { RootCommand(["install"] + owner + [temps.write($0.next), $0.abs]) }
@@ -211,7 +211,7 @@ extension Context {
     /// The root commands that stop devsite's dnsmasq and delete its files, for `uninstall`; nil when none of them is left. A dnsmasq of the user's own is never touched (ADR 0003).
     func removeDnsmasqCommands() -> [RootCommand]? {
         let paths = dnsmasqPaths
-        let dir = (paths.conf as NSString).deletingLastPathComponent
+        let dir = paths.rootDir
         let loaded = dnsmasqLoaded
         guard loaded || exists(paths.plist) || exists(dir) else { return nil }
         let unload = loaded ? [RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]), waitUntilUnloaded()] :

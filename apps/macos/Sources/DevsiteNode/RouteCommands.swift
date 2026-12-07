@@ -1,4 +1,4 @@
-// The split DNS route as `uninstall` on the last machine reads and deletes it (#180). Only this signed binary reads the Tailscale secret with no prompt, so the binary calls Tailscale's API itself and the secret never leaves it.
+// The split DNS route as `uninstall` on the last machine reads and deletes it (#180). Only this signed binary reads the secret devsite.app stored with no prompt, so the binary calls Tailscale's API itself and that secret never leaves it; a secret stored before #180 comes in read through `security`.
 
 /// The nameservers of the `internal` route, none for no route; nil when the secret or Tailscale's API gives no answer. secret: one read elsewhere, as `security` reads one stored before #180; nil reads the one this binary stored.
 public func readRoute(secret: String?, env: [String: String]) async -> [String]? {

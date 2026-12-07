@@ -72,7 +72,7 @@ private func listensOn443(_ server: Json) -> Bool {
 }
 
 /// The outermost object whose tag is `tag`, searched in document order.
-func findTagged(_ node: Json, _ tag: String) -> Json? {
+private func findTagged(_ node: Json, _ tag: String) -> Json? {
     switch node {
     case let .array(items):
         return items.lazy.compactMap { findTagged($0, tag) }.first

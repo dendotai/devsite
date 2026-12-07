@@ -9,6 +9,11 @@ struct DnsmasqPaths {
     let conf: String
     let watcher: String
     let plist: String
+
+    /// The root-owned directory that holds the conf and the watcher.
+    var rootDir: String {
+        (conf as NSString).deletingLastPathComponent
+    }
 }
 
 /// binary: Homebrew's dnsmasq, nil with no Homebrew on this machine. confNow: devsite's config as it is on disk. staleIp: the listen address of that config, when it names another IP.

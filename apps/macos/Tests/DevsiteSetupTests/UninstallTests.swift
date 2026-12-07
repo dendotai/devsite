@@ -111,3 +111,14 @@ import Testing
     #expect(result.stderr.contains("and devsite.app did not start it"))
     #expect(FileManager.default.fileExists(atPath: devsite.supportDir))
 }
+
+@Test func `a sudo call that fails stops uninstall: the secret stays, and nothing reads as removed`() throws {
+    let devsite = try UninstallMachine()
+    devsite.machine.fake("sudo", "exit 1")
+    let result = devsite.uninstall()
+    #expect(result.status == 1)
+    #expect(devsite.secretKept)
+    #expect(!result.calls.contains { $0.hasPrefix("security delete-generic-password") })
+    #expect(!result.stdout.contains(ownFilesRemoved))
+    #expect(result.stderr.contains("devsite uninstall stopped: the sudo call failed"))
+}

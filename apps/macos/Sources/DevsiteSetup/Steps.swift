@@ -141,7 +141,8 @@ extension Context {
             succeeded = runAsRoot(rootCommands)
         }
         await afterRoot()
-        for (index, step) in steps.enumerated() {
+        // A step after a failed sudo call would remove what the root steps still need, as the secret uninstall deletes last.
+        for (index, step) in steps.enumerated() where succeeded {
             guard case let .afterRoot(body) = step.action else { continue }
             write("\n\(stepLine(step, index, steps.count, inPlan: false))\n")
             try await body()

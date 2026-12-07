@@ -101,11 +101,7 @@ extension Context {
         if asRoot {
             return Step(text: text, repair: nil, action: .root([RootCommand(reload)]))
         }
-        return Step(text: text, repair: nil, action: .run { [self] in
-            guard runInTerminal(reload[0], Array(reload.dropFirst())) == 0 else {
-                throw StepFailure("`\(shellLine(reload))` failed")
-            }
-        })
+        return Step(text: text, repair: nil, action: .run(inTerminal(reload)))
     }
 
     /// A Caddy with no config file holds devsite's objects only in its live config.
@@ -147,7 +143,7 @@ extension Context {
         if confirm("\n\(paint(.bold, "Remove devsite's part of your Caddy config?"))", defaultYes: true,
                    terminal: terminal)
         {
-            _ = try await runSteps(removal.steps) {}
+            try await runOrStop(removal.steps)
             printNextSteps(removal.steps)
             write(removal.steps.contains { $0.handedLine != nil }
                 ? "\nDo the next steps above to remove devsite's part of your Caddy config.\n"

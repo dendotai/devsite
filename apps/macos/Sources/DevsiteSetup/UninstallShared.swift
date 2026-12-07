@@ -4,8 +4,13 @@ import Foundation
 
 private let dnsAdminUrl = "https://login.tailscale.com/admin/dns"
 
+private enum RouteSecret {
+    case storedByApp
+    case readBySecurity(String)
+}
+
 extension Context {
-    func planShared(_ temps: TempFiles, _: Int32) async -> SharedPlan {
+    func planShared(_ temps: TempFiles) async -> SharedPlan {
         var plan = SharedPlan()
         await planRoute(&plan)
         let settings = try? readSettings(self).get()
@@ -23,22 +28,26 @@ extension Context {
         return plan
     }
 
-    /// A secret devsite.app stored is read by this binary alone; one stored before #180 trusts `security`, which reads it with no prompt.
-    private func routeSecret() -> (held: Bool, secret: String?) {
+    /// The secret the route calls need: nil when the Keychain holds none uninstall can read; an empty secret reads the one devsite.app stored, which this binary alone reads; one stored before #180 trusts `security`, which reads it with no prompt.
+    private func routeSecret() -> RouteSecret? {
         switch secretState() {
         case .missing:
-            return (false, nil)
+            return nil
         case .devsiteApp:
-            return (true, nil)
+            return .storedByApp
         case .anyProgram:
             let read = exec("security", ["find-generic-password"] + secretArgs + ["-w"])
-            return read.status == 0 && !read.out.isEmpty ? (true, read.out) : (false, nil)
+            return read.status == 0 && !read.out.isEmpty ? .readBySecurity(read.out) : nil
         }
     }
 
     private func planRoute(_ plan: inout SharedPlan) async {
-        let (held, secret) = routeSecret()
-        guard held else { return }
+        guard let held = routeSecret() else { return }
+        let secret = if case let .readBySecurity(text) = held {
+            text
+        } else {
+            nil as String?
+        }
         plan.showOauthClientLink = true
         if case .answered = await readNode(),
            let other = await readPeers().first(where: { $0.state == .sameProtocol })
@@ -77,14 +86,14 @@ extension Context {
     }
 
     /// sudo prints no command, so the run prints it first.
-    private func asRoot(_ command: [String]) -> () async throws -> Void {
+    private func rootChange(_ command: [String]) -> () async throws -> Void {
         { [self] in
             write("  sudo \(shellLine(command))\n")
             guard runAsRoot([[command]]) else { throw StepFailure("`sudo \(shellLine(command))` failed") }
         }
     }
 
-    private func inTerminal(_ command: [String]) -> () async throws -> Void {
+    func inTerminal(_ command: [String]) -> () async throws -> Void {
         { [self] in
             guard runInTerminal(command[0], Array(command.dropFirst())) == 0 else {
                 throw StepFailure("`\(shellLine(command))` failed")
@@ -105,11 +114,10 @@ extension Context {
             defaultYes: false,
             done: "This machine no longer trusts Caddy's local CA.",
             kept: "This machine still trusts Caddy's local CA.",
-            run: asRoot(["caddy", "untrust", "--cert", root]),
+            run: rootChange(["caddy", "untrust", "--cert", root]),
         ))
     }
 
-    /// `brew services info` names whether launchd has Caddy's service loaded.
     private func caddyServiceLoaded() -> Bool {
         let brew = exec("brew", ["services", "info", "caddy", "--json"])
         guard brew.status == 0,
@@ -133,7 +141,7 @@ extension Context {
                 defaultYes: false,
                 done: "Caddy's Homebrew service is stopped.",
                 kept: "Caddy's Homebrew service stays.",
-                run: install?.user == .root ? asRoot(stop) : inTerminal(stop),
+                run: install?.user == .root ? rootChange(stop) : inTerminal(stop),
             ))
         }
         for (formula, name) in [("caddy", "Caddy"), ("dnsmasq", "dnsmasq")] where exists("\(prefix)/opt/\(formula)") {
@@ -164,7 +172,7 @@ extension Context {
             write("\(paint(.green, item.done))\n")
             return true
         } catch {
-            writeError("\((error as? StepFailure)?.message ?? String(describing: error))\n")
+            writeFailure(error)
             return false
         }
     }

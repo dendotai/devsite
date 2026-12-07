@@ -41,6 +41,20 @@ struct SharedPlan {
 }
 
 extension Context {
+    /// A failed sudo call leaves root files in place, so uninstall stops before it reports them removed.
+    func runOrStop(_ steps: [Step]) async throws {
+        guard try await runSteps(steps, afterRoot: {}) else {
+            throw StepFailure("\ndevsite uninstall stopped: the sudo call failed. Run `bunx devsite uninstall` again.")
+        }
+    }
+
+    /// A step's failure prints its own message; any other error prints as Swift describes it.
+    func writeFailure(_ error: Error) {
+        writeError("\((error as? StepFailure)?.message ?? String(describing: error))\n")
+    }
+}
+
+extension Context {
     func uninstall() async -> Int32 {
         if refuseRoot("uninstall", sudoNote: "it calls sudo itself for the steps that need it",
                       rerun: "bunx devsite uninstall")
@@ -52,7 +66,7 @@ extension Context {
         do {
             return try await runUninstall(temps)
         } catch {
-            writeError("\((error as? StepFailure)?.message ?? String(describing: error))\n")
+            writeFailure(error)
             return 1
         }
     }
@@ -69,7 +83,7 @@ extension Context {
             try printPlanWithNoTerminal(steps, caddy, temps)
             return 1
         }
-        let shared = await planShared(temps, terminal)
+        let shared = await planShared(temps)
         var routeOk = true
         if !steps.isEmpty {
             guard let asked = try await removeOwnFiles(steps, shared, terminal) else { return 1 }
@@ -87,7 +101,7 @@ extension Context {
             write(nothing)
             return 0
         }
-        let shared = await planShared(temps, terminal)
+        let shared = await planShared(temps)
         guard !shared.items.isEmpty || !shared.notes.isEmpty else {
             write(nothing)
             return 0
@@ -122,7 +136,7 @@ extension Context {
         } else {
             true
         }
-        _ = try await runSteps(steps) {}
+        try await runOrStop(steps)
         printNextSteps(steps)
         write("\n\(paint(.green, "devsite's own files are removed from this machine."))\n")
         return routeOk
@@ -175,7 +189,7 @@ extension Context {
             let paths = dnsmasqPaths
             steps.append(Step(
                 text: "stop devsite's dnsmasq and remove its LaunchDaemon and root files",
-                details: [paths.plist, (paths.conf as NSString).deletingLastPathComponent], repair: nil,
+                details: [paths.plist, paths.rootDir], repair: nil,
                 action: .root(commands),
             ))
         }
