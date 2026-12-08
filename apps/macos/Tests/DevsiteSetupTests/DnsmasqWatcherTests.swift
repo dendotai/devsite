@@ -10,7 +10,7 @@ private let lanLine = "\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1
 /// In 100.0.0.0/8 but outside Tailscale's 100.64.0.0/10.
 private let other100Line = "\tinet 100.20.1.2 netmask 0xffffff00"
 
-/// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would. The watcher starts dnsmasq in the background, so nothing else orders dnsmasq's lines before "end": scutil first waits until the log holds FAKE_LINES_BEFORE_END lines, and touches FAKE_LATE when they do not come within 5 s. FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it; a full test run can hold up this test's next look for over 30 s, and a scutil that ended by then sends the watcher down its exit 1 path.
+/// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would. The watcher starts dnsmasq in the background, so nothing else orders dnsmasq's lines before "end": scutil first waits until the log holds FAKE_LINES_BEFORE_END lines, and touches FAKE_LATE when they do not come within 30 s, as long as a loaded full run can stall a test. FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it; a full test run can hold up this test's next look for over 30 s, and a scutil that ended by then sends the watcher down its exit 1 path.
 private let fakeScutil = """
 #!/bin/zsh -f
 looked() { local n=$1; while (( $(wc -l < $FAKE_LOOKS) < n )); do sleep 0.01; done; sleep 0.1 }
@@ -27,7 +27,7 @@ for step in "${(@f)$(<$FAKE_STEPS)}"; do
   esac
 done
 zmodload zsh/datetime
-late=$(( EPOCHREALTIME + 5 ))
+late=$(( EPOCHREALTIME + 30 ))
 while (( $(wc -l < $FAKE_LOG) < FAKE_LINES_BEFORE_END )); do
   (( EPOCHREALTIME > late )) && { : > $FAKE_LATE; break }
   sleep 0.01
@@ -140,7 +140,7 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false, term
         return
     }
     if FileManager.default.fileExists(atPath: late) {
-        Issue.record("the log did not hold its \(linesBeforeEnd) lines before \"end\" within 5 s")
+        Issue.record("the log did not hold its \(linesBeforeEnd) lines before \"end\" within 30 s")
     }
     let lines = (readText(log) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n")
         .map(String.init)
