@@ -58,7 +58,8 @@ for workflow in $(jq -r --arg only "$only_workflow" '[.jobs[] | select(.category
                     state=success
                     break
                     ;;
-                failure | timed_out | startup_failure)
+                # A run on dev starts every listed job, so a skipped one means the gate `choose-jobs` failed and the job never ran.
+                failure | timed_out | startup_failure | skipped)
                     state=failure run_url=$url run_start=$created
                     break
                     ;;

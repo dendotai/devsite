@@ -58,14 +58,17 @@ if [ "$BASE" = main ]; then
 fi
 
 chosen=()
+# Read into a variable first, so `set -e` stops the gate when the script fails; a failed gate skips every job, which the PR shows as red.
+not_passing=$("$here/get-failed-dev-jobs.sh" "$workflow")
 while IFS=$'\t' read -r state _ job run_url _ _; do
+    [ -n "$job" ] || continue
     case "$state" in
         failure) echo "::notice::$job runs in this PR because its last run on dev failed: $run_url" ;;
         stopped) echo "::notice::$job runs in this PR because its newest run on dev stopped with no result: $run_url" ;;
         *) echo "::notice::$job runs in this PR because dev has no finished run of it." ;;
     esac
     chosen+=("$job")
-done < <("$here/get-failed-dev-jobs.sh" "$workflow")
+done <<<"$not_passing"
 
 changed=$(gh api "repos/{owner}/{repo}/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename')
 while IFS=$'\t' read -r job pattern; do

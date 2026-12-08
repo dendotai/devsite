@@ -13,7 +13,7 @@ if [ ! -x "$here/get-failed-dev-jobs.sh" ]; then
     exit 0
 fi
 
-notice() {
+pass_with_notice() {
     jq -nc --arg message "$1" '{systemMessage: $message}'
     exit 0
 }
@@ -50,7 +50,7 @@ case "$base" in
 esac
 
 if ! jobs=$(cd "$root" && "$here/get-failed-dev-jobs.sh" 2>&1); then
-    notice "block-pr-while-dev-jobs-fail.sh could not read the after-merge jobs on dev, so it let the PR through: $jobs"
+    pass_with_notice "block-pr-while-dev-jobs-fail.sh could not read the after-merge jobs on dev, so it let the PR through: $jobs"
 fi
 
 message="" unknown=""
@@ -63,7 +63,8 @@ while IFS=$'\t' read -r state workflow job run_url run_start running_url; do
             ;;
         *) continue ;;
     esac
-    if grep -qF "$run_url" <<<"$body"; then
+    # The URL ends at a character that is not a digit, so run 123 is not found inside run 1234.
+    if grep -qE "${run_url//./\\.}([^0-9]|\$)" <<<"$body"; then
         continue
     fi
     if [ "$state" = failure ]; then
@@ -94,5 +95,5 @@ if [ -n "$message" ]; then
     exit 2
 fi
 if [ -n "$unknown" ]; then
-    notice "block-pr-while-dev-jobs-fail.sh found no result on dev (no finished run, or \`gh\` could not read the runs) for:${unknown%;}. The PR's CI runs those jobs."
+    pass_with_notice "block-pr-while-dev-jobs-fail.sh found no result on dev (no finished run, or \`gh\` could not read the runs) for:${unknown%;}. The PR's CI runs those jobs."
 fi

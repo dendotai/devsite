@@ -1,4 +1,4 @@
-# CI — every PR proves typecheck, lint, and tests. The slow jobs listed in checks/ci/after-merge-jobs.json (`analyze-swift`) run after the merge instead, on the push to dev, which runs nothing else, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when each job runs. Repo-hygiene automation lives in maintenance.yml, deliberately kept separate: this workflow only judges code.
+# CI — every PR proves typecheck, lint, and tests. The slow jobs listed in checks/ci/after-merge-jobs.json run after the merge instead, on the push to dev, which runs nothing else, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when each job runs. Repo-hygiene automation lives in maintenance.yml, deliberately kept separate: this workflow only judges code.
 name: CI
 
 on:

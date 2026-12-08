@@ -129,6 +129,17 @@ describe("get-failed-dev-jobs.sh", () => {
     expect(getFailed([{ id: 2, jobs: { e2e: "success", scan: "success" } }])).toEqual([]);
   });
 
+  test("a job that a failed gate skipped on dev counts as failed, not as the older pass", () => {
+    const lines = getFailed([
+      { id: 2, jobs: { "choose-jobs": "failure", e2e: "skipped", scan: "skipped" } },
+      { id: 1, jobs: { e2e: "success", scan: "success" } },
+    ]);
+    expect(lines.map((line) => [line[0], line[2], line[3]])).toEqual([
+      ["failure", "e2e", runUrl(2)],
+      ["failure", "scan", runUrl(2)],
+    ]);
+  });
+
   test("prints a job whose last finished run failed, with a newer run that still goes", () => {
     const lines = getFailed([
       { id: 3, status: "in_progress" },
@@ -243,6 +254,23 @@ describe("choose-jobs.sh", () => {
     }
   });
 
+  test("fails when it cannot read the jobs on dev, so the PR shows a red gate, not a silent pass", () => {
+    const { dir, repo, env } = setup(GREEN);
+    const broken = join(dir, "broken.json");
+    writeFileSync(broken, "{");
+    const result = spawnSync(join(repo, GATE_DIR, "choose-jobs.sh"), ["slow.yml"], {
+      env: {
+        ...env,
+        AFTER_MERGE_JOBS: broken,
+        GITHUB_OUTPUT: join(dir, "output"),
+        EVENT: "pull_request",
+        BASE: "dev",
+        PR: "7",
+      },
+    });
+    expect(result.status).not.toBe(0);
+  });
+
   test("a PR into dev runs no listed job while dev is green", () => {
     expect(
       choose({ EVENT: "pull_request", BASE: "dev" }, GREEN, { files: [{ filename: "src/a.ts" }] }),
@@ -330,6 +358,10 @@ describe("block-pr-while-dev-jobs-fail.sh", () => {
 
   test("lets the PR through when its body holds the failed run's URL", () => {
     expect(hook(`gh pr create --body "Fixes ${runUrl(2)}"`, RED).status).toBe(0);
+  });
+
+  test("a body that names another run whose number starts the same way does not count", () => {
+    expect(hook(`gh pr create --body "Fixes ${runUrl(2)}5"`, RED).status).toBe(2);
   });
 
   test("reads the body from `--body-file`", () => {
