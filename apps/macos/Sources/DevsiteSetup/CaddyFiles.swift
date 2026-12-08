@@ -145,10 +145,13 @@ private func toMainLines() -> [String] {
     ]
 }
 
-/// Inside reverse_proxy, because Caddy runs a bare header line before the guard. A 101 goes past it, so a WebSocket still opens.
+/// Inside reverse_proxy, because Caddy runs a bare header line before the guard. A 101 goes past it, so a WebSocket still opens. The cap keeps Caddy's connections under the node's listen queue (128 on macOS), so a page's module burst gets no reset (#233).
 private func toNodeLines() -> [String] {
     [
         "\treverse_proxy 127.0.0.1:\(nodePort) {",
+        "\t\ttransport http {",
+        "\t\t\tmax_conns_per_host 100",
+        "\t\t}",
         "\t\t@answer status 2xx 3xx 4xx 5xx",
         "\t\thandle_response @answer {",
         "\t\t\theader >Alt-Svc clear",
