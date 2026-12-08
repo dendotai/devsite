@@ -151,7 +151,9 @@ final class NodeCore: @unchecked Sendable {
         if let pool = pools[port] {
             return pool
         }
-        let pool = DevServerPool(port: port, loop: loop)
+        let idle = env["DEVSITE_DEV_SERVER_IDLE_MS"].flatMap(Int64.init)
+            .map(TimeAmount.milliseconds) ?? devServerIdleTimeout
+        let pool = DevServerPool(port: port, loop: loop, idleTimeout: idle)
         pools[port] = pool
         return pool
     }

@@ -6,7 +6,7 @@ import NIOCore
 import NIOHTTP1
 import NIOPosix
 
-/// The node's own listener and request handling, with no tailnet: a name not live here gets the offline page.
+/// The node's own listener and request handling, with no tailnet: a name not live here gets the offline page. An idle connection to a dev server stays a minute, so a test the machine slows down never meets the idle limit by chance.
 final class TestNode {
     private let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     private let home: String
@@ -14,9 +14,16 @@ final class TestNode {
     private let channel: Channel
     let port: Int
 
-    init() throws {
+    convenience init() throws {
+        try self.init(idleMilliseconds: 60000)
+    }
+
+    init(idleMilliseconds: Int) throws {
         home = FileManager.default.temporaryDirectory.appending(path: "devsite-node-\(UUID().uuidString)").path
-        core = NodeCore(loop: group.next(), env: ["DEVSITE_USER_HOME": home])
+        core = NodeCore(
+            loop: group.next(),
+            env: ["DEVSITE_USER_HOME": home, "DEVSITE_DEV_SERVER_IDLE_MS": String(idleMilliseconds)],
+        )
         channel = try listen(core: core, group: group, port: 0)
         port = channel.localAddress?.port ?? 0
     }
@@ -30,6 +37,11 @@ final class TestNode {
                 lastUsed: String(today), devsiteVersion: "0.0.0", startCommand: nil,
             ))
         }.wait()
+    }
+
+    /// Requests that wait in the node for a connection to the dev server on the port.
+    func waiting(port: Int) throws -> Int {
+        try core.loop.submit { [core] in core.pool(port).waitingCount }.wait()
     }
 
     func isLive(_ name: String) throws -> Bool {

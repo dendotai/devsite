@@ -5,7 +5,7 @@ import NIOPosix
 
 /// The most connections the node holds to one dev server at once, far under the listen queue. A request past it waits in the node for a free connection.
 let maxDevServerConnections = 32
-/// Under Vite's 5 s keep-alive, so the node closes an idle connection before the dev server does.
+/// Under Vite's 5 s keep-alive, so the node closes an idle connection before the dev server does. DEVSITE_DEV_SERVER_IDLE_MS changes it in tests.
 let devServerIdleTimeout = TimeAmount.seconds(2)
 /// The dial_timeout of the Caddy route to the main machine.
 let devServerConnectTimeout = TimeAmount.milliseconds(1500)
@@ -23,6 +23,7 @@ final class PoolTicket {
 final class DevServerPool: @unchecked Sendable {
     private let port: Int
     private let loop: EventLoop
+    private let idleTimeout: TimeAmount
     /// Connections that count against the cap: connecting, in use, and idle.
     private var open = 0
     private var idle: [(channel: Channel, timer: Scheduled<Void>)] = []
@@ -30,9 +31,15 @@ final class DevServerPool: @unchecked Sendable {
     /// The project left this port: a connection that comes back closes.
     private var retired = false
 
-    init(port: Int, loop: EventLoop) {
+    init(port: Int, loop: EventLoop, idleTimeout: TimeAmount) {
         self.port = port
         self.loop = loop
+        self.idleTimeout = idleTimeout
+    }
+
+    /// Requests that wait for a connection.
+    var waitingCount: Int {
+        waiting.count
     }
 
     /// An idle connection, or a new one within the cap; past the cap, the ticket waits with no time limit. fresh: a new connection only, for a request sent again.
@@ -59,7 +66,7 @@ final class DevServerPool: @unchecked Sendable {
             waiting.removeFirst()
             return hand(channel, reused: true, to: next)
         }
-        let timer = loop.scheduleTask(in: devServerIdleTimeout) { channel.close(promise: nil) }
+        let timer = loop.scheduleTask(in: idleTimeout) { channel.close(promise: nil) }
         idle.append((channel, timer))
         serve()
     }

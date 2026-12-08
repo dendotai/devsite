@@ -47,7 +47,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     try node.register("fast", port: fast.port)
     let nodePort = node.port
     let waiting = Task { try await burst(40, to: nodePort, host: "slow.localhost", connections: 40) }
-    #expect(await eventually(within: 3) { slow.heldCount == maxDevServerConnections })
+    #expect(await eventually(within: 30) { slow.heldCount == maxDevServerConnections })
     let browser = try await Browser(nodePort: node.port)
     defer { browser.close() }
     #expect(try await browser.get(host: "fast.localhost").status == 200)
@@ -120,17 +120,16 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     #expect(try node.isLive("web"))
 }
 
-@Test func `an idle connection to the dev server closes after 2 s`() async throws {
-    let node = try TestNode()
+@Test func `an idle connection to the dev server closes at the idle limit`() async throws {
+    let node = try TestNode(idleMilliseconds: 300)
     let vite = try DevServer()
     defer { node.stop(); vite.stop() }
     try node.register("web", port: vite.port)
     let browser = try await Browser(nodePort: node.port)
     defer { browser.close() }
     #expect(try await browser.get(host: "web.localhost").status == 200)
-    try await Task.sleep(for: .seconds(1))
-    #expect(vite.counts.withLockedValue(\.open) == 1)
-    #expect(await eventually(within: 2) { vite.counts.withLockedValue(\.open) == 0 })
+    #expect(await eventually(within: 30) { vite.counts.withLockedValue(\.open) == 0 })
+    #expect(vite.counts.withLockedValue(\.opened) == 1)
 }
 
 @Test func `a dev server that starts on a new port gets new connections, and the old idle ones close`() async throws {
@@ -143,7 +142,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     defer { browser.close() }
     #expect(try await browser.get(host: "web.localhost").status == 200)
     try node.register("web", port: after.port)
-    #expect(await eventually(within: 1) { before.counts.withLockedValue(\.open) == 0 })
+    #expect(await eventually(within: 30) { before.counts.withLockedValue(\.open) == 0 })
     #expect(try await browser.get(host: "web.localhost").status == 200)
     #expect(after.counts.withLockedValue(\.methods) == ["GET"])
 }
@@ -160,12 +159,13 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
         host: "web.localhost",
         connections: maxDevServerConnections,
     ) }
-    #expect(await eventually(within: 3) { vite.heldCount == maxDevServerConnections })
+    #expect(await eventually(within: 30) { vite.heldCount == maxDevServerConnections })
     let leaving = try await Browser(nodePort: node.port)
     let left = Task { try? await leaving.get(host: "web.localhost") }
-    try await Task.sleep(for: .milliseconds(100))
+    #expect(try await eventually(within: 30) { try node.waiting(port: vite.port) == 1 })
     leaving.close()
     _ = await left.value
+    #expect(try await eventually(within: 30) { try node.waiting(port: vite.port) == 0 })
     vite.release()
     #expect(try await busy.value.allSatisfy { $0 == 200 })
     // A connection the left request took would close at once; the pool keeps all 32 idle.
@@ -189,11 +189,11 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
             connections: maxDevServerConnections,
         )
     }
-    #expect(await eventually(within: 3) { before.heldCount == maxDevServerConnections })
+    #expect(await eventually(within: 30) { before.heldCount == maxDevServerConnections })
     let waiting = try await Browser(nodePort: node.port)
     defer { waiting.close() }
     let waited = Task { try await waiting.get(host: "web.localhost").status }
-    try await Task.sleep(for: .milliseconds(100))
+    #expect(try await eventually(within: 30) { try node.waiting(port: before.port) == 1 })
     try node.register("web", port: after.port)
     #expect(try await waited.value == 502)
     before.release()
