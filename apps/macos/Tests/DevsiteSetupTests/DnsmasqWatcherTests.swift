@@ -45,13 +45,13 @@ cat $FAKE_ADDRESSES
 
 """
 
-/// FAKE_EXITS: dnsmasq stops at once, as it does when its config names an absent listen address. zsh runs the trap at once while it waits on a builtin wait, not on a foreground sleep.
+/// FAKE_EXITS: dnsmasq stops at once, as it does when its config names an absent listen address. zsh runs the trap at once while it waits on a builtin wait, not on a foreground sleep. The sleep outlasts a full test run's stall: a stand-in that ended on its own logs no "stop".
 private let fakeDnsmasq = """
 #!/bin/zsh -f
 print "start $*" >> $FAKE_LOG
 [[ -n $FAKE_EXITS ]] && { print exited >> $FAKE_LOG; exit 2 }
 trap 'print stop >> $FAKE_LOG; kill $!; exit 0' TERM
-sleep 30 & wait $!
+sleep 600 & wait $!
 
 """
 
