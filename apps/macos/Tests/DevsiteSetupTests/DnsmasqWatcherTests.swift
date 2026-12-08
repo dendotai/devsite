@@ -10,7 +10,7 @@ private let lanLine = "\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1
 /// In 100.0.0.0/8 but outside Tailscale's 100.64.0.0/10.
 private let other100Line = "\tinet 100.20.1.2 netmask 0xffffff00"
 
-/// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would; FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it; a full test run can hold up this test's next look for over 30 s, and a scutil that ended by then sends the watcher down its exit 1 path.
+/// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would. The watcher starts dnsmasq in the background, so nothing else orders dnsmasq's lines before "end": scutil first waits until the log holds FAKE_LINES_BEFORE_END lines, and touches FAKE_LATE when they do not come within 30 s, as long as a loaded full run can stall a test. FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it; a full test run can hold up this test's next look for over 30 s, and a scutil that ended by then sends the watcher down its exit 1 path.
 private let fakeScutil = """
 #!/bin/zsh -f
 looked() { local n=$1; while (( $(wc -l < $FAKE_LOOKS) < n )); do sleep 0.01; done; sleep 0.1 }
@@ -26,6 +26,12 @@ for step in "${(@f)$(<$FAKE_STEPS)}"; do
     *) sleep $step ;;
   esac
 done
+zmodload zsh/datetime
+late=$(( EPOCHREALTIME + 30 ))
+while (( $(wc -l < $FAKE_LOG) < FAKE_LINES_BEFORE_END )); do
+  (( EPOCHREALTIME > late )) && { : > $FAKE_LATE; break }
+  sleep 0.01
+done
 print end >> $FAKE_LOG
 [[ -n $FAKE_HOLD ]] && exec sleep 600
 
@@ -39,13 +45,13 @@ cat $FAKE_ADDRESSES
 
 """
 
-/// FAKE_EXITS: dnsmasq stops at once, as it does when its config names an absent listen address. zsh runs the trap at once while it waits on a builtin wait, not on a foreground sleep.
+/// FAKE_EXITS: dnsmasq stops at once, as it does when its config names an absent listen address. zsh runs the trap at once while it waits on a builtin wait, not on a foreground sleep. The sleep outlasts a full test run's stall: a stand-in that ended on its own logs no "stop".
 private let fakeDnsmasq = """
 #!/bin/zsh -f
 print "start $*" >> $FAKE_LOG
 [[ -n $FAKE_EXITS ]] && { print exited >> $FAKE_LOG; exit 2 }
 trap 'print stop >> $FAKE_LOG; kill $!; exit 0' TERM
-sleep 30 & wait $!
+sleep 600 & wait $!
 
 """
 
@@ -85,14 +91,15 @@ private struct Scripts {
     }
 }
 
-/// Runs the watcher until it exits and returns the log: the stand-in dnsmasq's starts and stops, and "end" where scutil played its last step. term: SIGTERM goes to the watcher after "end", as launchd sends on bootout. SIGTERM exits 0; scutil ending exits 1, so launchd starts the watcher again.
-private func watch(_ start: String, _ steps: [String], exits: Bool = false,
-                   term: Bool = false) async throws -> [String]
+/// Runs the watcher until it exits and expects the log: the stand-in dnsmasq's starts and stops, and "end" where scutil played its last step. term: SIGTERM goes to the watcher after "end", as launchd sends on bootout. SIGTERM exits 0; scutil ending exits 1, so launchd starts the watcher again.
+private func watch(_ start: String, _ steps: [String], exits: Bool = false, term: Bool = false,
+                   expect expected: [String]) async throws
 {
     let scripts = Scripts.shared
     let dir = NSTemporaryDirectory() + "devsite-watcher-run-\(UUID().uuidString)"
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let log = "\(dir)/log", looks = "\(dir)/looks", addresses = "\(dir)/addresses", stepsFile = "\(dir)/steps"
+    let late = "\(dir)/late", linesBeforeEnd = expected.firstIndex(of: "end") ?? 0
     write("", to: log)
     write("", to: looks)
     write("\(start == "up" ? tailnetLine : lanLine)\n", to: addresses)
@@ -103,13 +110,10 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false,
     var environment = [
         "PATH": "\(scripts.bin):/usr/bin:/bin", "DEVSITE_WATCHER_SETTLE": settle, "FAKE_LOG": log,
         "FAKE_LOOKS": looks, "FAKE_ADDRESSES": addresses, "FAKE_STEPS": stepsFile,
+        "FAKE_LINES_BEFORE_END": "\(linesBeforeEnd)", "FAKE_LATE": late,
     ]
-    if term {
-        environment["FAKE_HOLD"] = "1"
-    }
-    if exits {
-        environment["FAKE_EXITS"] = "1"
-    }
+    environment["FAKE_HOLD"] = term ? "1" : nil
+    environment["FAKE_EXITS"] = exits ? "1" : nil
     process.environment = environment
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
@@ -132,58 +136,74 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false,
     guard !process.isRunning else {
         kill(process.processIdentifier, SIGKILL)
         process.waitUntilExit()
-        Issue.record("the watcher did not exit within 10 s")
-        return []
+        Issue.record("the watcher did not exit within 10 s, log: \(readText(log) ?? "")")
+        return
     }
-    #expect(process.terminationStatus == (term ? 0 : 1))
-    return (readText(log) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").map(String.init)
+    if FileManager.default.fileExists(atPath: late) {
+        Issue.record("the log did not hold its \(linesBeforeEnd) lines before \"end\" within 30 s")
+    }
+    let lines = (readText(log) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n")
+        .map(String.init)
+    #expect(process.terminationStatus == (term ? 0 : 1), "log: \(lines)")
+    #expect(lines == expected, "log: \(lines)")
 }
 
 private let started = "start --keep-in-foreground --conf-file=/conf"
 
 @Test func `with Tailscale up when the watcher starts, dnsmasq starts with no notification, and scutil ending stops it`(
 ) async throws {
-    #expect(try await watch("up", []) == [started, "end", "stop"])
+    try await watch("up", [], expect: [started, "end", "stop"])
 }
 
 @Test func `with Tailscale down when the watcher starts, dnsmasq does not start`() async throws {
-    #expect(try await watch("down", []) == ["end"])
+    try await watch("down", [], expect: ["end"])
 }
 
 @Test func `when Tailscale comes up with a burst of notifications, one start after the burst settles`() async throws {
-    let log = try await watch("down", ["up", "event", "0.02", "event", "0.02", "event", "event", "settled"])
-    #expect(log == [started, "end", "stop"])
+    try await watch(
+        "down", ["up", "event", "0.02", "event", "0.02", "event", "event", "settled"],
+        expect: [started, "end", "stop"],
+    )
 }
 
 @Test func `when Tailscale goes down with a burst, one stop`() async throws {
-    #expect(try await watch("up", ["down", "event", "0.02", "event", "event", "settled"]) == [started, "stop", "end"])
+    try await watch("up", ["down", "event", "0.02", "event", "event", "settled"], expect: [started, "stop", "end"])
 }
 
 @Test func `down, then up, each a settled change: one stop, then one start`() async throws {
-    let log = try await watch("up", ["down", "event", "event", "settled", "up", "event", "0.02", "event", "settled"])
-    #expect(log == [started, "stop", started, "end", "stop"])
+    try await watch(
+        "up", ["down", "event", "event", "settled", "up", "event", "0.02", "event", "settled"],
+        expect: [started, "stop", started, "end", "stop"],
+    )
 }
 
 @Test func `when Tailscale drops and returns inside one burst, the settled state is unchanged, so nothing runs`(
 ) async throws {
-    let log = try await watch("up", ["down", "event", "0.02", "up", "event", "event", "settled"])
-    #expect(log == [started, "end", "stop"])
+    try await watch(
+        "up",
+        ["down", "event", "0.02", "up", "event", "event", "settled"],
+        expect: [started, "end", "stop"],
+    )
 }
 
 @Test func `notifications with no change to the Tailscale IP: nothing runs`() async throws {
-    #expect(try await watch("up", ["event", "settled", "event", "event", "settled"]) == [started, "end", "stop"])
+    try await watch("up", ["event", "settled", "event", "event", "settled"], expect: [started, "end", "stop"])
 }
 
 @Test func `an address in 100.0.0.0/8 outside Tailscale's 100.64.0.0/10: dnsmasq does not start`() async throws {
-    #expect(try await watch("down", ["other", "event", "event", "settled"]) == ["end"])
+    try await watch("down", ["other", "event", "event", "settled"], expect: ["end"])
 }
 
 @Test func `dnsmasq exits on its own: the watcher waits for the next settled change, then starts it again`(
 ) async throws {
-    let log = try await watch("up", ["event", "event", "settled"], exits: true)
-    #expect(log == [started, "exited", started, "exited", "end"])
+    try await watch(
+        "up",
+        ["event", "event", "settled"],
+        exits: true,
+        expect: [started, "exited", started, "exited", "end"],
+    )
 }
 
 @Test func `SIGTERM, as launchd sends on bootout: the watcher stops dnsmasq and exits 0`() async throws {
-    #expect(try await watch("up", [], term: true) == [started, "end", "stop"])
+    try await watch("up", [], term: true, expect: [started, "end", "stop"])
 }
