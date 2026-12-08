@@ -1,24 +1,47 @@
-# CI — every PR (and every push to dev/main) proves typecheck, lint, and tests. Repo-hygiene automation lives in maintenance.yml, deliberately kept separate: this workflow only judges code.
+# CI — every PR proves typecheck, lint, and tests. The slow jobs listed in checks/ci/after-merge-jobs.json run after the merge instead, on the push to dev, which runs nothing else, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when each job runs. Repo-hygiene automation lives in maintenance.yml, deliberately kept separate: this workflow only judges code.
 name: CI
 
 on:
   pull_request:
   push:
-    branches: [dev, main]
-  # publish.yml runs this workflow as its gate, so a release runs the same checks as a PR.
+    branches: [dev]
+  # publish.yml runs this workflow as its gate on the push to main, so a release runs every job of this workflow.
   workflow_call:
 
 permissions:
   contents: read
 
 # A superseded push to the same ref only wastes runner minutes — cancel it.
-# github.workflow is the caller's name in a called run, so the gate inside a publish run never cancels, or is cancelled by, the CI run of the same push.
+# github.workflow is the caller's name in a called run, so the run inside publish.yml never shares a group with a CI run of its own.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  choose-jobs:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pr-jobs: ${{ steps.choose.outputs.pr-jobs }}
+      after-merge-jobs: ${{ steps.choose.outputs.after-merge-jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/actions/choose-jobs
+            checks/ci
+      - id: choose
+        uses: ./.github/actions/choose-jobs
+        with:
+          workflow: ci.yml
+
   check:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,6 +63,8 @@ jobs:
 
   # Builds devsite.app with an ad hoc signature, so a broken app build fails its own PR and not the release, and runs the npm package's tests that start no devsite node (e2e.yml runs the rest). Those tests name the Swift devsite node inside the app.
   app:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -57,6 +82,8 @@ jobs:
 
   # `format-swift` and `lint-swift` run the scripts `bun run format` and `bun run lint` run in apps/macos, with the tool versions in tools.toml, never the runner's preinstalled SwiftFormat (maintenance/code-style/README.md).
   format-swift:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -69,6 +96,8 @@ jobs:
       - run: apps/macos/scripts/format --check
 
   lint-swift:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -80,8 +109,20 @@ jobs:
       - run: maintenance/tools/install-tools.sh
       - run: apps/macos/scripts/lint
 
-  # The Swift devsite node's own logic, in Swift Testing: the `test` that `bun run test` runs in apps/macos. It also runs SwiftLint's analyzer rules on the log of the debug build those tests run on, so no build exists only for the analyzer.
+  # The Swift devsite node's own logic, in Swift Testing: the `test` that `bun run test` runs in apps/macos.
   test-swift:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: apps/macos/scripts/test
+
+  # SwiftLint's analyzer rules, on the log of a full debug build. The build makes it the slow Swift check, so it runs after the merge (checks/ci/after-merge-jobs.json).
+  analyze-swift:
+    needs: choose-jobs
+    if: contains(fromJSON(needs.choose-jobs.outputs.after-merge-jobs), 'analyze-swift')
     runs-on: macos-26
     timeout-minutes: 15
     steps:
@@ -94,12 +135,11 @@ jobs:
       # -v logs each compiler call, which the analyzer runs again; a first build in a fresh checkout compiles every file.
       - run: swift build --package-path apps/macos -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/swift-build.log"; exit 1; }
       - run: maintenance/code-style/analyze-swift.sh "$RUNNER_TEMP/swift-build.log"
-      # The script's own `swift build` finds nothing to recompile, so the tests run on the build the analyzer read.
-      - run: apps/macos/scripts/test
 
   # Runs publish.yml's semantic-release version in dry-run mode, so a version that cannot load the release config or its plugins fails its own PR instead of the next release on main.
   semantic-release-dry-run:
-    if: github.event_name == 'pull_request'
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true' && github.event_name == 'pull_request'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -125,7 +165,8 @@ jobs:
 
   # An open issue labelled blocks-release leaves `dev` in a state that must not reach `main` (a change spread over several PRs), so a PR into main fails here, naming each one, until those issues close.
   release-blockers:
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

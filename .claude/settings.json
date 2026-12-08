@@ -6,6 +6,12 @@
         "hooks": [
           {
             "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.github/actions/choose-jobs/block-pr-while-dev-jobs-fail.sh",
+            "timeout": 60,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/block-pr-until-swift-analyze-passes.sh",
             "timeout": 300,
             "onFailure": "block"

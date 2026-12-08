@@ -1,4 +1,4 @@
-# e2e — the npm package's tests that start a devsite node or a real `caddy run` (the tags `@devsite-node` and `@caddy`, checks/README.md). They are the slow part of the tests, so they run after the merge, on the push to dev, as Stack decides for its projects, and a PR into dev waits only for ci.yml. A break found there is fixed in the next PR: while the last finished e2e run on dev is a failure, or the newest run stopped with no result, a PR into dev runs e2e, shows the break, and proves its fix.
+# e2e — the npm package's tests that start a devsite node or a real `caddy run` (the tags `@devsite-node` and `@caddy`, checks/README.md). They are the slow part of the tests, so they run after the merge, on the push to dev, and a PR into dev waits only for the fast checks. The job `devsite` is listed in checks/ci/after-merge-jobs.json, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when it runs: a PR into dev runs it only while its result on dev is not a pass, or when the PR changes the Caddy version.
 # A PR into main is the gate before a release: every test, e2e included, runs on its files before it merges, so publish.yml runs no e2e of its own.
 name: e2e
 
@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pr-needs-e2e:
+  choose-jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -37,74 +37,23 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      run: ${{ steps.decide.outputs.run }}
+      pr-jobs: ${{ steps.choose.outputs.pr-jobs }}
+      after-merge-jobs: ${{ steps.choose.outputs.after-merge-jobs }}
     steps:
-      - id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
-          MERGE_SHA: ${{ github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          if [ "$EVENT" = push ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$BASE" = main ]; then
-            # The run on dev tested the head commit. Its result holds for the merge only when the merge changes no file, so main has nothing that dev lacks.
-            merge_tree=$(gh api "repos/$REPO/git/commits/$MERGE_SHA" --jq .tree.sha)
-            head_tree=$(gh api "repos/$REPO/git/commits/$HEAD_SHA" --jq .tree.sha)
-            # A run that still goes counts: its checks show on this PR, on the same commit.
-            dev_run=$(gh run list --repo "$REPO" --workflow e2e.yml --event push --commit "$HEAD_SHA" --limit 1 \
-              --json status,conclusion,url \
-              --jq '.[0] // empty | select(.status != "completed" or .conclusion == "success") | .url')
-            if [ "$merge_tree" = "$head_tree" ] && [ -n "$dev_run" ]; then
-              echo "::notice::e2e does not run in this PR: the e2e run on dev tested the same files, and its checks show on this PR: $dev_run"
-              echo "run=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "::notice::e2e runs in this PR: no e2e run on dev that passed or still goes tested the same files."
-              echo "run=true" >> "$GITHUB_OUTPUT"
-            fi
-            exit 0
-          fi
-          # Only the e2e tests run the pinned Caddy with `caddy run`, so no other check in the PR that changes its version (Renovate's Caddy update) runs the new version.
-          changed=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq ".[].filename")
-          if printf "%s\n" "$changed" | grep -qx "packages/devsite/tests/CADDY_VERSION"; then
-            echo "::notice::e2e runs in this PR because it changes the Caddy version."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # A running e2e run says nothing about dev, and neither does a run that a newer merge stopped, so the last run that finished decides.
-          # The newest run is the exception: no newer merge stopped it, so it hit the job's time limit or was stopped by hand, and dev has no result.
-          # The list call fails while e2e.yml is not on the default branch yet, in the PR that adds it. That PR then runs e2e.
-          last=$(gh run list --repo "$REPO" --workflow e2e.yml --branch dev --event push --limit 20 \
-            --json conclusion,url \
-            --jq '[(.[0] | select(.conclusion == "cancelled")), (.[] | select(.conclusion == "success" or .conclusion == "failure"))][0] // empty | "\(.conclusion) \(.url)"') || true
-          case "$last" in
-            success*)
-              echo "run=false" >> "$GITHUB_OUTPUT"
-              ;;
-            cancelled*)
-              echo "::notice::e2e runs in this PR because the last e2e run on dev stopped with no result: ${last#cancelled }"
-              echo "run=true" >> "$GITHUB_OUTPUT"
-              ;;
-            failure*)
-              echo "::notice::e2e runs in this PR because the last e2e run on dev failed: ${last#failure }"
-              echo "run=true" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::notice::e2e runs in this PR because dev has no finished e2e run yet."
-              echo "run=true" >> "$GITHUB_OUTPUT"
-              ;;
-          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/actions/choose-jobs
+            checks/ci
+      - id: choose
+        uses: ./.github/actions/choose-jobs
+        with:
+          workflow: e2e.yml
 
   # Builds devsite.app with an ad hoc signature and runs the e2e tests on the Swift devsite node inside it, as a user runs it.
   devsite:
-    needs: pr-needs-e2e
-    if: needs.pr-needs-e2e.outputs.run == 'true'
+    needs: choose-jobs
+    if: contains(fromJSON(needs.choose-jobs.outputs.after-merge-jobs), 'devsite')
     runs-on: macos-26
     timeout-minutes: 20
     steps:

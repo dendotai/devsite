@@ -1,5 +1,5 @@
 #!/bin/bash
-# Claude Code `PreToolUse` hook (.claude/settings.json): blocks a `gh pr create` whose branch changes a Swift file until maintenance/code-style/analyze-swift.sh passes. It runs only for Claude, because a git hook would stop every commit or push for the minute the clean build takes; CI's `test-swift` job enforces the same check for every PR.
+# Claude Code `PreToolUse` hook (.claude/settings.json): blocks a `gh pr create` whose branch changes a Swift file until maintenance/code-style/analyze-swift.sh passes. It runs only for Claude, because a git hook would stop every commit or push for the minute the clean build takes; CI runs the same check after the merge to dev (`analyze-swift` in .github/workflows/ci.yml).
 set -euo pipefail
 
 input=$(cat)
