@@ -1,0 +1,95 @@
+# CodeQL in advanced setup, which replaces the repo's default setup: default setup cannot change its triggers, and its Swift scan took about 20 minutes on each PR (#244).
+# JavaScript/TypeScript and Actions need no build, so `codeql` scans them on each PR. Swift needs a traced build, so `codeql-swift` runs after the merge, on the push to dev, and weekly; it is listed in checks/ci/after-merge-jobs.json, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) runs it on a PR into dev only while its result on dev is not a pass. The weekly run on dev, the default branch, also runs `codeql`, so each language's alerts on dev stay current.
+# Each job fails on any finding that .github/codeql/codeql-config.yml does not exclude; the alerts still upload to the Security tab. A private repo has no code scanning, so the jobs skip there.
+name: CodeQL
+
+on:
+  pull_request:
+  push:
+    branches: [dev]
+  schedule:
+    - cron: "23 4 * * 1"
+
+permissions:
+  contents: read
+
+# On dev the group is one per branch, so a newer merge stops the older Swift scan: at most one runs.
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  choose-jobs:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pr-jobs: ${{ steps.choose.outputs.pr-jobs }}
+      after-merge-jobs: ${{ steps.choose.outputs.after-merge-jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/actions/choose-jobs
+            checks/ci
+      - id: choose
+        uses: ./.github/actions/choose-jobs
+        with:
+          workflow: codeql.yml
+
+  codeql:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true' && !github.event.repository.private
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+          output: ${{ runner.temp }}/sarif
+      - run: .github/codeql/fail-on-findings.sh "$RUNNER_TEMP/sarif"
+
+  # Only devsite's own sources are extracted: an untraced build compiles the dependencies first, so the traced build after it recompiles only the touched sources and the launcher.
+  codeql-swift:
+    needs: choose-jobs
+    if: contains(fromJSON(needs.choose-jobs.outputs.after-merge-jobs), 'codeql-swift') && !github.event.repository.private
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: swift build --package-path apps/macos
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: swift
+          build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
+      - run: find apps/macos/Sources -name '*.swift' -exec touch {} +
+      - run: swift build --package-path apps/macos
+      # apps/macos/build.sh compiles the launcher with swiftc, apart from the package.
+      - run: swiftc -O -target arm64-apple-macos13 apps/macos/launcher.swift -o "$RUNNER_TEMP/devsite-app"
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:swift
+          output: ${{ runner.temp }}/sarif
+      - run: .github/codeql/fail-on-findings.sh "$RUNNER_TEMP/sarif"

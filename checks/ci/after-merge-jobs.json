@@ -1,0 +1,28 @@
+{
+  "jobs": [
+    {
+      "workflow": "e2e.yml",
+      "job": "devsite",
+      "category": "every-merge",
+      "runOnPrWhenChanged": ["packages/devsite/tests/CADDY_VERSION"],
+      "localCheck": "bun run e2e"
+    },
+    {
+      "workflow": "ci.yml",
+      "job": "analyze-swift",
+      "category": "every-merge",
+      "runOnPrWhenChanged": [
+        "tools.toml",
+        ".swiftlint.yml",
+        "maintenance/code-style/analyze-swift.sh"
+      ],
+      "localCheck": "maintenance/code-style/analyze-swift.sh"
+    },
+    {
+      "workflow": "codeql.yml",
+      "job": "codeql-swift",
+      "category": "every-merge",
+      "runOnPrWhenChanged": [".github/codeql/*"]
+    }
+  ]
+}

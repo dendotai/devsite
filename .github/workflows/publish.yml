@@ -21,6 +21,12 @@ permissions:
 jobs:
   check:
     uses: ./.github/workflows/ci.yml
+    # A job of ci.yml that asks for a permission not given here fails the whole run before it starts, even a job that would skip: `choose-jobs` reads runs and PRs, `release-blockers` reads issues, and `semantic-release-dry-run` asks to write contents.
+    permissions:
+      actions: read
+      contents: write
+      issues: read
+      pull-requests: read
 
   publish:
     needs: check
