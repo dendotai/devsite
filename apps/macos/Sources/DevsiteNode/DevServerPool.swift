@@ -27,7 +27,8 @@ final class DevServerPool: @unchecked Sendable {
     /// Connections that count against the cap: connecting, in use, and idle.
     private var open = 0
     private var idle: [(channel: Channel, timer: Scheduled<Void>)] = []
-    private var waiting: [PoolTicket] = []
+    /// Requests that wait for a connection, oldest first; the node tests read it.
+    private(set) var waiting: [PoolTicket] = []
     /// The project left this port: a connection that comes back closes.
     private var retired = false
 
@@ -35,11 +36,6 @@ final class DevServerPool: @unchecked Sendable {
         self.port = port
         self.loop = loop
         self.idleTimeout = idleTimeout
-    }
-
-    /// Requests that wait for a connection.
-    var waitingCount: Int {
-        waiting.count
     }
 
     /// An idle connection, or a new one within the cap; past the cap, the ticket waits with no time limit. fresh: a new connection only, for a request sent again.
