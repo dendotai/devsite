@@ -9,6 +9,7 @@
   "description": "config:recommended ignores every `tests/` folder, which holds the Caddy version file, so only node_modules stays ignored.",
   "ignorePaths": ["**/node_modules/**"],
   "dependencyDashboard": false,
+  "prBodyTemplate": "{{{header}}}{{{table}}}{{{warnings}}}{{{notes}}}{{{controls}}}{{{changelogs}}}{{{configDescription}}}{{{footer}}}",
   "prHourlyLimit": 0,
   "prConcurrentLimit": 0,
   "packageRules": [
