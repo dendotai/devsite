@@ -232,27 +232,46 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     private func proxy(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, port: Int) {
-        let loop = core.loop
+        let pool = core.pool(port)
+        let ticket = PoolTicket()
         let exchange = Exchange(core: core, request: head, downstream: context, extraHeaders: [:]) {
-            ClientBootstrap(group: loop)
-                .channelInitializer { channel in
-                    channel.eventLoop
-                        .makeCompletedFuture { try channel.pipeline.syncOperations.addHTTPClientHandlers() }
-                }
-                .connect(host: "127.0.0.1", port: port)
+            pool.acquire(ticket, fresh: false)
         } onOutcome: { [weak self] outcome in
             guard let self else { return }
             switch outcome {
             case .done:
                 answered(context: context, keepAlive: head.isKeepAlive)
             case .unreachable:
-                core.markNotLive(name, port: port)
-                respondOffline(context: context, head: head, name: name, others: [])
+                mode = .waiting
+                core.stillListens(name, port: port).assumeIsolated().whenSuccess { listens in
+                    if listens {
+                        self.respondDropped(context: context, head: head, port: port)
+                    } else {
+                        self.respondOffline(context: context, head: head, name: name, others: [])
+                    }
+                }
             case .broken:
                 context.close(promise: nil)
             }
         }
+        exchange.onSettled = { pool.cancel(ticket) }
+        exchange.reuse = { pool.release($0) }
+        // Safe to send twice, as the dev server may close a reused connection just as a request arrives.
+        if head.method == .GET || head.method == .HEAD {
+            exchange.retry = { ticket.reused ? pool.acquire(ticket, fresh: true) : nil }
+        }
         start(exchange)
+    }
+
+    /// A 502 for this request alone: the dev server still listens, so the next request goes to it.
+    private func respondDropped(context: ChannelHandlerContext, head: HTTPRequestHead, port: Int) {
+        let host = head.headers.first(name: "host") ?? ""
+        respond(
+            context: context, head: head, status: .badGateway,
+            headers: ["content-type": "text/plain; charset=utf-8", "cache-control": "no-store"],
+            body: "devsite: the dev server of \(host) on port \(port) closed the connection before it answered. "
+                + "It still runs: reload the page.\n",
+        )
     }
 
     func start(_ exchange: Exchange) {
@@ -268,13 +287,14 @@ extension RequestHandler {
         guard let project = core.state.projects[name], project.live else {
             return relayUpgrade(context: context, head: head, name: name)
         }
-        ClientBootstrap(group: core.loop).connect(host: "127.0.0.1", port: project.port).assumeIsolated()
+        ClientBootstrap(group: core.loop).connectTimeout(devServerConnectTimeout)
+            .connect(host: "127.0.0.1", port: project.port).assumeIsolated()
             .whenComplete { result in
                 switch result {
                 case let .failure(error):
                     // A browser that left before the connect needs no answer, and its failure says nothing of the dev server.
                     if context.channel.isActive {
-                        self.core.markNotLive(name, port: project.port)
+                        _ = self.core.stillListens(name, port: project.port)
                         logError("\(head.headers.first(name: "host") ?? name): \(error)")
                     }
                     context.close(promise: nil)

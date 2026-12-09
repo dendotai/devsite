@@ -23,7 +23,12 @@ final class NodeCore: @unchecked Sendable {
     let env: [String: String]
     let file: String
     let machine: String
-    var state: NodeState
+    var state: NodeState {
+        didSet { retirePools() }
+    }
+
+    /// The connections to each live project's dev server, by its port.
+    private var pools: [Int: DevServerPool] = [:]
     /// The port the loopback listener binds; it differs from the port asked for only when that is 0.
     var boundPort = 0
     let tailnetBox = NIOLockedValueBox<Tailnet?>(nil)
@@ -141,6 +146,41 @@ final class NodeCore: @unchecked Sendable {
         return (head, renderOfflinePage(host: host, run: run, noList: noList))
     }
 
+    /// The pool for the dev server on the port, made at its first request.
+    func pool(_ port: Int) -> DevServerPool {
+        if let pool = pools[port] {
+            return pool
+        }
+        let idle = env["DEVSITE_DEV_SERVER_IDLE_MS"].flatMap(Int64.init)
+            .map(TimeAmount.milliseconds) ?? devServerIdleTimeout
+        let pool = DevServerPool(port: port, loop: loop, idleTimeout: idle)
+        pools[port] = pool
+        return pool
+    }
+
+    /// A dev server that stopped, or started again on another port, leaves its pool.
+    private func retirePools() {
+        let ports = Set(state.projects.values.filter(\.live).map(\.port))
+        for (port, pool) in pools where !ports.contains(port) {
+            pool.retire()
+            pools[port] = nil
+        }
+    }
+
+    /// A request the dev server did not answer: the project stays live while its port takes a new connection, as one failed connect in a burst says nothing of the dev server (#240). The answer is whether it stays live.
+    func stillListens(_ name: String, port: Int) -> EventLoopFuture<Bool> {
+        guard let project = state.projects[name], project.live, project.port == port else {
+            // Stopped since the request started: not live. Started again on another port: still live there.
+            return loop.makeSucceededFuture(state.projects[name]?.live ?? false)
+        }
+        return probe(port).assumeIsolated().map { listens in
+            if !listens {
+                self.markNotLive(name, port: port)
+            }
+            return listens
+        }.nonisolated()
+    }
+
     /// Whether a dev server listens on the port: a connect with a short limit.
     func probe(_ port: Int) -> EventLoopFuture<Bool> {
         ClientBootstrap(group: loop)
@@ -234,14 +274,9 @@ private func blocking<T: Sendable>(_ work: @escaping @Sendable () async -> T) ->
     return value
 }
 
-/// Loads the state, reads the tailnet, and listens on 127.0.0.1 at the port (0 takes one the OS gives) and on this machine's Tailscale IPs at the peer port. Every machine's node listens for the other nodes at one port, the loopback port; peerPort differs from it only in tests.
-public func startNode(port: Int, peerPort: Int?, env: [String: String]) throws -> RunningNode {
-    let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-    let core = NodeCore(loop: group.next(), env: env)
-    // Read before the first request: with no list of the other machines, a name live on one of them would get the offline page.
-    let net = blocking { await readTailnet(env: env) }
-    core.tailnetBox.withLockedValue { $0 = net }
-    let bootstrap = ServerBootstrap(group: group)
+/// The node's listener on 127.0.0.1 at the port (0 takes one the OS gives), with the bound port in `core`.
+func listen(core: NodeCore, group: EventLoopGroup, port: Int) throws -> Channel {
+    let channel = try ServerBootstrap(group: group)
         .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
         .childChannelInitializer { channel in
             channel.eventLoop.makeCompletedFuture {
@@ -255,14 +290,26 @@ public func startNode(port: Int, peerPort: Int?, env: [String: String]) throws -
                 try ops.addHandler(RequestHandler(core: core), name: "requests")
             }
         }
+        .bind(host: "127.0.0.1", port: port).wait()
+    let bound = channel.localAddress?.port ?? port
+    try core.loop.submit { core.boundPort = bound }.wait()
+    return channel
+}
+
+/// Loads the state, reads the tailnet, and listens on 127.0.0.1 at the port (0 takes one the OS gives) and on this machine's Tailscale IPs at the peer port. Every machine's node listens for the other nodes at one port, the loopback port; peerPort differs from it only in tests.
+public func startNode(port: Int, peerPort: Int?, env: [String: String]) throws -> RunningNode {
+    let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+    let core = NodeCore(loop: group.next(), env: env)
+    // Read before the first request: with no list of the other machines, a name live on one of them would get the offline page.
+    let net = blocking { await readTailnet(env: env) }
+    core.tailnetBox.withLockedValue { $0 = net }
     let channel: Channel
     do {
-        channel = try bootstrap.bind(host: "127.0.0.1", port: port).wait()
+        channel = try listen(core: core, group: group, port: port)
     } catch let error as IOError where error.errnoCode == EADDRINUSE {
         throw NodeError.portTaken(port)
     }
     let bound = channel.localAddress?.port ?? port
-    try core.loop.submit { core.boundPort = bound }.wait()
     core.caller.peersAt = peerPort ?? bound
     blocking { await core.refresh() }
     blocking { await core.mainMachine.start() }

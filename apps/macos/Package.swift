@@ -32,7 +32,17 @@ let package = Package(
             // A link to the npm package's page, so both nodes serve one file and the binary carries it with no resource bundle.
             resources: [.embedInCode("offline.html")],
         ),
-        .testTarget(name: "DevsiteNodeTests", dependencies: ["DevsiteNode"]),
+        .testTarget(
+            name: "DevsiteNodeTests",
+            dependencies: [
+                "DevsiteNode",
+                // For the stand-in dev server and the browser's connections in the proxy tests.
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
+        ),
         // Runs the built devsite program as a process, so the test target depends on it for `swift test` to build it.
         .testTarget(
             name: "DevsiteSetupTests",

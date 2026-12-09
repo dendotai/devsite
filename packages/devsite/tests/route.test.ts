@@ -91,6 +91,11 @@ test("one route takes every .internal and .localhost name, and guards it before 
   ]);
 });
 
+test("Caddy holds at most 100 connections to the node, under its listen queue", () => {
+  const proxy = server(adapt(PAGE)).routes[0]?.handle[0]?.routes[2]?.handle[0];
+  expect(proxy?.transport).toEqual({ protocol: "http", max_conns_per_host: 100 });
+});
+
 test("every answer but a WebSocket's 101 tells the browser not to use HTTP/3", () => {
   const proxy = server(adapt(PAGE)).routes[0]?.handle[0]?.routes[2]?.handle[0];
   expect(proxy?.handle_response).toEqual([

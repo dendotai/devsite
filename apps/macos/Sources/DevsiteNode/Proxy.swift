@@ -1,4 +1,4 @@
-// One request passed to a project's dev server, or relayed to another machine's Caddy, on a connection of its own, and its answer streamed back as it comes.
+// One request passed to a project's dev server, or relayed to another machine's Caddy, and its answer streamed back as it comes.
 import NIOCore
 import NIOHTTP1
 
@@ -31,6 +31,12 @@ final class Exchange: @unchecked Sendable {
     var onSettled: (() -> Void)?
     /// Takes the upstream's connection once its answer ends, for the next request; nil closes it.
     var reuse: (@Sendable (Channel) -> Void)?
+    /// A new connection for a request the upstream dropped before any answer, when the request is safe to send again; nil when it is not. Asked once.
+    var retry: (() -> EventLoopFuture<Channel>?)?
+    /// The parts already written to the upstream, kept while a retry may send them again.
+    private var sent: [HTTPClientRequestPart] = []
+    /// Whether the request's end went to the upstream: a connection that never got it cannot carry the next request.
+    private var requestSent = false
     private weak var answerHandler: AnswerHandler?
     private var upstream: Channel?
     /// Parts of the request that came before the connection to the upstream.
@@ -78,7 +84,11 @@ final class Exchange: @unchecked Sendable {
             head.headers.add(name: "connection", value: "close")
             pending[0] = .head(head)
         }
-        open().hop(to: core.loop).assumeIsolated().whenComplete { result in
+        attach(open())
+    }
+
+    private func attach(_ opening: EventLoopFuture<Channel>) {
+        opening.hop(to: core.loop).assumeIsolated().whenComplete { result in
             switch result {
             case let .failure(error):
                 // A browser that left says nothing about the upstream.
@@ -94,13 +104,15 @@ final class Exchange: @unchecked Sendable {
                 self.answerHandler = handler
                 channel.pipeline.addHandler(handler).hop(to: self.core.loop).assumeIsolated().whenComplete { added in
                     guard case .success = added else {
+                        // A reused connection the upstream closed as it was handed over: the same case as a close before the answer.
                         channel.close(promise: nil)
-                        return self.end(.unreachable(nil))
+                        return self.upstreamClosed()
                     }
-                    for part in self.pending {
-                        channel.write(part, promise: nil)
-                    }
+                    let parts = self.pending
                     self.pending = []
+                    for part in parts {
+                        self.write(part, to: channel)
+                    }
                     channel.flush()
                 }
             }
@@ -109,7 +121,18 @@ final class Exchange: @unchecked Sendable {
 
     func sendUp(_ part: HTTPClientRequestPart) {
         guard let upstream, pending.isEmpty else { return pending.append(part) }
-        upstream.writeAndFlush(part, promise: nil)
+        write(part, to: upstream)
+        upstream.flush()
+    }
+
+    private func write(_ part: HTTPClientRequestPart, to channel: Channel) {
+        if retry != nil {
+            sent.append(part)
+        }
+        if case .end = part {
+            requestSent = true
+        }
+        channel.write(part, promise: nil)
     }
 
     /// Whether the browser's connection may read more of the request: the upstream takes bytes. Before the connection to it, the parts wait in `pending`.
@@ -173,7 +196,7 @@ final class Exchange: @unchecked Sendable {
 
     private func keepOrClose() {
         guard let upstream else { return }
-        guard let reuse, upstreamKeepsOpen, let answerHandler else { return upstream.close(promise: nil) }
+        guard let reuse, upstreamKeepsOpen, requestSent, let answerHandler else { return upstream.close(promise: nil) }
         upstream.pipeline.removeHandler(answerHandler).whenComplete { removed in
             if case .success = removed {
                 reuse(upstream)
@@ -186,6 +209,16 @@ final class Exchange: @unchecked Sendable {
     /// The upstream's connection closed or failed: before an answer, the upstream is gone; during one, the answer is cut.
     fileprivate func upstreamClosed() {
         guard !over else { return }
+        if !answered, abortError == nil, let again = retry?() {
+            retry = nil
+            upstream = nil
+            answerHandler = nil
+            requestSent = false
+            pending = sent + pending
+            sent = []
+            return attach(again)
+        }
+        retry = nil
         end(answered ? .broken : .unreachable(abortError))
     }
 
