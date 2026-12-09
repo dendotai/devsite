@@ -41,7 +41,7 @@ final class TestNode {
 
     /// Requests that wait in the node for a connection to the dev server on the port.
     func waiting(port: Int) throws -> Int {
-        try core.loop.submit { [core] in core.pool(port).waitingCount }.wait()
+        try core.loop.submit { [core] in core.pool(port).waiting.count }.wait()
     }
 
     func isLive(_ name: String) throws -> Bool {
