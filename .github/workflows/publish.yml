@@ -41,14 +41,14 @@ jobs:
       - run: bun install --frozen-lockfile
       # npm (not bun) publishes: trusted publishing needs npm >= 11.5.1. bun cannot publish via OIDC or emit provenance.
       # setup-node reads the Node version from `.node-version`, the one place both release jobs take it from.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           registry-url: https://registry.npmjs.org
       # Build once up front so packages/devsite/dist/cli.js exists when npm first reads the manifest (silences "No bin file found"); prepack rebuilds it anyway after semantic-release writes the real version, so this copy is never what ships.
       - run: bun run build
       # The exact version changes only by a reviewed edit, and the `semantic-release-dry-run` job in ci.yml runs it on that edit's PR. OIDC publish needs >= 25.
-      - run: npx semantic-release@26.0.1
+      - run: npx semantic-release@26.0.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The npm plugin runs `npm version` in packages/devsite (`pkgRoot`), and in a workspace npm then reinstalls every workspace with npm over bun's install. Off, the step only writes the version.

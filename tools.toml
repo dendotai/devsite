@@ -2,7 +2,7 @@
 
 [swiftformat]
 repo = "nicklockwood/SwiftFormat"
-version = "0.64.7"
+version = "0.64.8"
 file = "swiftformat.zip"
 
 [swiftlint]
