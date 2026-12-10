@@ -194,6 +194,11 @@ final class UninstallMachine {
         "\(machine.dir)/brew-service-loaded"
     }
 
+    /// The PATH sudo got from the program.
+    var sudoPathFile: String {
+        "\(machine.dir)/sudo-path"
+    }
+
     private var sudoScriptsFile: String {
         "\(machine.dir)/sudo-scripts"
     }
@@ -251,6 +256,7 @@ final class UninstallMachine {
         // Each script goes to sudoScripts; the script runs, with /bin after the stand-ins, unless sudoRunsNothing.
         machine.fake("sudo", """
         printf '%s\\0' "$5" >> '\(sudoScriptsFile)'
+        printf '%s' "$PATH" > '\(sudoPathFile)'
         [ -e '\(sudoRunsNothing)' ] && exit 0
         export PATH="$PATH:/bin"
         shift 3

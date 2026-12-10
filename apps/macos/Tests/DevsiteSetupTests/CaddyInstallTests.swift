@@ -195,3 +195,15 @@ func `brew --prefix: doctor reads Caddy's paths under it`(brewPrefix: String) th
     #expect(!result.stdout.contains("Caddyfile backups"))
     #expect(result.status == 0)
 }
+
+@Test(arguments: ["/opt/homebrew", "/usr/local"])
+func `a PATH with no brew over SSH: doctor finds brew at Homebrew's default bin`(brewPrefix: String) throws {
+    let machine = Machine()
+    try machine.nodeAnswers()
+    machine.brew(prefix: brewPrefix)
+    machine.moveBrew(to: "\(brewPrefix)/bin/brew")
+    machine.env["DEVSITE_BREW_PREFIX"] = ""
+    let result = machine.run()
+    #expect(result.calls.contains("brew --prefix"))
+    expectPathsUnder(result.stdout, brewPrefix)
+}

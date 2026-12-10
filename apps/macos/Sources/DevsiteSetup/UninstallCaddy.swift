@@ -56,10 +56,10 @@ extension Context {
             let text = readText(userFile) ?? ""
             let first = backups(userFile).first
             let firstBackup = exists(first) ? first : nil
-            return ConfigWithoutDevsite(
-                text: text, next: caddyfileWithoutDevsite(text, before: firstBackup.flatMap(readText)), details: [],
-                firstBackup: firstBackup,
-            )
+            let removed = caddyfileWithoutDevsite(text, before: firstBackup.flatMap(readText))
+            // `caddy reload` fails on a Caddyfile of no bytes (adapting config using caddyfile: EOF), so a file that held only devsite's lines keeps one newline.
+            let next = removed.isEmpty && !text.isEmpty ? "\n" : removed
+            return ConfigWithoutDevsite(text: text, next: next, details: [], firstBackup: firstBackup)
         }
         guard let file = readJsonConfig(userFile) else { return nil }
         let ops = removalOps(file.config)
@@ -134,8 +134,7 @@ extension Context {
     func printCaddyRemoval(_ removal: CaddyRemoval, _ temps: TempFiles) throws {
         printSteps("Your Caddy config", removal.steps)
         guard !removal.changes.isEmpty else { return }
-        let diff = try removal.changes.map { try unifiedDiff($0, temps) }.joined()
-        write("\n\(paint(.bold, "The diff"))\n\n\(paintDiff(diff))\n")
+        try printDiff(removal.changes, temps)
     }
 
     func removeCaddyConfig(_ removal: CaddyRemoval, _ temps: TempFiles, _ terminal: Int32) async throws {

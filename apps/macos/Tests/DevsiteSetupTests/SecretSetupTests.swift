@@ -73,6 +73,8 @@ private func expectSecretHidden(_ result: Run) {
         "store-secret store-secret", "security unlock-keychain", "store-secret store-secret",
     ])
     #expect(result.stdout.contains("`security unlock-keychain` asks for your login password"))
+    // A terminal hands its input to one process group; a program in another group is stopped when it reads the password.
+    #expect(result.calls.contains("unlock-keychain group shared"))
     #expect(readText(machine.storedSecret) == "\(testSecret)\n")
     #expect(result.stdout.contains("  Stored in the login Keychain.\n"))
     #expect(result.status == 0)

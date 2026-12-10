@@ -189,7 +189,7 @@ extension Context {
             return false
         }
         printSteps("Plan", steps)
-        try printChanges(input.caddy?.install.caddyDir, changes, temps)
+        try printChanges(changes, temps)
         if steps.contains(where: { $0.handedLine == nil && !$0.isManual }) {
             try askToApply(input.terminal, pipedFlag: pipedFlag)
         } else if input.terminal == nil, steps.contains(where: \.isManual) {
@@ -215,15 +215,17 @@ extension Context {
         }
     }
 
-    private func relativeNote(_ caddyDir: String?, _ changes: [FileChange]) -> String {
-        guard let caddyDir, changes.contains(where: { $0.rel != $0.abs }) else { return "" }
-        return " (relative paths are in \(caddyDir))"
+    /// The diff names a file by its path under the Caddyfile's directory, so its heading says which directory that is.
+    func relativeNote(_ changes: [FileChange]) -> String {
+        guard let change = changes.first(where: { $0.rel != $0.abs }),
+              change.abs.hasSuffix("/\(change.rel)") else { return "" }
+        return " (relative paths are in \(change.abs.dropLast(change.rel.count + 1)))"
     }
 
     /// Each piece ends with its own newline, so the pieces make one multi-file unified diff, whose relative labels patch(1) applies with -p0 from the Caddyfile's directory.
-    private func printDiff(_ caddyDir: String?, _ changes: [FileChange], _ temps: TempFiles) throws {
+    func printDiff(_ changes: [FileChange], _ temps: TempFiles) throws {
         let diff = try changes.map { try unifiedDiff($0, temps) }.joined()
-        write("\n\(paint(.bold, "The diff\(relativeNote(caddyDir, changes))"))\n\n\(paintDiff(diff))\n")
+        write("\n\(paint(.bold, "The diff\(relativeNote(changes))"))\n\n\(paintDiff(diff))\n")
     }
 
     /// changes: Caddy's files and devsite's dnsmasq files.
@@ -237,7 +239,7 @@ extension Context {
         }
         guard changes.isEmpty else {
             write("\n--dry-run: would change \(plural(changes.count, "file", "files")).\n")
-            try printDiff(caddy?.install.caddyDir, changes, temps)
+            try printDiff(changes, temps)
             return
         }
         guard let caddy else { return }
@@ -250,10 +252,10 @@ extension Context {
     }
 
     /// A file devsite writes whole holds nothing of the user's, so the plan names it in one line; --dry-run prints its diff.
-    private func printChanges(_ caddyDir: String?, _ changes: [FileChange], _ temps: TempFiles) throws {
+    private func printChanges(_ changes: [FileChange], _ temps: TempFiles) throws {
         let shown = changes.filter { $0.generated == nil }
         if !shown.isEmpty {
-            try printDiff(caddyDir, shown, temps)
+            try printDiff(shown, temps)
         }
         let named = changes.compactMap { change in
             change.generated.map { "  \(change.rel) — \($0), \(exists(change.abs) ? "rewritten" : "new")\n" }

@@ -174,7 +174,10 @@ extension Machine {
             exit 44
           fi ;;
         delete-generic-password) /bin/rm -f '\(storedSecret)' '\(oldItem)' ;;
-        unlock-keychain) \(state.stayLocked ? ":" : "/usr/bin/touch '\(unlocked)'") ;;
+        unlock-keychain)
+          [ "$(/bin/ps -o pgid= -p $$)" = "$(/bin/ps -o pgid= -p $PPID)" ] && group=shared || group=own
+          printf '%s\\n' "unlock-keychain group $group" >> '\(callLog)'
+          \(state.stayLocked ? ":" : "/usr/bin/touch '\(unlocked)'") ;;
         -i) /bin/cat > /dev/null ;;
         esac
         """)
@@ -189,4 +192,15 @@ struct StandInKeychain {
     var fails = false
     /// `security unlock-keychain` leaves the Keychain locked, as a wrong password does.
     var stayLocked = false
+}
+
+extension Machine {
+    /// Homebrew's stand-in leaves PATH and sits at `path` under the scratch system root, where a session with no login shell (SSH) still finds it.
+    func moveBrew(to path: String) {
+        let target = "\(systemRoot)\(path)"
+        try? FileManager.default.createDirectory(
+            atPath: (target as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+        )
+        try? FileManager.default.moveItem(atPath: "\(bin)/brew", toPath: target)
+    }
 }
