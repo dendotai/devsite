@@ -108,6 +108,9 @@ private func machineWithRoute(_ parts: DevsiteParts, otherAnswers: Bool) throws 
     #expect(result.status == 0)
     let root = "\(devsite.machine.storage)/pki/authorities/local/root.crt"
     #expect(devsite.sudoScripts == [rootScript([[["caddy", "untrust", "--cert", root]]])])
+    // sudo keeps the caller's PATH, which has no Homebrew directory over SSH.
+    #expect(readText(devsite.sudoPathFile)?
+        .contains("\(devsite.machine.systemRoot)/opt/homebrew/bin") == true)
     #expect(FileManager.default.fileExists(atPath: root))
     #expect(result.stdout.contains("This machine no longer trusts Caddy's local CA."))
 }

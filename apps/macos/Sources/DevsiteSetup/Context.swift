@@ -112,13 +112,27 @@ struct CommandResult {
 }
 
 extension Context {
-    /// A bare name is looked up on PATH, as a shell does.
+    /// Over `ssh <machine> <command>` PATH is only /usr/bin:/bin:/usr/sbin:/sbin, with no Homebrew.
+    private var homebrewBinDirs: [String] {
+        [systemPath("opt", "homebrew", "bin"), systemPath("usr", "local", "bin")]
+    }
+
+    private var searchDirs: [String] {
+        let given = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        return given + homebrewBinDirs.filter { !given.contains($0) }
+    }
+
+    /// sudo keeps the caller's PATH, so a root step that names `caddy` needs Homebrew's directories on it.
+    var childEnv: [String: String] {
+        env.merging(["PATH": searchDirs.joined(separator: ":")]) { $1 }
+    }
+
+    /// A bare name is looked up on PATH, as a shell does, then in Homebrew's bin directories.
     func programPath(_ name: String) -> String? {
         if name.contains("/") {
             return FileManager.default.isExecutableFile(atPath: name) ? name : nil
         }
-        let dirs = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":")
-        return dirs.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+        return searchDirs.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     /// Runs a program with no terminal: its stdout comes back, its stderr is dropped, and its stdin is closed. A program past `seconds` is stopped and reads as failed.
@@ -148,7 +162,7 @@ extension Context {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = args
-        process.environment = env.merging(extraEnv) { $1 }
+        process.environment = childEnv.merging(extraEnv) { $1 }
         process.currentDirectoryURL = URL(fileURLWithPath: cwd)
         let out = Pipe()
         process.standardOutput = out
@@ -181,19 +195,38 @@ extension Context {
 }
 
 extension Context {
-    /// Runs a program where the user sees it, sharing the terminal (a sudo password prompt needs it); its exit status, 1 when it cannot start.
+    /// Runs a program where the user sees it, sharing the terminal (a sudo password prompt needs it); its exit status, 1 when it cannot start. The child stays in this process's group, the one the terminal hands its input to: Foundation's Process starts it in a group of its own, where its first read of the terminal stops it.
     func runInTerminal(_ program: String, _ args: [String]) -> Int32 {
         guard let path = programPath(program) else { return 1 }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = args
-        process.environment = env
-        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        do { try process.run() } catch {
-            return 1
+        let argv = ([path] + args).map { strdup($0) } + [nil]
+        let envp = childEnv.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addchdir_np(&actions, cwd)
+        for descriptor in STDIN_FILENO ... STDERR_FILENO {
+            posix_spawn_file_actions_addinherit_np(&actions, descriptor)
         }
-        process.waitUntilExit()
-        return process.terminationReason == .exit ? process.terminationStatus : 1
+        // Only the three standard descriptors pass on, and no ignored signal or signal mask of this process.
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        var allSignals = sigset_t(), noSignals = sigset_t()
+        sigfillset(&allSignals)
+        sigemptyset(&noSignals)
+        posix_spawnattr_setsigdefault(&attributes, &allSignals)
+        posix_spawnattr_setsigmask(&attributes, &noSignals)
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK),
+        )
+        var pid: pid_t = 0
+        guard posix_spawn(&pid, path, &actions, &attributes, argv, envp) == 0 else { return 1 }
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) == -1, errno == EINTR {}
+        let killedBySignal = status & 0x7F != 0
+        return killedBySignal ? 1 : (status >> 8) & 0xFF
     }
 }
 
