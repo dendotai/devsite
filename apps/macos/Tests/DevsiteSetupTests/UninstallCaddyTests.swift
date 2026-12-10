@@ -118,7 +118,7 @@ private func value(_ text: String, at path: [String]) -> NSObject? {
     #expect(result.stdout.contains("Do the next steps above to remove devsite's part of your Caddy config."))
     #expect(!result.stdout.contains("devsite's part of your Caddy config is removed."))
     #expect(!result.programs.contains("caddy"))
-    #expect(devsite.caddyfileText == "")
+    #expect(devsite.caddyfileText == "\n")
 }
 
 @Test func `uninstall with no terminal prints the Caddy plan and its diff, and changes nothing`() throws {

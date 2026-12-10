@@ -92,6 +92,10 @@ func sortSteps(_ steps: [Step]) -> [Step] {
 }
 
 /// The script of the one sudo call: each step's commands in a chain, and each step after a failed one still runs; the script fails when any step failed.
+/// A step heading sits two spaces in, and what the step shows under it five.
+let stepIndent = "  "
+let detailIndent = "     "
+
 func rootScript(_ steps: [[[String]]]) -> String {
     let parts = steps.map { commands in "{ \(commands.map(shellLine).joined(separator: " && ")); } || failed=1" }
     return (parts + ["exit ${failed:-0}"]).joined(separator: "; ")
@@ -111,9 +115,9 @@ extension Context {
     func printSteps(_ heading: String, _ steps: [Step]) {
         write("\n\(paint(.bold, heading))\n")
         for (index, step) in steps.enumerated() {
-            write("  \(stepLine(step, index, steps.count, inPlan: true))\n")
+            write("\(stepIndent)\(stepLine(step, index, steps.count, inPlan: true))\n")
             for detail in step.details {
-                write("     \(paint(.dim, detail))\n")
+                write("\(detailIndent)\(paint(.dim, detail))\n")
             }
         }
     }
@@ -125,12 +129,12 @@ extension Context {
         for (index, step) in steps.enumerated() {
             switch step.action {
             case let .run(body):
-                write("\n\(stepLine(step, index, steps.count, inPlan: false))\n")
+                write("\n\(stepIndent)\(stepLine(step, index, steps.count, inPlan: false))\n")
                 try await body()
             case let .root(commands):
                 rootCommands.append(commands.map(\.args))
-                rootLines.append(stepLine(step, index, steps.count, inPlan: false))
-                rootLines += commands.map { "  \($0.shown ?? "sudo \(shellLine($0.args))")" }
+                rootLines.append("\(stepIndent)\(stepLine(step, index, steps.count, inPlan: false))")
+                rootLines += commands.map { "\(detailIndent)\($0.shown ?? "sudo \(shellLine($0.args))")" }
             case .afterRoot, .manual, .handed:
                 continue
             }
@@ -144,14 +148,14 @@ extension Context {
         // A step after a failed sudo call would remove what the root steps still need, as the secret uninstall deletes last.
         for (index, step) in steps.enumerated() where succeeded {
             guard case let .afterRoot(body) = step.action else { continue }
-            write("\n\(stepLine(step, index, steps.count, inPlan: false))\n")
+            write("\n\(stepIndent)\(stepLine(step, index, steps.count, inPlan: false))\n")
             try await body()
         }
         for (index, step) in steps.enumerated() {
             guard case let .manual(body) = step.action else { continue }
-            write("\n\(stepLine(step, index, steps.count, inPlan: false))\n")
+            write("\n\(stepIndent)\(stepLine(step, index, steps.count, inPlan: false))\n")
             for detail in step.details {
-                write("  \(detail)\n")
+                write("\(detailIndent)\(detail)\n")
             }
             try await body()
         }
@@ -169,11 +173,11 @@ extension Context {
         guard !handed.isEmpty else { return }
         write("\n\(paint(.bold, "Next steps"))\n")
         for (index, step, line) in handed {
-            write("  \(stepLine(step, index, steps.count, inPlan: false))\n")
+            write("\(stepIndent)\(stepLine(step, index, steps.count, inPlan: false))\n")
             for detail in step.details {
-                write("     \(paint(.dim, detail))\n")
+                write("\(detailIndent)\(paint(.dim, detail))\n")
             }
-            write("     \(line)\n")
+            write("\(detailIndent)\(line)\n")
         }
     }
 }

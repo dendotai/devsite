@@ -16,7 +16,10 @@ import Testing
     #expect(plan.contains("-\ton_demand_tls {"))
     #expect(plan.contains("-\tstorage file_system {"))
     #expect(plan.contains(machine.devsiteDir))
-    #expect(devsite.caddyfileText == "")
+    #expect(plan
+        .contains("The diff (relative paths are in \((machine.caddyfile as NSString).deletingLastPathComponent))"))
+    #expect(result.stdout.contains("\n  Step 3 of 3: reload Caddy"))
+    #expect(devsite.caddyfileText == "\n")
     #expect(!FileManager.default.fileExists(atPath: machine.devsiteDir))
     #expect(readText("\(machine.caddyfile).bak") == previous)
     #expect(result.calls.contains("caddy reload --config \(machine.caddyfile) --adapter caddyfile"))
@@ -98,7 +101,7 @@ import Testing
     let result = devsite.uninstall()
     #expect(result.status == 0)
     #expect(readText(first) == "{\n\tdefault_bind 127.0.0.1\n}\n")
-    #expect(devsite.caddyfileText == "")
+    #expect(devsite.caddyfileText == "\n")
     let closing = from(caddyQuestion, in: result.stdout)
     #expect(closing.contains(first))
     #expect(closing.contains("default_bind"))
@@ -124,7 +127,7 @@ import Testing
     #expect(result.status == 0)
     #expect(!result.stdout.contains(removeQuestion))
     #expect(result.stdout.contains(caddyQuestion))
-    #expect(devsite.caddyfileText == "")
+    #expect(devsite.caddyfileText == "\n")
     #expect(!FileManager.default.fileExists(atPath: devsite.machine.devsiteDir))
 }
 

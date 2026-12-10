@@ -48,11 +48,40 @@ private func openCalls(_ result: Run) -> [String] {
     #expect(openCalls(result).first?.hasPrefix("open -a Terminal ") == true)
 }
 
-@Test func `the script Terminal runs starts the app's devsite setup`() throws {
-    let script = try String(
-        contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../\(setupScriptName)").path,
-        encoding: .utf8,
-    )
-    #expect(script.contains("exec \"$(dirname \"$0\")/../MacOS/devsite\" setup"))
+private let setupScriptSource = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent(setupScriptName).path
+
+private func runSetupScript(devsiteExit: Int) throws -> String {
+    let dir = NSTemporaryDirectory() + "setup-script-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    for part in ["Resources", "MacOS"] {
+        try FileManager.default.createDirectory(atPath: "\(dir)/\(part)", withIntermediateDirectories: true)
+    }
+    try FileManager.default.copyItem(atPath: setupScriptSource, toPath: "\(dir)/Resources/\(setupScriptName)")
+    write("#!/bin/sh\necho 'setup output'\nexit \(devsiteExit)\n", to: "\(dir)/MacOS/devsite")
+    chmod("\(dir)/MacOS/devsite", 0o755)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["\(dir)/Resources/\(setupScriptName)"]
+    let out = Pipe()
+    process.standardOutput = out
+    try process.run()
+    let text = String(bytes: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    process.waitUntilExit()
+    return text
+}
+
+/// The Terminal window of a launch from Finder ends with what to do next, because Terminal keeps it open after the script exits.
+@Test func `the setup script tells the user to close the window when the setup finished`() throws {
+    let text = try runSetupScript(devsiteExit: 0)
+    #expect(text.hasSuffix("setup output\n\ndevsite is set up. Close this window with Cmd-W.\n"))
+}
+
+@Test func `the setup script tells the user to read the lines above when the setup did not finish`() throws {
+    let text = try runSetupScript(devsiteExit: 1)
+    #expect(text
+        .hasSuffix(
+            "setup output\n\nThe setup did not finish. Read the lines above, then close this window with Cmd-W.\n",
+        ))
 }
