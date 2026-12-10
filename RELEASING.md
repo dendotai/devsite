@@ -13,7 +13,7 @@
 5. Merge that PR **with a merge commit — never squash**. The commit prefixes are the version input; a squash would replace them with the PR title and release nothing.
 6. The push to `main` runs `.github/workflows/publish.yml`:
    - the full CI gate again (typecheck, lint, tests, Node smoke run of the built CLI);
-   - `semantic-release@26.0.1` computes the version from the commits since the last tag, by the table below;
+   - `semantic-release@26.0.2` computes the version from the commits since the last tag, by the table below;
    - npm publish via trusted publishing (OIDC — no tokens exist anywhere), with provenance; semantic-release publishes `packages/devsite` (its `pkgRoot`), and that package's `prepack` copies the root `README.md` and `LICENSE` into it and builds `dist/cli.js`, so the published bin runs under plain Node;
    - the `vX.Y.Z` tag is pushed and the GitHub release notes are written;
    - the merged PR is retitled to `Release vX.Y.Z`;

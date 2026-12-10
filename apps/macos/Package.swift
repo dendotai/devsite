@@ -8,7 +8,7 @@ let package = Package(
         .executable(name: "devsite", targets: ["devsite"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.3"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
         .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.0"),
     ],
     targets: [
