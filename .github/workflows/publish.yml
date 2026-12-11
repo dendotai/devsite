@@ -116,7 +116,6 @@ jobs:
         env:
           CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_PASSWORD }}
-      # --published-release turns on the node's updater (ADR 0008), which no other build has.
       - run: bun run build:app --published-release "Developer ID Application"
       # Deleted once the app is signed, so no later step can sign with the certificate.
       - run: security delete-keychain "$SIGNING_KEYCHAIN"

@@ -46,11 +46,11 @@ sign=(codesign --force --sign "$identity")
 [ "$identity" = - ] || sign+=(--options runtime --timestamp)
 [ -z "${SIGNING_KEYCHAIN:-}" ] || sign+=(--keychain "$SIGNING_KEYCHAIN")
 # Inside out, in the order Sparkle's documentation gives for a re-sign, as io's release script does: SwiftPM leaves Sparkle's parts with no hardened runtime, which notarization requires.
-sparkle=$app/Contents/Frameworks/Sparkle.framework/Versions/B
-"${sign[@]}" "$sparkle/XPCServices/Installer.xpc"
-"${sign[@]}" --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
-"${sign[@]}" "$sparkle/Autoupdate"
-"${sign[@]}" "$sparkle/Updater.app"
+sparkle_version_dir=$app/Contents/Frameworks/Sparkle.framework/Versions/B
+"${sign[@]}" "$sparkle_version_dir/XPCServices/Installer.xpc"
+"${sign[@]}" --preserve-metadata=entitlements "$sparkle_version_dir/XPCServices/Downloader.xpc"
+"${sign[@]}" "$sparkle_version_dir/Autoupdate"
+"${sign[@]}" "$sparkle_version_dir/Updater.app"
 "${sign[@]}" "$app/Contents/Frameworks/Sparkle.framework"
 "${sign[@]}" --identifier ai.den.devsite.node "$app/Contents/MacOS/devsite"
 "${sign[@]}" "$app"

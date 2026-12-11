@@ -125,7 +125,7 @@ if let peerText = env["DEVSITE_PEER_PORT"] {
     peerPort = number
 }
 
-// Only the release workflow builds with PUBLISHED_RELEASE (apps/macos/build.sh --published-release), so a local build never replaces itself (ADR 0008).
+// apps/macos/build.sh --published-release sets PUBLISHED_RELEASE.
 #if PUBLISHED_RELEASE
     let updater: (any NodeUpdater)? = SparkleUpdater()
 #else

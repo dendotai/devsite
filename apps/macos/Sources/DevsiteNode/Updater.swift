@@ -8,7 +8,7 @@ public protocol NodeUpdater {
     func start(restart: @escaping () -> Void)
 }
 
-/// A test build's updater when DEVSITE_UPDATER_LOG names a file: it appends one line per call, so a test reads what the node asked of it.
+/// A test build's updater when DEVSITE_UPDATER_LOG names a file: it writes `start` there, so a test reads that the node started it.
 public final class RecordingUpdater: NodeUpdater {
     let log: String
 
@@ -17,16 +17,6 @@ public final class RecordingUpdater: NodeUpdater {
     }
 
     public func start(restart _: () -> Void) {
-        record("start")
-    }
-
-    private func record(_ line: String) {
-        guard let file = FileHandle(forWritingAtPath: log) ?? {
-            FileManager.default.createFile(atPath: log, contents: nil)
-            return FileHandle(forWritingAtPath: log)
-        }() else { return }
-        file.seekToEndOfFile()
-        file.write(Data("\(line)\n".utf8))
-        try? file.close()
+        FileManager.default.createFile(atPath: log, contents: Data("start\n".utf8))
     }
 }

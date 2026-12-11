@@ -1,4 +1,4 @@
-// Sparkle in the devsite node (ADR 0008): the app's Info.plist gives the feed, the EdDSA key, and the daily check, and a found update installs with no prompt, as devsite.app has no window to show one.
+// Sparkle in the devsite node (ADR 0008): a found update installs with no prompt, as devsite.app has no window to show one.
 import DevsiteNode
 import Foundation
 import Sparkle
@@ -17,13 +17,8 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
             try sparkle.start()
             updater = sparkle
         } catch {
-            log("the updater did not start: \(error)")
+            logError("the updater did not start: \(error)")
         }
-    }
-
-    private func log(_ line: String) {
-        print("devsite node: \(line)")
-        fflush(stdout)
     }
 
     public func show(_: SPUUpdatePermissionRequest, reply: (SUUpdatePermissionResponse) -> Void) {
@@ -41,7 +36,7 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
         if appcastItem.isInformationOnlyUpdate {
             reply(.dismiss)
         } else {
-            log("installs devsite \(appcastItem.displayVersionString)")
+            logError("installs devsite \(appcastItem.displayVersionString)")
             reply(.install)
         }
     }
@@ -56,7 +51,7 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
 
     /// The next daily check tries again.
     public func showUpdaterError(_ error: any Error, acknowledgement: () -> Void) {
-        log("the update failed: \(error)")
+        logError("the update failed: \(error)")
         acknowledgement()
     }
 
@@ -71,7 +66,7 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
     public func showExtractionReceivedProgress(_: Double) {}
 
     public func showReady(toInstallAndRelaunch reply: (SPUUserUpdateChoice) -> Void) {
-        log("update ready, install")
+        logError("update ready, install")
         reply(.install)
     }
 
@@ -79,11 +74,11 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
         withApplicationTerminated terminated: Bool,
         retryTerminatingApplication _: () -> Void,
     ) {
-        log("update installing, app terminated: \(terminated)")
+        logError("update installing, app terminated: \(terminated)")
     }
 
     public func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: () -> Void) {
-        log("update installed, relaunched: \(relaunched); the node restarts")
+        logError("update installed, relaunched: \(relaunched); the node restarts")
         acknowledgement()
         restart?()
     }

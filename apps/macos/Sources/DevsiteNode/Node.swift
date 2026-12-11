@@ -335,7 +335,7 @@ public func startNode(
     }
     listenForSleep(env: env, mainMachine: core.mainMachine)
     let node = RunningNode(port: bound, channel: channel, mainMachine: core.mainMachine)
-    // Sparkle replaces the bundle under the running node and relaunches nothing, as the app's main program is not running: the node ends so that launchd starts the new one.
+    // Sparkle relaunches nothing after an install (ADR 0008).
     updater?.start { node.stop(exitCode: updatedExitCode) }
     return node
 }
