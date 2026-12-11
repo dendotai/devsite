@@ -2,9 +2,11 @@
 // --log appends stdout and stderr to ~/Library/Logs/devsite/node.log: the app's agent plist passes it, because a plist inside the app cannot name the user's home folder.
 import DevsiteNode
 import DevsiteSetup
-import DevsiteUpdater
 import Foundation
 import Security
+#if PUBLISHED_RELEASE
+    import DevsiteUpdater
+#endif
 
 let usage = """
 usage: devsite node [--port <n>] [--log]
