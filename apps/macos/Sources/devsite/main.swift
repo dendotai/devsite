@@ -2,6 +2,7 @@
 // --log appends stdout and stderr to ~/Library/Logs/devsite/node.log: the app's agent plist passes it, because a plist inside the app cannot name the user's home folder.
 import DevsiteNode
 import DevsiteSetup
+import DevsiteUpdater
 import Foundation
 import Security
 
@@ -124,8 +125,15 @@ if let peerText = env["DEVSITE_PEER_PORT"] {
     peerPort = number
 }
 
+// Only the release workflow builds with PUBLISHED_RELEASE (apps/macos/build.sh --published-release), so a local build never replaces itself (ADR 0008).
+#if PUBLISHED_RELEASE
+    let updater: (any NodeUpdater)? = SparkleUpdater()
+#else
+    let updater: (any NodeUpdater)? = env["DEVSITE_UPDATER_LOG"].map { RecordingUpdater(log: $0) }
+#endif
+
 do {
-    let node = try startNode(port: port, peerPort: peerPort, env: env)
+    let node = try startNode(port: port, peerPort: peerPort, env: env, updater: updater)
     print("devsite node: listening on 127.0.0.1:\(node.port)")
     fflush(stdout)
     node.run()

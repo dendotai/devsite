@@ -225,22 +225,7 @@ public final class RunningNode: Sendable {
         for signal in [SIGTERM, SIGINT] {
             Foundation.signal(signal, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signal, queue: .global())
-            source.setEventHandler {
-                guard stopping.withLockedValue({ let first = !$0
-                    $0 = true
-                    return first
-                }) else { return }
-                stopSleepListener()
-                let routeKeeper = self.mainMachine
-                let done = DispatchSemaphore(value: 0)
-                Task {
-                    await routeKeeper.close()
-                    done.signal()
-                }
-                // A going that hangs does not keep the process.
-                _ = done.wait(timeout: .now() + 2)
-                exit(0)
-            }
+            source.setEventHandler { self.stop(exitCode: 0) }
             source.resume()
             signalSources.withLockedValue { $0.append(source) }
         }
@@ -250,7 +235,28 @@ public final class RunningNode: Sendable {
             RunLoop.main.run()
         }
     }
+
+    /// Tells the nodes that follow this one that it is going, and ends the process with the code. A second call while the node stops does nothing.
+    public func stop(exitCode: Int32) {
+        guard stopping.withLockedValue({ let first = !$0
+            $0 = true
+            return first
+        }) else { return }
+        stopSleepListener()
+        let routeKeeper = mainMachine
+        let done = DispatchSemaphore(value: 0)
+        Task {
+            await routeKeeper.close()
+            done.signal()
+        }
+        // A going that hangs does not keep the process.
+        _ = done.wait(timeout: .now() + 2)
+        exit(exitCode)
+    }
 }
+
+/// The node's exit code after an update: not 0, so the agent's `KeepAlive` starts the new node.
+public let updatedExitCode: Int32 = 75
 
 /// Why the node could not start.
 public enum NodeError: Error {
@@ -296,8 +302,14 @@ func listen(core: NodeCore, group: EventLoopGroup, port: Int) throws -> Channel 
     return channel
 }
 
-/// Loads the state, reads the tailnet, and listens on 127.0.0.1 at the port (0 takes one the OS gives) and on this machine's Tailscale IPs at the peer port. Every machine's node listens for the other nodes at one port, the loopback port; peerPort differs from it only in tests.
-public func startNode(port: Int, peerPort: Int?, env: [String: String]) throws -> RunningNode {
+/// Loads the state, reads the tailnet, listens on 127.0.0.1 at the port (0 takes one the OS gives) and on this machine's Tailscale IPs at the peer port, and starts the updater when the build has one. Every machine's node listens for the other nodes at one port, the loopback port; peerPort differs from it only in tests.
+@preconcurrency @MainActor
+public func startNode(
+    port: Int,
+    peerPort: Int?,
+    env: [String: String],
+    updater: (any NodeUpdater)?,
+) throws -> RunningNode {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     let core = NodeCore(loop: group.next(), env: env)
     // Read before the first request: with no list of the other machines, a name live on one of them would get the offline page.
@@ -314,14 +326,18 @@ public func startNode(port: Int, peerPort: Int?, env: [String: String]) throws -
     blocking { await core.refresh() }
     blocking { await core.mainMachine.start() }
     let every = Double(env["DEVSITE_TAILNET_REFRESH_MS"].flatMap(Int.init) ?? tailnetRefreshMilliseconds) / 1000
-    Task {
+    // Detached, so the refresh runs off the main thread, which the start runs on for the updater.
+    Task.detached {
         while true {
             try? await Task.sleep(for: .seconds(every))
             await core.refresh()
         }
     }
     listenForSleep(env: env, mainMachine: core.mainMachine)
-    return RunningNode(port: bound, channel: channel, mainMachine: core.mainMachine)
+    let node = RunningNode(port: bound, channel: channel, mainMachine: core.mainMachine)
+    // Sparkle replaces the bundle under the running node and relaunches nothing, as the app's main program is not running: the node ends so that launchd starts the new one.
+    updater?.start { node.stop(exitCode: updatedExitCode) }
+    return node
 }
 
 /// The signal sources live as long as the process.
