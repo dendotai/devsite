@@ -4,6 +4,9 @@ import DevsiteNode
 import DevsiteSetup
 import Foundation
 import Security
+#if PUBLISHED_RELEASE
+    import DevsiteUpdater
+#endif
 
 let usage = """
 usage: devsite node [--port <n>] [--log]
@@ -124,8 +127,15 @@ if let peerText = env["DEVSITE_PEER_PORT"] {
     peerPort = number
 }
 
+// apps/macos/build.sh --published-release sets PUBLISHED_RELEASE.
+#if PUBLISHED_RELEASE
+    let updater: (any NodeUpdater)? = SparkleUpdater()
+#else
+    let updater: (any NodeUpdater)? = env["DEVSITE_UPDATER_LOG"].map { RecordingUpdater(log: $0) }
+#endif
+
 do {
-    let node = try startNode(port: port, peerPort: peerPort, env: env)
+    let node = try startNode(port: port, peerPort: peerPort, env: env, updater: updater)
     print("devsite node: listening on 127.0.0.1:\(node.port)")
     fflush(stdout)
     node.run()

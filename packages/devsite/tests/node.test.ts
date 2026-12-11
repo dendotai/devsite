@@ -278,6 +278,12 @@ test("status names the node's devsite version @devsite-node", async () => {
   expect((await status(node)).version).toBe(pkg.version);
 });
 
+test("a test build's node starts its updater stand-in once, which records the start @devsite-node", async () => {
+  const log = join(mkdtempSync(join(tmpdir(), "devsite-updater-")), "updater.log");
+  await startTestNode(undefined, { env: { DEVSITE_UPDATER_LOG: log } });
+  expect(readFileSync(log, "utf8")).toBe("start\n");
+});
+
 test("Caddy may sign a certificate only for a name the node knows @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();

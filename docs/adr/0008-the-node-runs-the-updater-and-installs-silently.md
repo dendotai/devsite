@@ -12,6 +12,7 @@ ADR 0007 has devsite.app update itself with Sparkle, from `https://releases.den.
 
 - The devsite node runs Sparkle's updater. Only the release workflow builds the app with the updater on, so a local build never replaces itself.
 - The node installs an update as soon as it finds one, with no prompt. Until devsite.app has a menu bar part, nothing exists for a click; once it has one, the update waits for a click there, as io's does.
+- Sparkle waits only on the app's main program (`devsite-app`), which is not running, so it replaces the bundle under the running node and relaunches nothing, as a run on a real Mac showed (#254). The node then ends with exit code 75, and the agent's `KeepAlive` starts the new node from the new bundle.
 - The node checks the feed about once a day, and at once when a project registers with a devsite newer than the node. `bun dev` then prints one line that names both versions and says the node updates now. `doctor` keeps its red check for a project newer than the node, and its fix says that the node updates itself and that `bunx devsite init` updates it at once.
 - Before it installs, the node writes a marker file in `~/Library/Application Support/devsite/`. The app's start after the update finds the marker, registers the node first, runs the checks, and opens Terminal with `devsite setup` only for a red check whose setup step no earlier start has shown. It adds that step to a list of shown steps in the same directory and deletes the marker. A start of the app from Finder by hand stays as #199 has it.
 

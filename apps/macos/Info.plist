@@ -20,5 +20,17 @@
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://releases.den.ai/devsite/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>HRFaRxtrAcH4J7AGeXtdjxiNZCMcD1dwUKlUBELxjrg=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

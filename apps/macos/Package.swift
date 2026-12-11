@@ -10,9 +10,15 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
         .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.0"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
     ],
     targets: [
-        .executableTarget(name: "devsite", dependencies: ["DevsiteNode", "DevsiteSetup"]),
+        .executableTarget(name: "devsite", dependencies: ["DevsiteNode", "DevsiteSetup", "DevsiteUpdater"]),
+        // Sparkle for the node (ADR 0008), apart from DevsiteNode so its tests link no Sparkle.
+        .target(
+            name: "DevsiteUpdater",
+            dependencies: ["DevsiteNode", .product(name: "Sparkle", package: "Sparkle")],
+        ),
         // The machine commands (ADR 0007): the setup, the checks `doctor` runs, `uninstall`, and `ca`.
         .target(
             name: "DevsiteSetup",

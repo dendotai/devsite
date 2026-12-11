@@ -8,6 +8,7 @@
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-nio" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-nio-transport-services" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-system" },
+  { "file": "apps/macos/Package.resolved", "depName": "sparkle-project/Sparkle" },
   { "file": "tools.toml", "depName": "nicklockwood/SwiftFormat" },
   { "file": "tools.toml", "depName": "realm/SwiftLint" }
 ]

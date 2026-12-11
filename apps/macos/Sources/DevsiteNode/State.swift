@@ -135,6 +135,7 @@ func removeUnused(_ state: inout NodeState) -> Bool {
     return state.projects.count != before
 }
 
-func logError(_ message: String) {
+/// A line in the node's log, which the agent's `--log` sends to ~/Library/Logs/devsite/node.log.
+public func logError(_ message: String) {
     FileHandle.standardError.write(Data("devsite node: \(message)\n".utf8))
 }

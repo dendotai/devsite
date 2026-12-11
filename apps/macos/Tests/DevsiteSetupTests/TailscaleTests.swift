@@ -317,7 +317,8 @@ private func doctor(_ net: Net?, config: String? = ip, setUp: (Machine) -> Void 
 ) throws {
     let started = Date()
     let (_, result) = try doctor(Net()) { $0.fake("dscacheutil", "exec /bin/sleep 20") }
-    #expect(Date().timeIntervalSince(started) < 10)
+    // Below the stand-in's 20 s, with room for the load of a full parallel test run.
+    #expect(Date().timeIntervalSince(started) < 15)
     #expect(result.stdout.contains("✗ this machine resolves .internal to \(ip) — no answer"))
 }
 

@@ -17,7 +17,7 @@
    - npm publish via trusted publishing (OIDC — no tokens exist anywhere), with provenance; semantic-release publishes `packages/devsite` (its `pkgRoot`), and that package's `prepack` copies the root `README.md` and `LICENSE` into it and builds `dist/cli.js`, so the published bin runs under plain Node;
    - the `vX.Y.Z` tag is pushed and the GitHub release notes are written;
    - the merged PR is retitled to `Release vX.Y.Z`;
-   - the `app` job, on a macOS runner in the `prod` environment, builds `devsite.app` at that version (`apps/macos/build.sh`), signs it with the Developer ID certificate, starts the node from it and asks `GET /status`, notarizes it, and attaches `devsite.app.zip` to the release. A node that does not answer fails the job before the upload.
+   - the `app` job, on a macOS runner in the `prod` environment, builds `devsite.app` at that version with the node's updater on (`apps/macos/build.sh --published-release`, ADR 0008), signs it with the Developer ID certificate, starts the node from it and asks `GET /status`, notarizes it, and attaches `devsite.app.zip` to the release. A node that does not answer fails the job before the upload.
 
 ## Invariants
 
