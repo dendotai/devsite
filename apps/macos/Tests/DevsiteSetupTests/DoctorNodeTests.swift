@@ -85,7 +85,9 @@ private let tick = "✓"
     try machine.nodeAnswers(projects: ["shop": ["folder": "/Users/me/Projects/shop", "devsiteVersion": "99.0.0"]])
     let result = machine.run()
     #expect(result.stdout.contains("✗ no project runs a devsite newer than the devsite node — shop runs 99.0.0"))
-    #expect(result.stdout.contains("fix: run `bunx devsite init` in /Users/me/Projects/shop"))
+    #expect(result.stdout.contains(
+        "fix: the devsite node updates itself; run `bunx devsite init` in /Users/me/Projects/shop to update it at once",
+    ))
     #expect(result.status == 1)
 }
 

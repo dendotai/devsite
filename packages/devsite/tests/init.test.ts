@@ -1,4 +1,4 @@
-// `devsite init` installs devsite.app when it is missing or older than the newest release, then runs the app's `setup` with init's flags (ADR 0007). run(["init"]) in-process over a scratch system root, a local release server, and a scripted runner: ditto unzips a stand-in app, codesign checks it, and the app's program records its call.
+// `devsite init` installs devsite.app when it is missing or older than the newest release, then runs the app's `setup` with init's flags (ADR 0007). run(["init"]) in-process over a scratch system root, a local release server, and a scripted runner: tar unpacks a stand-in app, codesign checks it, and the app's program records its call.
 
 import { afterEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
@@ -23,8 +23,8 @@ function serveNodeOf(version: string) {
   process.env.DEVSITE_NODE = `http://127.0.0.1:${node.port}`;
 }
 
-// A release server as GitHub's API gives it: the newest release's JSON, with devsite.app.zip among its assets.
-function serveRelease(tag: string, assets = ["devsite.app.zip"]) {
+// A release server as GitHub's API gives it: the newest release's JSON, with devsite-macos-arm64.tar.gz among its assets.
+function serveRelease(tag: string, assets = ["devsite-macos-arm64.tar.gz"]) {
   const downloads: string[] = [];
   const server: ReturnType<typeof Bun.serve> = Bun.serve({
     port: 0,
@@ -40,7 +40,7 @@ function serveRelease(tag: string, assets = ["devsite.app.zip"]) {
         });
       }
       downloads.push(path);
-      return new Response("zip bytes");
+      return new Response("archive bytes");
     },
   });
   testServers.push(server);
@@ -51,18 +51,18 @@ type Setup = {
   release?: { url: string };
   // The installed app's version; false: no app.
   app?: string | false;
-  // The version of the app ditto unzips.
-  unzipped?: string;
+  // The version of the app tar unpacks.
+  unpacked?: string;
   signed?: (app: string) => boolean;
 };
 
-// ditto unzips a stand-in devsite.app; the app's program exits 3.
+// tar unpacks a stand-in devsite.app; the app's program exits 3.
 function machine(opts: Setup) {
   const root = makeSystemRoot();
   const program = join(root, "Applications", "devsite.app", "Contents", "MacOS", "devsite");
   const { runCommand, calls } = scriptedRunner((c) => {
-    if (c.cmd === "ditto")
-      writeApp(join(c.args.at(-1) as string, "devsite.app"), opts.unzipped ?? "9.9.9");
+    if (c.cmd === "tar")
+      writeApp(join(c.args.at(-1) as string, "devsite.app"), opts.unpacked ?? "9.9.9");
     return c.cmd === program ? { status: 3 } : {};
   });
   if (opts.app !== false) makeApp(root, opts.app ?? "1.0.0");
@@ -109,7 +109,7 @@ test("init runs devsite.app's setup with its flags, and exits with the setup's c
 test("init installs a missing app from the newest release, then runs its setup", async () => {
   const release = serveRelease("v9.9.9");
   const r = await init(["init"], { release, app: false });
-  expect(release.downloads).toEqual(["/download/devsite.app.zip"]);
+  expect(release.downloads).toEqual(["/download/devsite-macos-arm64.tar.gz"]);
   expect(r.ran().at(-1)).toBe(`${r.program} setup`);
 });
 
@@ -129,13 +129,14 @@ test("init --dry-run with no app names the release it would install and runs no 
   expect(r.status).toBe(0);
 });
 
+// The release also holds devsite.app.zip, which init of an older devsite downloads.
 test("init downloads the app of the newest release and installs it in /Applications", async () => {
-  const release = serveRelease("v9.9.9");
+  const release = serveRelease("v9.9.9", ["devsite.app.zip", "devsite-macos-arm64.tar.gz"]);
   const checked: string[] = [];
   const r = await install({ release, app: false, signed: (app) => checked.push(app) > 0 });
   expect(r.error).toBeNull();
-  expect(release.downloads).toEqual(["/download/devsite.app.zip"]);
-  // The unzipped app is checked before it moves into /Applications.
+  expect(release.downloads).toEqual(["/download/devsite-macos-arm64.tar.gz"]);
+  // The unpacked app is checked before it moves into /Applications.
   expect(checked).toHaveLength(1);
   expect(checked[0]).not.toBe(r.app);
   expect(appVersion(r.ctx)).toBe("9.9.9");
@@ -150,11 +151,11 @@ test("an app that devsite's Team ID did not sign: init refuses it and installs n
   expect(existsSync(r.app)).toBe(false);
 });
 
-test("a release with no devsite.app.zip: init names it and installs nothing", async () => {
+test("a release with no devsite-macos-arm64.tar.gz: init names it and installs nothing", async () => {
   const release = serveRelease("v9.9.9", ["devsite-9.9.9.tgz"]);
   const r = await install({ release, app: false });
   expect(r.error?.message).toBe(
-    "init could not download devsite.app: the newest release (v9.9.9) has no devsite.app.zip",
+    "init could not download devsite.app: the newest release (v9.9.9) has no devsite-macos-arm64.tar.gz",
   );
 });
 

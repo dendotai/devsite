@@ -10,8 +10,19 @@ extension RequestHandler {
         status: HTTPResponseStatus,
         _ body: some Encodable,
     ) {
-        let text = jsonText(body)
-        respond(context: context, head: head, status: status, headers: ["content-type": "application/json"], body: text)
+        respondJson(context: context, head: head, status: status, body, headers: [:])
+    }
+
+    func respondJson(
+        context: ChannelHandlerContext,
+        head: HTTPRequestHead,
+        status: HTTPResponseStatus,
+        _ body: some Encodable,
+        headers: HTTPHeaders,
+    ) {
+        var headers = headers
+        headers.add(name: "content-type", value: "application/json")
+        respond(context: context, head: head, status: status, headers: headers, body: jsonText(body))
     }
 
     func respondError(
@@ -156,13 +167,23 @@ extension RequestHandler {
                 }
                 return
             }
+            let projectVersion = fields["devsiteVersion"] as? String ?? ""
             self.core.register(name, Project(
                 project: fields["project"] as? String ?? name, port: port, folder: folder, machine: self.core.machine,
                 live: true,
-                lastUsed: daysAgo(0), devsiteVersion: fields["devsiteVersion"] as? String ?? "",
+                lastUsed: daysAgo(0), devsiteVersion: projectVersion,
                 startCommand: startCommand,
             ))
-            self.respondJson(context: context, head: head, status: .ok, self.core.state.projects[name])
+            // The answer names the node's version, so `bun dev` says the node updates now (ADR 0008).
+            let updating = self.core.startUpdateCheck(forProjectVersion: projectVersion)
+            let headers: HTTPHeaders = updating ? ["devsite-update": devsiteVersion] : [:]
+            self.respondJson(
+                context: context,
+                head: head,
+                status: .ok,
+                self.core.state.projects[name],
+                headers: headers,
+            )
         }
     }
 }

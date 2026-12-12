@@ -18,10 +18,11 @@ extension Context {
             true
         }
         // -n: the launcher that runs this command is still open, and `open` would only bring it to the front.
-        let args = red
-            ? ["-a", "Terminal", "\(launchedApp)/Contents/Resources/\(setupScriptName)"]
-            : ["-n", "-a", appPath, "--args", "register"]
-        return exec("open", args).status
+        return red ? openSetupInTerminal() : exec("open", ["-n", "-a", appPath, "--args", "register"]).status
+    }
+
+    func openSetupInTerminal() -> Int32 {
+        exec("open", ["-a", "Terminal", "\(launchedApp)/Contents/Resources/\(setupScriptName)"]).status
     }
 
     /// The copy that was double-clicked, from the launcher's DEVSITE_PROGRAM: a copy outside /Applications still opens its own setup, which tells the user to install the app.

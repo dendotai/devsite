@@ -1,9 +1,11 @@
 // The Vite plugin, a client of the node, through its Vite hooks: its requests go to a real test node, and a local HTTP server stands in for Vite's dev server.
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import pkg from "../package.json";
 import { devsite } from "../src/vite.mjs";
 import { fakeViteServer, makeViteRoot, viteConfigHook, viteConfigureServerHook } from "./helpers";
 import { startDevServer, startTestNode, status, useNodes, viaNode } from "./node-helpers";
@@ -50,9 +52,9 @@ test("devSite.name present: Vite binds an OS-assigned port on loopback, and the 
 });
 
 // Runs the plugin's hooks for a Vite root as `bun dev` does, with the fake server bound to `port`.
-async function start(pkg: object, port: number) {
-  const root = makeViteRoot(pkg);
-  const plugin = devsite();
+async function start(packageJson: object, port: number, makePlugin = devsite) {
+  const root = makeViteRoot(packageJson);
+  const plugin = makePlugin();
   await viteConfigHook(plugin)({ root }, ENV);
   const fake = fakeViteServer(port);
   viteConfigureServerHook(plugin)(fake.server as never);
@@ -75,6 +77,34 @@ test("on listening, the node gets the name, the bound port and the folder, and t
   expect((await viaNode(node, "web.internal")).body).toStartWith("web /");
   expect((await viaNode(node, "web.localhost")).body).toStartWith("web /");
   expect(fake.infos).toEqual([
+    `devsite: https://web.internal and https://web.localhost → 127.0.0.1:${dev.port}`,
+  ]);
+  expect(fake.warns).toEqual([]);
+});
+
+// The plugin as a project's node_modules holds it, at that devsite version.
+async function pluginAt(version: string): Promise<typeof devsite> {
+  const pkgDir = mkdtempSync(join(tmpdir(), "devsite-pkg-"));
+  cpSync(join(import.meta.dir, "../src"), join(pkgDir, "src"), {
+    recursive: true,
+    filter: (path) => !path.endsWith(".ts"),
+  });
+  writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ version }));
+  return (await import(join(pkgDir, "src/vite.mjs"))).devsite;
+}
+
+test("a node older than the project's devsite: bun dev says the node updates now @devsite-node", async () => {
+  const log = join(mkdtempSync(join(tmpdir(), "devsite-updater-")), "updater.log");
+  const node = await startTestNode(undefined, { env: { DEVSITE_UPDATER_LOG: log } });
+  process.env.DEVSITE_NODE = node.url;
+  const dev = await startDevServer();
+  const { fake } = await start(
+    { name: "web", devSite: { name: "web" } },
+    dev.port,
+    await pluginAt("2.4.0"),
+  );
+  expect(fake.infos).toEqual([
+    `devsite: the devsite node ${pkg.version} is older than this project's devsite 2.4.0; it updates now`,
     `devsite: https://web.internal and https://web.localhost → 127.0.0.1:${dev.port}`,
   ]);
   expect(fake.warns).toEqual([]);
