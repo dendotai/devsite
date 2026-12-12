@@ -1,4 +1,4 @@
-# CodeQL's config for .github/workflows/codeql.yml. Each job there fails on any finding, so a false finding is excluded here by its query id, with its reason:
+# CodeQL's config for .github/workflows/codeql.yml. Each job there fails on any finding. A false finding on one line gets a `codeql[<query id>]` comment with its reason on the line above it (.github/codeql/fail-on-findings.sh); a query false everywhere is excluded here by its id, with its reason:
 #   query-filters:
 #     - exclude:
 #         id: js/<query>

@@ -10,6 +10,7 @@ const ARCHIVE = "devsite-macos-arm64.tar.gz";
 export function s3Keys(tokenId: string, token: string) {
   return {
     accessKeyId: tokenId,
+    // codeql[js/insufficient-password-hash] R2's S3 API takes the token's SHA-256 as its secret key; no password is stored.
     secretAccessKey: createHash("sha256").update(token).digest("hex"),
   };
 }
