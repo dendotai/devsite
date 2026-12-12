@@ -60,6 +60,8 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           config-file: ./.github/codeql/codeql-config.yml
+          # The default query set leaves out the query that reads a `// codeql[<query id>]` comment, so without it no finding gets its `suppressions`, which fail-on-findings.sh skips.
+          queries: ${{ matrix.language == 'javascript-typescript' && '+codeql/javascript-queries/AlertSuppression.ql' || '' }}
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}
