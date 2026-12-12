@@ -28,7 +28,7 @@ extension Context {
             checks.append(.red(
                 projectsLabel,
                 newer.map { "\($0.key) runs \($0.value.devsiteVersion)" }.joined(separator: ", "),
-                fix: "\(initFix) in \(first.value.folder), so init installs its newer devsite",
+                fix: "the devsite node updates itself; \(initFix) in \(first.value.folder) to update it at once",
             ))
         } else {
             checks.append(.green(projectsLabel))

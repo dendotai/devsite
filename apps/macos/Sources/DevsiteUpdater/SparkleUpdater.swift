@@ -4,13 +4,15 @@ import Foundation
 import Sparkle
 
 public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
-    /// Held only to keep Sparkle running.
+    /// Held to keep Sparkle running, and for a check at once.
     private var updater: SPUUpdater?
+    private var installing: (() -> Void)?
     private var restart: (() -> Void)?
 
     override public init() {}
 
-    public func start(restart: @escaping () -> Void) {
+    public func start(installing: @escaping () -> Void, restart: @escaping () -> Void) {
+        self.installing = installing
         self.restart = restart
         let sparkle = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: nil)
         do {
@@ -19,6 +21,11 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
         } catch {
             logError("the updater did not start: \(error)")
         }
+    }
+
+    /// Sparkle skips a check while one runs or an update installs.
+    public func checkNow() {
+        updater?.checkForUpdatesInBackground()
     }
 
     public func show(_: SPUUpdatePermissionRequest, reply: (SUUpdatePermissionResponse) -> Void) {
@@ -75,6 +82,7 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
         retryTerminatingApplication _: () -> Void,
     ) {
         logError("update installing, app terminated: \(terminated)")
+        installing?()
     }
 
     public func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: () -> Void) {

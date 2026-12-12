@@ -14,6 +14,7 @@ usage: devsite node [--port <n>] [--log]
        devsite doctor
        devsite ca export
        devsite opened-from-finder
+       devsite after-update
        devsite store-secret < secret
        devsite uninstall
        devsite caddy-files <dir> [--page <file>]
@@ -60,6 +61,13 @@ if args == ["doctor"] {
 
 if args == ["opened-from-finder"] {
     await exit(openedFromFinderCommand(
+        env: ProcessInfo.processInfo.environment,
+        cwd: FileManager.default.currentDirectoryPath,
+    ))
+}
+
+if args == ["after-update"] {
+    await exit(afterUpdateCommand(
         env: ProcessInfo.processInfo.environment,
         cwd: FileManager.default.currentDirectoryPath,
     ))
@@ -134,10 +142,30 @@ if let peerText = env["DEVSITE_PEER_PORT"] {
     let updater: (any NodeUpdater)? = env["DEVSITE_UPDATER_LOG"].map { RecordingUpdater(log: $0) }
 #endif
 
+/// The start after an update (ADR 0008): the app's launcher runs `devsite after-update` in the user's login shell, as a Finder launch does, because launchd gives the node no shell PATH and the checks need brew, Caddy, and dnsmasq. The node does not wait for it.
+func runAfterUpdate() {
+    let launcher = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/devsite-app")
+    guard FileManager.default.isExecutableFile(atPath: launcher.path) else {
+        return FileHandle.standardError
+            .write(Data("devsite node: no \(launcher.path) runs the checks after the update\n".utf8))
+    }
+    let process = Process()
+    process.executableURL = launcher
+    process.arguments = ["after-update"]
+    do {
+        try process.run()
+    } catch {
+        FileHandle.standardError.write(Data("devsite node: could not run \(launcher.path): \(error)\n".utf8))
+    }
+}
+
 do {
     let node = try startNode(port: port, peerPort: peerPort, env: env, updater: updater)
     print("devsite node: listening on 127.0.0.1:\(node.port)")
     fflush(stdout)
+    if hasUpdateMarker(env) {
+        runAfterUpdate()
+    }
     node.run()
 } catch NodeError.portTaken {
     fail("devsite node: another process listens on 127.0.0.1:\(port); `lsof -i :\(port)` names it")
