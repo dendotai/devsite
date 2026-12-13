@@ -160,22 +160,26 @@ private final class Brew {
     #expect(brew.actions.isEmpty)
 }
 
+/// Each wait has its own limit, as a machine busy with the other tests runs each new stand-in slowly the first time macOS checks it. The relink waits until the first repair ended, its last call the firewall's state.
 @Test func `an upgrade that relinks opt makes the watch run the repair again`() async throws {
-    let brew = try Brew(caddyStarted: later)
+    let brew = try Brew(caddyStarted: later, firewallOn: false)
     var env = brew.env
     env["DEVSITE_BREW_SETTLE_MS"] = "100"
     watchBrewUpgrades(env: env)
     let looks = { brew.calls.count(where: { $0.hasPrefix("ps ") }) }
-    let deadline = Date().addingTimeInterval(10)
-    while looks() < 1, Date() < deadline {
-        try await Task.sleep(for: .milliseconds(20))
-    }
+    let repaired = { brew.calls.count(where: { $0.hasPrefix("socketfilterfw --getglobalstate") }) }
+    try await waitUntil { repaired() >= 1 }
     #expect(looks() == 1)
     try brew.keg("caddy", "2.1")
-    while looks() < 2, Date() < deadline {
+    try await waitUntil { repaired() >= 2 }
+    #expect(looks() == 2)
+}
+
+private func waitUntil(_ done: () -> Bool) async throws {
+    let deadline = Date().addingTimeInterval(30)
+    while !done(), Date() < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
-    #expect(looks() == 2)
 }
 
 @Test func `ps lines parse into pid, user, start, and args`() {
