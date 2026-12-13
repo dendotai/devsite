@@ -34,7 +34,8 @@ extension Context {
         func dnsmasqLines() {
             let paths = dnsmasqPaths
             line("dnsmasq: \(describeDnsmasq(dns))")
-            line("devsite's root files: \([paths.conf, paths.watcher].map(pathOrNotWritten).joined(separator: ", "))")
+            let rootFiles = [paths.conf, paths.watcher, paths.firewallAdded].map(pathOrNotWritten)
+            line("devsite's root files: \(rootFiles.joined(separator: ", "))")
             line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(paths.plist))")
         }
         write("\n\(paint(.bold, "Setup"))\n")

@@ -15,12 +15,14 @@ private func sudoRuns(_ machine: Machine) {
     machine.fake("sudo", "shift 3\nexec /bin/sh \"$@\"")
 }
 
-/// The macOS firewall is on and blocks the node's runtime until `--unblockapp` lets it through.
-private func firewallBlocks(_ machine: Machine) {
+/// The macOS firewall is on and blocks the node's runtime until `--unblockapp` lets it through. listed: the firewall lists the runtime; else it lists nothing.
+private func firewallBlocks(_ machine: Machine, listed: Bool = false) {
     let unblocked = "\(machine.dir)/unblocked"
+    let list = listed ? "printf '1 : \(machine.nodeProgram) \\n\\t(Block incoming connections)\\n'" : ":"
     machine.fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
     case "$1" in
     --getglobalstate) echo 'Firewall is enabled. (State = 1)' ;;
+    --listapps) \(list) ;;
     --getappblocked) [ -e '\(unblocked)' ] || echo "Incoming connection to $2 is blocked " ;;
     --unblockapp) /usr/bin/touch '\(unblocked)' ;;
     esac
@@ -142,12 +144,14 @@ private func firewallBlocks(_ machine: Machine) {
     #expect(result.stdout.contains(
         "Step 1 of 1: let other machines reach the devsite node through the macOS firewall  [sudo]",
     ))
-    let socketfilterfw = "\(machine.systemRoot)/usr/libexec/ApplicationFirewall/socketfilterfw"
+    let socketfilterfw = machine.socketfilterfw
+    // --unblockapp alone adds no entry, so a runtime the firewall does not list is added first (#252).
+    #expect(result.stdout.contains("  sudo \(socketfilterfw) --add \(machine.nodeProgram)"))
     #expect(result.stdout.contains("  sudo \(socketfilterfw) --unblockapp \(machine.nodeProgram)"))
     // The call log holds one line per line of the call, and sudo's prompt holds a newline.
     #expect(result.calls.joined(separator: "\n").contains(
-        "sudo -p \n  Password for sudo (%u):  sh -c { \(socketfilterfw) --unblockapp \(machine.nodeProgram); } "
-            + "|| failed=1; exit ${failed:-0}",
+        "sudo -p \n  Password for sudo (%u):  sh -c { \(socketfilterfw) --add \(machine.nodeProgram) && "
+            + "\(socketfilterfw) --unblockapp \(machine.nodeProgram); } || failed=1; exit ${failed:-0}",
     ))
     #expect(result.programs.count { $0 == "sudo" } == 1)
     let after = try #require(result.stdout.components(separatedBy: "Checks after this run").last)
@@ -326,4 +330,16 @@ private func firewallBlocks(_ machine: Machine) {
     let registered = try #require(result.stdout.range(of: "Step 1 of 1: start the devsite node at login"))
     let saved = try #require(result.stdout.range(of: "Saved port 52011 for Mac mini"))
     #expect(registered.lowerBound < saved.lowerBound)
+}
+
+@Test func `a node runtime the firewall already lists: the firewall step only unblocks it`() throws {
+    let machine = try setUpMachine()
+    try machine.nodeAnswers(status: ["answersOnTailnet": false])
+    firewallBlocks(machine, listed: true)
+    sudoRuns(machine)
+    let result = machine.run(["setup"], typing: "y")
+    let socketfilterfw = machine.socketfilterfw
+    #expect(result.stdout.contains("  sudo \(socketfilterfw) --unblockapp \(machine.nodeProgram)"))
+    #expect(!result.stdout.contains("--add"))
+    #expect(result.status == 0)
 }

@@ -69,6 +69,7 @@ private func dnsmasqSnapshot(_ machine: Machine) -> [String: String] {
     devsite's LaunchDaemon \(machine.dnsmasqPlist) runs dnsmasq as root with \(machine.dnsmasqConf) while this \
     machine has a Tailscale IP: it listens on \(tailscaleIp) only and answers .internal with \(tailscaleIp)
     """))
+    #expect(result.stdout.contains("before each start, it lets dnsmasq through the macOS firewall"))
     #expect(result.calls.contains("brew install dnsmasq"))
     let scripts = machine.sudoScripts(result)
     try #require(scripts.count == 1)

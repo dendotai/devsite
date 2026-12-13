@@ -20,11 +20,13 @@ With Tailscale on, the machine's main DNS server is Tailscale's `100.100.100.100
 - devsite writes no `/etc/resolver/internal` and runs no dnsmasq for the machine itself. It never changes a dnsmasq the user runs.
 - With no Tailscale on the machine, devsite installs no dnsmasq.
 - devsite's LaunchDaemon runs a small root watcher that waits on macOS's network-change notifications (`State:/Network/Interface/[^/]+/IPv4`, `State:/Network/Global/IPv4`), finds the Tailscale IP by its `100.64.0.0/10` address, and starts dnsmasq when the IP appears and stops it when the IP goes, after the burst of events settles. In a test, the notifications arrived 99 to 124 ms after Tailscale went down or up.
+- Before each dnsmasq start, the watcher adds dnsmasq's real path, the Homebrew Cellar path that a `brew upgrade` changes, to the macOS firewall's list as allowed. The firewall otherwise blocks the root dnsmasq, even for a query from the machine itself to its Tailscale IP, and `socketfilterfw --unblockapp` alone adds no entry (#252). The watcher records each path it added, for `devsite uninstall`, and removes the entries of dnsmasq Cellar paths that no longer exist.
 - The watcher exits non-zero only when `scutil` ends, and launchd starts it again only then (`KeepAlive` with `SuccessfulExit` false), so a lost notifier does not leave dnsmasq down until the next `init`.
 
 ## Consequences
 
 - `sudo` runs on the first setup and when the Tailscale IP changes, because dnsmasq rereads `address=` and `listen-address=` only on a restart.
+- `doctor` compares the installed watcher and LaunchDaemon with the ones this devsite writes, so an update that changes either opens the setup for one `sudo` step.
 - On the machine, `.internal` works while Tailscale is on; `.localhost` always works. With Tailscale off, a `.internal` URL shows "site not found" at once.
 - A root dnsmasq carries none of the costs ADR 0002 lists for a root Caddy: no password on every `init`, no root-owned Homebrew paths, no files in the user's storage, and no admin API; after the bind it runs as `nobody`.
 - A user's own dnsmasq that binds every address at its start, the Tailscale IP included, takes that address first; devsite's dnsmasq then fails alone, and `doctor` checks the answer on the Tailscale IP, not which dnsmasq gives it.

@@ -1,4 +1,4 @@
-// devsite's root dnsmasq watcher (#75): the script runs under zsh with a stand-in scutil that plays a scripted notification sequence, a stand-in ifconfig that shows the machine's addresses at that moment, and a stand-in dnsmasq that logs each start and stop. Each test reads that log and the watcher's exit code.
+// devsite's root dnsmasq watcher (#75): the script runs under zsh with a stand-in scutil that plays a scripted notification sequence, a stand-in ifconfig that shows the machine's addresses at that moment, a stand-in dnsmasq that logs each start and stop, and a stand-in socketfilterfw that lists FAKE_FW_LIST and logs each change. Each test reads that log and the watcher's exit code.
 @testable import DevsiteSetup
 import Foundation
 import Testing
@@ -55,10 +55,19 @@ sleep 600 & wait $!
 
 """
 
+/// --listapps prints FAKE_FW_LIST; every other call is a change, logged to FAKE_FW_LOG.
+private let fakeSocketfilterfw = """
+#!/bin/zsh -f
+[[ $1 == --listapps ]] && { cat $FAKE_FW_LIST; exit 0 }
+print -r -- "$*" >> $FAKE_FW_LOG
+
+"""
+
 /// One set of scripts for every test.
 private struct Scripts {
     let bin: String
     let dnsmasq: String
+    let socketfilterfw: String
     let watcher: String
 
     static let shared = make()
@@ -73,44 +82,57 @@ private struct Scripts {
         _ = script("\(dir)/bin/scutil", fakeScutil)
         let ifconfig = script("\(dir)/bin/ifconfig", fakeIfconfig)
         let fakeDnsmasqPath = script("\(dir)/dnsmasq", fakeDnsmasq)
+        let fakeSocketfilterfwPath = script("\(dir)/socketfilterfw", fakeSocketfilterfw)
         // Each runs once here: macOS checks a script on its first run, which can take longer than a settle time.
-        for program in [ifconfig, fakeDnsmasqPath] {
+        for program in [ifconfig, fakeDnsmasqPath, fakeSocketfilterfwPath] {
             let warmUp = Process()
             warmUp.executableURL = URL(fileURLWithPath: program)
             warmUp.environment = [
                 "FAKE_LOG": "/dev/null", "FAKE_LOOKS": "/dev/null", "FAKE_ADDRESSES": "/dev/null", "FAKE_EXITS": "1",
+                "FAKE_FW_LIST": "/dev/null", "FAKE_FW_LOG": "/dev/null",
             ]
             warmUp.standardOutput = FileHandle.nullDevice
             try? warmUp.run()
             warmUp.waitUntilExit()
         }
         return Scripts(
-            bin: "\(dir)/bin", dnsmasq: fakeDnsmasqPath,
+            bin: "\(dir)/bin", dnsmasq: fakeDnsmasqPath, socketfilterfw: fakeSocketfilterfwPath,
             watcher: script("\(dir)/dnsmasq-watcher.zsh", renderDnsmasqWatcher()),
         )
     }
 }
 
-/// Runs the watcher until it exits and expects the log: the stand-in dnsmasq's starts and stops, and "end" where scutil played its last step. term: SIGTERM goes to the watcher after "end", as launchd sends on bootout. SIGTERM exits 0; scutil ending exits 1, so launchd starts the watcher again.
+/// What the run left for the firewall: the stand-in socketfilterfw's changes, and the watcher's list of the paths it added.
+private struct FirewallRun {
+    let changes: [String]
+    let added: [String]
+}
+
+/// Runs the watcher until it exits and expects the log: the stand-in dnsmasq's starts and stops, and "end" where scutil played its last step. term: SIGTERM goes to the watcher after "end", as launchd sends on bootout. SIGTERM exits 0; scutil ending exits 1, so launchd starts the watcher again. dnsmasq: the path the LaunchDaemon names, the stand-in by default; firewall: what socketfilterfw --listapps prints.
+@discardableResult
 private func watch(_ start: String, _ steps: [String], exits: Bool = false, term: Bool = false,
-                   expect expected: [String]) async throws
+                   dnsmasq: String? = nil, firewall: String = "", expect expected: [String]) async throws -> FirewallRun
 {
     let scripts = Scripts.shared
     let dir = NSTemporaryDirectory() + "devsite-watcher-run-\(UUID().uuidString)"
     defer { try? FileManager.default.removeItem(atPath: dir) }
+    let conf = "\(dir)/conf", fwList = "\(dir)/fw-list", fwLog = "\(dir)/fw-log"
+    write(firewall, to: fwList)
+    write("", to: fwLog)
+    let wanted = expected.map { $0.replacingOccurrences(of: confMark, with: conf) }
     let log = "\(dir)/log", looks = "\(dir)/looks", addresses = "\(dir)/addresses", stepsFile = "\(dir)/steps"
-    let late = "\(dir)/late", linesBeforeEnd = expected.firstIndex(of: "end") ?? 0
+    let late = "\(dir)/late", linesBeforeEnd = wanted.firstIndex(of: "end") ?? 0
     write("", to: log)
     write("", to: looks)
     write("\(start == "up" ? tailnetLine : lanLine)\n", to: addresses)
     write(steps.map { "\($0)\n" }.joined(), to: stepsFile)
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-    process.arguments = ["-f", scripts.watcher, scripts.dnsmasq, "/conf"]
+    process.arguments = ["-f", scripts.watcher, dnsmasq ?? scripts.dnsmasq, conf, scripts.socketfilterfw]
     var environment = [
         "PATH": "\(scripts.bin):/usr/bin:/bin", "DEVSITE_WATCHER_SETTLE": settle, "FAKE_LOG": log,
         "FAKE_LOOKS": looks, "FAKE_ADDRESSES": addresses, "FAKE_STEPS": stepsFile,
-        "FAKE_LINES_BEFORE_END": "\(linesBeforeEnd)", "FAKE_LATE": late,
+        "FAKE_LINES_BEFORE_END": "\(linesBeforeEnd)", "FAKE_LATE": late, "FAKE_FW_LIST": fwList, "FAKE_FW_LOG": fwLog,
     ]
     environment["FAKE_HOLD"] = term ? "1" : nil
     environment["FAKE_EXITS"] = exits ? "1" : nil
@@ -118,7 +140,24 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false, term
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     try process.run()
-    // Each wait has its own limit, as a machine busy with the other tests runs the scripts slowly.
+    guard try await waitForExit(process, log: log, term: term) else {
+        return FirewallRun(changes: [], added: [])
+    }
+    if FileManager.default.fileExists(atPath: late) {
+        Issue.record("the log did not hold its \(linesBeforeEnd) lines before \"end\" within 30 s")
+    }
+    let lines = fileLines(log)
+    #expect(process.terminationStatus == (term ? 0 : 1), "log: \(lines)")
+    #expect(lines == wanted, "log: \(lines)")
+    return FirewallRun(changes: fileLines(fwLog), added: fileLines("\(dir)/dnsmasq-firewall-added"))
+}
+
+private func fileLines(_ path: String) -> [String] {
+    (readText(path) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n").map(String.init)
+}
+
+/// Waits until the watcher exits, after a SIGTERM once scutil logs "end" when term; false, with the issue recorded, when it does not. Each wait has its own limit, as a machine busy with the other tests runs the scripts slowly.
+private func waitForExit(_ process: Process, log: String, term: Bool) async throws -> Bool {
     if term {
         let ended = Date().addingTimeInterval(30)
         while readText(log)?.contains("end") != true, Date() < ended {
@@ -137,18 +176,14 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false, term
         kill(process.processIdentifier, SIGKILL)
         process.waitUntilExit()
         Issue.record("the watcher did not exit within 10 s, log: \(readText(log) ?? "")")
-        return
+        return false
     }
-    if FileManager.default.fileExists(atPath: late) {
-        Issue.record("the log did not hold its \(linesBeforeEnd) lines before \"end\" within 30 s")
-    }
-    let lines = (readText(log) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n")
-        .map(String.init)
-    #expect(process.terminationStatus == (term ? 0 : 1), "log: \(lines)")
-    #expect(lines == expected, "log: \(lines)")
+    return true
 }
 
-private let started = "start --keep-in-foreground --conf-file=/conf"
+/// Stands for the run's config path in an expected line.
+private let confMark = "<conf>"
+private let started = "start --keep-in-foreground --conf-file=\(confMark)"
 
 @Test func `with Tailscale up when the watcher starts, dnsmasq starts with no notification, and scutil ending stops it`(
 ) async throws {
@@ -206,4 +241,50 @@ private let started = "start --keep-in-foreground --conf-file=/conf"
 
 @Test func `SIGTERM, as launchd sends on bootout: the watcher stops dnsmasq and exits 0`() async throws {
     try await watch("up", [], term: true, expect: [started, "end", "stop"])
+}
+
+/// The stand-in dnsmasq in a scratch Homebrew prefix.
+private func cellar() throws -> (link: String, real: String) {
+    try homebrewDnsmasq(
+        prefix: NSTemporaryDirectory() + "devsite-cellar-\(UUID().uuidString)",
+        program: Scripts.shared.dnsmasq,
+    )
+}
+
+private func listed(_ path: String, _ state: String) -> String {
+    "14 : \(path) \n             (\(state) incoming connections)\n"
+}
+
+@Test func `before dnsmasq starts, the watcher adds its Cellar path to the firewall as allowed and records it`(
+) async throws {
+    let (link, real) = try cellar()
+    let run = try await watch("up", [], dnsmasq: link, expect: [started, "end", "stop"])
+    #expect(run.changes == ["--add \(real)", "--unblockapp \(real)"])
+    #expect(run.added == [real])
+}
+
+@Test func `a Cellar path the firewall already lists is allowed again, with no add and no record`() async throws {
+    let (link, real) = try cellar()
+    let run = try await watch(
+        "up", [], dnsmasq: link, firewall: "ALF: total number of apps = 1 \n\n" + listed(real, "Block"),
+        expect: [started, "end", "stop"],
+    )
+    #expect(run.changes == ["--unblockapp \(real)"])
+    #expect(run.added.isEmpty)
+}
+
+@Test func `firewall entries of dnsmasq Cellar paths that no longer exist are removed; other entries stay`(
+) async throws {
+    let (link, real) = try cellar()
+    let gone = real.replacingOccurrences(of: "/2.93/", with: "/2.92/")
+    let firewall = listed(gone, "Allow") + listed("/Applications/Other.app/Contents/MacOS/Other", "Allow")
+        + listed("/opt/gone/bin/dnsmasq", "Allow")
+    let run = try await watch("up", [], dnsmasq: link, firewall: firewall, expect: [started, "end", "stop"])
+    #expect(run.changes == ["--remove \(gone)", "--add \(real)", "--unblockapp \(real)"])
+}
+
+@Test func `with Tailscale down, the watcher leaves the firewall alone`() async throws {
+    let (link, _) = try cellar()
+    let run = try await watch("down", [], dnsmasq: link, expect: ["end"])
+    #expect(run.changes.isEmpty)
 }

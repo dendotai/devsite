@@ -72,7 +72,10 @@ extension Machine {
             write(renderDnsmasqWatcher(), to: dnsmasqWatcher)
         }
         write(
-            renderDnsmasqPlist(binary: binary, conf: dnsmasqConf, watcher: dnsmasqWatcher),
+            renderDnsmasqPlist(
+                binary: binary, conf: dnsmasqConf, watcher: dnsmasqWatcher,
+                socketfilterfw: socketfilterfw,
+            ),
             to: dnsmasqPlist,
         )
     }
@@ -202,5 +205,31 @@ extension Machine {
             atPath: (target as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
         )
         try? FileManager.default.moveItem(atPath: "\(bin)/brew", toPath: target)
+    }
+}
+
+/// Homebrew's dnsmasq 2.93 under prefix: the binary at its Cellar path, a copy of `program` or an empty file, and the opt link devsite names; real is the Cellar path with symlinks resolved, as the firewall keys it.
+func homebrewDnsmasq(prefix: String, program: String?) throws -> (link: String, real: String) {
+    let fileManager = FileManager.default
+    let cellar = "\(prefix)/Cellar/dnsmasq/2.93/sbin"
+    let link = "\(prefix)/opt/dnsmasq/sbin/dnsmasq"
+    try fileManager.createDirectory(atPath: cellar, withIntermediateDirectories: true)
+    try fileManager.createDirectory(
+        atPath: (link as NSString).deletingLastPathComponent,
+        withIntermediateDirectories: true,
+    )
+    if let program {
+        try fileManager.copyItem(atPath: program, toPath: "\(cellar)/dnsmasq")
+    } else {
+        write("", to: "\(cellar)/dnsmasq")
+    }
+    try fileManager.createSymbolicLink(atPath: link, withDestinationPath: "\(cellar)/dnsmasq")
+    return (link, resolvedPath("\(cellar)/dnsmasq"))
+}
+
+extension Machine {
+    /// The macOS firewall's CLI under the scratch system root.
+    var socketfilterfw: String {
+        "\(systemRoot)/usr/libexec/ApplicationFirewall/socketfilterfw"
     }
 }

@@ -14,6 +14,11 @@ struct DnsmasqPaths {
     var rootDir: String {
         (conf as NSString).deletingLastPathComponent
     }
+
+    /// The paths the watcher added to the macOS firewall's list, one per line, for `uninstall` to remove.
+    var firewallAdded: String {
+        "\(rootDir)/dnsmasq-firewall-added"
+    }
 }
 
 /// binary: Homebrew's dnsmasq, nil with no Homebrew on this machine. confNow: devsite's config as it is on disk. staleIp: the listen address of that config, when it names another IP.
@@ -72,13 +77,14 @@ extension Context {
         return lookup.out.firstMatch(of: /^ip_address:\s*(\S+)$/.anchorsMatchLineEndings()).map { String($0.1) }
     }
 
-    private func answerCheck(_ dnsmasq: Dnsmasq, _ answer: String?, manual: Bool) -> Check {
+    private func answerCheck(_ dnsmasq: Dnsmasq, _ answer: String?, manual: Bool, firewallBlocks: Bool) -> Check {
         let ip = dnsmasq.ip
         let label = "dnsmasq on the Tailscale IP (\(ip)) answers .internal with it"
         if answer == ip {
             return .green(label)
         }
-        let heard = answer.map { "answers \($0)" } ?? "no answer"
+        let heard = answer
+            .map { "answers \($0)" } ?? (firewallBlocks ? "no answer: the macOS firewall blocks it" : "no answer")
         // No reply: devsite's dnsmasq is missing or stopped. An old IP in devsite's config: dnsmasq rereads its listen address only on a restart. Any other reply comes from a server that is not devsite's, which the setup leaves alone.
         if answer != nil, dnsmasq.staleIp == nil {
             return .red(
@@ -108,6 +114,37 @@ extension Context {
         }
         let stale = dnsmasq.staleIp.map { ": devsite's config names \($0), the Tailscale IP before it changed" } ?? ""
         return .red(label, heard + stale, fix: initFix, repair: .runDnsmasq)
+    }
+
+    /// The check reads the list, not `--getappblocked`, which reads a path the firewall does not list as permitted: the firewall blocks such a dnsmasq, an ad-hoc signed program under launchd (#252). nil when the firewall is off or Homebrew's dnsmasq is not installed.
+    private func firewallCheck(_ dnsmasq: Dnsmasq) -> Check? {
+        guard let binary = dnsmasq.binary, exists(binary), firewallOn else { return nil }
+        let real = resolvedPath(binary)
+        let label = "the macOS firewall lets other machines reach devsite's dnsmasq"
+        switch firewallList().first(where: { $0.path == real })?.allowed {
+        case true?:
+            return .green(label)
+        case false?:
+            return .red(label, "it blocks \(real)", fix: initFix, repair: .runDnsmasq)
+        case nil:
+            return .red(label, "it does not list \(real)", fix: initFix, repair: .runDnsmasq)
+        }
+    }
+
+    /// A devsite update can change the watcher or the LaunchDaemon, and the installed copies change only when the setup's dnsmasq step runs, as a red check here makes an update start it. nil when neither is written yet; the answer check covers that.
+    private func filesCheck(_ dnsmasq: Dnsmasq) -> Check? {
+        let written = [dnsmasq.paths.watcher, dnsmasq.paths.plist].filter(exists)
+        guard !written.isEmpty else { return nil }
+        let label = "devsite's dnsmasq watcher and LaunchDaemon are up to date"
+        let old = dnsmasqChanges(dnsmasq).map(\.abs).filter(written.contains)
+        guard !old.isEmpty else { return .green(label) }
+        let detail = "\(old.joined(separator: " and ")) \(old.count == 1 ? "is" : "are") from another devsite version"
+        return .red(label, detail, fix: initFix, repair: .runDnsmasq)
+    }
+
+    /// devsite's dnsmasq runs with devsite's config; pgrep reads root's processes with no root.
+    private func dnsmasqRunning(_ dnsmasq: Dnsmasq) -> Bool {
+        exec("pgrep", ["-f", "--conf-file=\(dnsmasq.paths.conf)"]).status == 0
     }
 
     /// With Tailscale on, the machine asks through the split DNS route, which reaches the main machine's dnsmasq, and it answers with its own IP: this machine's IP when this machine is the main machine. With no reply from the dnsmasq above, this machine's lookup could only time out.
@@ -163,10 +200,11 @@ extension Context {
         case let .ip(ip):
             let dnsmasq = findDnsmasq(ip)
             let heard = digAnswer(ip)
-            let checks = [
-                answerCheck(dnsmasq, heard, manual: settings.dnsmasqRunManual),
-                resolverCheck(dnsmasq, heard, peers),
-            ]
+            let firewall = settings.dnsmasqRunManual ? nil : firewallCheck(dnsmasq)
+            let blocks = if case .red = firewall?.state { dnsmasqRunning(dnsmasq) } else { false }
+            let answer = answerCheck(dnsmasq, heard, manual: settings.dnsmasqRunManual, firewallBlocks: blocks)
+            let files = settings.dnsmasqRunManual ? nil : filesCheck(dnsmasq)
+            let checks = [answer, firewall, files, resolverCheck(dnsmasq, heard, peers)].compactMap(\.self)
             return DnsmasqProbe(tailscale: tailscale, dnsmasq: dnsmasq, checks: checks)
         }
     }
