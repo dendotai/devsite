@@ -116,19 +116,11 @@ extension Context {
         return .red(label, heard + stale, fix: initFix, repair: .runDnsmasq)
     }
 
-    /// The check reads the list, not `--getappblocked`, which reads a path the firewall does not list as permitted: the firewall blocks such a dnsmasq, an ad-hoc signed program under launchd (#252). nil when the firewall is off or Homebrew's dnsmasq is not installed.
+    /// nil when the firewall is off or Homebrew's dnsmasq is not installed.
     private func firewallCheck(_ dnsmasq: Dnsmasq) -> Check? {
         guard let binary = dnsmasq.binary, exists(binary), firewallOn else { return nil }
-        let real = resolvedPath(binary)
         let label = "the macOS firewall lets other machines reach devsite's dnsmasq"
-        switch firewallList().first(where: { $0.path == real })?.allowed {
-        case true?:
-            return .green(label)
-        case false?:
-            return .red(label, "it blocks \(real)", fix: initFix, repair: .runDnsmasq)
-        case nil:
-            return .red(label, "it does not list \(real)", fix: initFix, repair: .runDnsmasq)
-        }
+        return firewallListCheck(label, resolvedPath(binary), repair: .runDnsmasq)
     }
 
     /// A devsite update can change the watcher or the LaunchDaemon, and the installed copies change only when the setup's dnsmasq step runs, as a red check here makes an update start it. nil when neither is written yet; the answer check covers that.

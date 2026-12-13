@@ -15,10 +15,11 @@ private func sudoRuns(_ machine: Machine) {
     machine.fake("sudo", "shift 3\nexec /bin/sh \"$@\"")
 }
 
-/// The macOS firewall is on and blocks the node's runtime until `--unblockapp` lets it through. listed: the firewall lists the runtime; else it lists nothing.
+/// The macOS firewall is on and blocks the node's runtime until `--unblockapp` lets it through. listed: the firewall lists the runtime; it always allows Caddy.
 private func firewallBlocks(_ machine: Machine, listed: Bool = false) {
     let unblocked = "\(machine.dir)/unblocked"
-    let list = listed ? "printf '1 : \(machine.nodeProgram) \\n\\t(Block incoming connections)\\n'" : ":"
+    let node = listed ? "1 : \(machine.nodeProgram) \\n\\t(Block incoming connections)\\n" : ""
+    let list = "printf '\(node)\(machine.caddyAllowedEntry)'"
     machine.fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
     case "$1" in
     --getglobalstate) echo 'Firewall is enabled. (State = 1)' ;;

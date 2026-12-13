@@ -75,16 +75,21 @@ extension Context {
             )
         }
         return Step(text: "restart Caddy, so it serves certificates from the imported root", repair: nil, action: .run {
-            guard runInTerminal("brew", ["services", "restart", "caddy"]) == 0, await waitForCaddyAdmin() else {
-                throw StepFailure("""
-                Caddy did not answer within \(formatSeconds(adminWait)) s of its restart. See \
-                \(install.log ?? "Caddy's log"), then pipe the root into `bunx devsite init --ca -` again: it \
-                restarts Caddy.
-                If you run Caddy another way, set caddy.run to "manual" in \(settingsFile), restart Caddy that way, \
-                then run `bunx devsite doctor`.
-                """)
-            }
+            try await restartCaddy(failure: """
+            Caddy did not answer within \(formatSeconds(adminWait)) s of its restart. See \
+            \(install.log ?? "Caddy's log"), then pipe the root into `bunx devsite init --ca -` again: it \
+            restarts Caddy.
+            If you run Caddy another way, set caddy.run to "manual" in \(settingsFile), restart Caddy that way, \
+            then run `bunx devsite doctor`.
+            """)
         })
+    }
+
+    /// Restarts Homebrew's Caddy and waits for its admin API; failure: the step's message when Caddy does not answer.
+    func restartCaddy(failure: String) async throws {
+        guard runInTerminal("brew", ["services", "restart", "caddy"]) == 0, await waitForCaddyAdmin() else {
+            throw StepFailure(failure)
+        }
     }
 
     /// Trusts the root as #122 ran it at the machine's screen; `caddy trust` reports only "exit status 1" (smallstep/truststore's CmdError), so the setup could not tell a refusal over SSH from another failure. rootFile: the root in Caddy's storage, when the plan reads it there; a fresh machine has none until Caddy starts, so the command then asks Caddy's admin API, which makes the CA, as `caddy trust` does.

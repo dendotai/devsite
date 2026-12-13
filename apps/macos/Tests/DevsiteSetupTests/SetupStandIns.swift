@@ -232,4 +232,9 @@ extension Machine {
     var socketfilterfw: String {
         "\(systemRoot)/usr/libexec/ApplicationFirewall/socketfilterfw"
     }
+
+    /// A `--listapps` entry, escaped for printf, that allows the running Caddy, for a test of another program's firewall entry.
+    var caddyAllowedEntry: String {
+        "9 : \(resolvedPath("\(prefix)/opt/caddy/bin/caddy")) \\n\\t(Allow incoming connections)\\n"
+    }
 }

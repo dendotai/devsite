@@ -213,6 +213,33 @@ extension Context {
         return steps
     }
 
+    /// Allows the running Caddy's resolved path, and drops the entries of Caddy Cellar paths a `brew upgrade` deleted, so the list does not grow with each upgrade.
+    func caddyFirewallSteps(_ repairs: Set<Repair>, _ install: KnownInstall?) -> [Step] {
+        guard repairs.contains(.unblockCaddy), let binary = install?.running?.binary else { return [] }
+        let gone = firewallList().map(\.path).filter { $0.contains("/Cellar/caddy/") && !exists($0) }
+        let removes = gone.map { RootCommand([socketfilterfw, "--remove", $0]) }
+        let step = Step(
+            text: "let other machines reach Caddy through the macOS firewall",
+            repair: .unblockCaddy,
+            action: .root(removes + firewallAllowCommands(resolvedPath(binary))),
+        )
+        return [step]
+    }
+
+    /// A restart runs the program Homebrew installed in place of the one a `brew upgrade` deleted. devsite restarts only Homebrew's Caddy, and none the caddy.run setting hands to the user.
+    func upgradeRestartStep(_ install: KnownInstall, manual: Bool) -> Step {
+        let text = "restart Caddy, so it runs the installed program"
+        guard case .homebrew = install.kind, !manual else {
+            return Step(text: "\(text), yourself", repair: .restartCaddy, action: .handed("restart Caddy"))
+        }
+        return Step(text: text, repair: .restartCaddy, action: .run {
+            try await restartCaddy(failure: """
+            Caddy did not answer within \(formatSeconds(adminWait)) s of its restart. See \
+            \(install.log ?? "Caddy's log"), then run `bunx devsite init` again.
+            """)
+        })
+    }
+
     /// The steps that bring the config into Caddy: the start, or the load, and the admin API requests. manual: the caddy.run setting hands the start and the load to the user.
     func caddyLoadSteps(_ plan: CaddyPlan, _ install: KnownInstall, _ repairs: Set<Repair>, manual: Bool) -> [Step] {
         var steps: [Step] = []

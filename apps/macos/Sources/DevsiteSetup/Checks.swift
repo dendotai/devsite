@@ -14,6 +14,8 @@ enum Repair {
     case limitSecret
     case node
     case unblockNode
+    case unblockCaddy
+    case restartCaddy
 }
 
 enum CheckState {
@@ -281,6 +283,28 @@ extension Context {
         return .red(label, why, fix: fix, repair: .start)
     }
 
+    /// The firewall lets loopback through, so a block shows only to other machines: their `.internal` requests close during the TLS handshake. None when the firewall is off or no Caddy runs.
+    private func caddyFirewallChecks(_ install: KnownInstall) -> [Check] {
+        guard let running = install.running, exists(running.binary), firewallOn else { return [] }
+        let label = "the macOS firewall lets other machines reach Caddy"
+        let listed = firewallListCheck(label, resolvedPath(running.binary), repair: .unblockCaddy)
+        return [listed] + (runningProgramCheck(running).map { [$0] } ?? [])
+    }
+
+    /// A `brew upgrade` deletes the program a running Caddy started from and leaves that Caddy running; the firewall then finds no path for the process and drops other machines' connections, whatever it lists (#250). nil when lsof names no program.
+    private func runningProgramCheck(_ running: CaddyProcess) -> Check? {
+        let lsof = exec("lsof", ["-a", "-p", "\(running.pid)", "-d", "txt", "-Fn"])
+        guard let match = lsof.out.firstMatch(of: /^n(.+)$/.anchorsMatchLineEndings()) else { return nil }
+        let program = String(match.1)
+        let label = "the running Caddy is the installed one"
+        guard exists(program) else {
+            let why = "pid \(running.pid) runs \(program), which no longer exists, "
+                + "so the macOS firewall drops other machines' connections to it"
+            return .red(label, why, fix: initFix, repair: .restartCaddy)
+        }
+        return .green(label)
+    }
+
     /// cert: the name the certificate checks open, or why they are skipped. runManual: as for adminDown. loadFix: the fix of a check a load would fix, for a Caddy that the setup prints devsite's JSON for in place of a load.
     func caddyChecks(
         _ install: KnownInstall, _ storage: Storage, cert: CertTarget, runManual: Bool, loadFix: String?,
@@ -291,6 +315,7 @@ extension Context {
         } else {
             [.green(installLabel, describeKind(install))]
         }
+        checks += caddyFirewallChecks(install)
         let admin = await caddy("/config/apps/http/servers")
         let adminUp = admin?.succeeded == true
         if let admin, admin.succeeded {

@@ -23,7 +23,7 @@ private func dnsmasqBehindFirewall(_ machine: Machine, running: Bool = true,
     machine.fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
     case "$1" in
     --getglobalstate) echo 'Firewall is enabled. (State = 1)' ;;
-    --listapps) printf '\(firewall(real))' ;;
+    --listapps) printf '\(firewall(real))\(machine.caddyAllowedEntry)' ;;
     esac
     """)
     return real
