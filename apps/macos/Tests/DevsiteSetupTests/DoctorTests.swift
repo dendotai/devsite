@@ -71,7 +71,8 @@ private let tick = "✓"
     let none = machine.run()
     #expect(none.stdout.contains("devsite.app: \(machine.systemRoot)/Applications/devsite.app\n"))
     #expect(none.stdout.contains(
-        "devsite's root files: \(root)/dnsmasq.conf (not written), \(root)/dnsmasq-watcher.zsh (not written)",
+        "devsite's root files: \(root)/dnsmasq.conf (not written), \(root)/dnsmasq-watcher.zsh (not written), "
+            + "\(root)/dnsmasq-firewall-added (not written)",
     ))
     #expect(none.stdout.contains("devsite's dnsmasq LaunchDaemon: \(daemon) (not written)"))
     #expect(none.stdout.contains(
@@ -84,13 +85,16 @@ private let tick = "✓"
         daemon,
         "\(root)/dnsmasq.conf",
         "\(root)/dnsmasq-watcher.zsh",
+        "\(root)/dnsmasq-firewall-added",
         "\(machine.caddyfile).pre-devsite",
         "\(machine.caddyfile).bak",
     ] {
         write("", to: file)
     }
     let all = machine.run()
-    #expect(all.stdout.contains("devsite's root files: \(root)/dnsmasq.conf, \(root)/dnsmasq-watcher.zsh\n"))
+    #expect(all.stdout.contains(
+        "devsite's root files: \(root)/dnsmasq.conf, \(root)/dnsmasq-watcher.zsh, \(root)/dnsmasq-firewall-added\n",
+    ))
     #expect(all.stdout.contains("devsite's dnsmasq LaunchDaemon: \(daemon)\n"))
     #expect(all.stdout.contains("Caddyfile backups: \(machine.caddyfile).pre-devsite, \(machine.caddyfile).bak\n"))
     #expect(all.stdout.contains("Every check is green."))

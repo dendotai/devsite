@@ -15,10 +15,6 @@ extension Context {
         "\(supportDir)/node"
     }
 
-    var socketfilterfw: String {
-        systemPath("usr", "libexec", "ApplicationFirewall", "socketfilterfw")
-    }
-
     /// DEVSITE_NODE_WAIT_MS shortens the wait in tests.
     private var nodeWait: Double {
         env["DEVSITE_NODE_WAIT_MS"].flatMap(Double.init).map { $0 / 1000 } ?? nodeWaitSeconds
@@ -80,10 +76,14 @@ extension Context {
             ))
         }
         if repairs.contains(.unblockNode), let runtime {
+            // --unblockapp changes an entry and adds none; the firewall keys an entry on the resolved path (#252).
+            let resolved = resolvedPath(runtime)
+            let add = firewallList().contains { $0.path == resolved } ? [] :
+                [RootCommand([socketfilterfw, "--add", runtime])]
             steps.append(Step(
                 text: "let other machines reach the devsite node through the macOS firewall",
                 repair: .unblockNode,
-                action: .root([RootCommand([socketfilterfw, "--unblockapp", runtime])]),
+                action: .root(add + [RootCommand([socketfilterfw, "--unblockapp", runtime])]),
             ))
         }
         return steps

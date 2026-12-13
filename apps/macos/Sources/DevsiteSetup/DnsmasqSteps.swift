@@ -18,15 +18,16 @@ func renderDnsmasqConf(_ ip: String) -> String {
     """
 }
 
-// swiftlint:disable line_length
-/// The watcher starts a dnsmasq that exited only on the next settled change, so a failing dnsmasq never loops. zsh, because macOS's bash 3.2 takes no fractional read timeout. `tailscale down` removes the address from the interface, though `tailscale ip -4` still reports it, so the ifconfig test agrees with doctor's BackendState read; the reason sits here, not in the script, so a change to it does not rewrite the installed watcher.
+// The script is one string, longer than a function body may be.
+// swiftlint:disable line_length function_body_length
+/// The watcher starts a dnsmasq that exited only on the next settled change, so a failing dnsmasq never loops. The macOS firewall blocks a root dnsmasq it does not list as allowed, and keys the entry on the binary's real path, which a `brew upgrade` changes; `--unblockapp` alone adds no entry (#252). So before each start the watcher adds the real path, allows it, records an added path for `uninstall`, and removes the entries of dnsmasq Cellar paths that no longer exist. zsh, because macOS's bash 3.2 takes no fractional read timeout. `tailscale down` removes the address from the interface, though `tailscale ip -4` still reports it, so the ifconfig test agrees with doctor's BackendState read; the reason sits here, not in the script, so a change to it does not rewrite the installed watcher.
 func renderDnsmasqWatcher() -> String {
     #"""
     #!/bin/zsh -f
     # devsite's dnsmasq watcher (ADR 0003): runs dnsmasq while this machine has a Tailscale IP. `devsite init` writes this file.
-    # Usage: dnsmasq-watcher.zsh <dnsmasq binary> <dnsmasq config>
+    # Usage: dnsmasq-watcher.zsh <dnsmasq binary> <dnsmasq config> <socketfilterfw>
     zmodload zsh/parameter
-    dnsmasq=$1 conf=$2
+    dnsmasq=$1 conf=$2 fw=$3
     # Seconds with no notification before the watcher acts: one change sends a burst of them. DEVSITE_WATCHER_SETTLE is for tests.
     settle=${DEVSITE_WATCHER_SETTLE:-0.5}
     child= notifier=
@@ -45,9 +46,22 @@ func renderDnsmasqWatcher() -> String {
       child=
     }
 
+    allow_through_firewall() {
+      setopt localoptions extendedglob
+      local real=${dnsmasq:A} listed= line entry
+      for line in "${(@f)$($fw --listapps)}"; do
+        [[ $line == <->' : '* ]] || continue
+        entry=${${line#*' : '}%%[[:space:]]#}
+        [[ $entry == $real ]] && listed=1
+        [[ $entry == */Cellar/dnsmasq/* && ! -e $entry ]] && $fw --remove $entry >/dev/null
+      done
+      [[ -z $listed ]] && $fw --add $real >/dev/null && print -r -- $real >> ${conf:h}/dnsmasq-firewall-added
+      $fw --unblockapp $real >/dev/null
+    }
+
     apply() {
       if tailscale_up; then
-        running || { $dnsmasq --keep-in-foreground --conf-file=$conf & child=$! }
+        running || { allow_through_firewall; $dnsmasq --keep-in-foreground --conf-file=$conf & child=$! }
       else
         stop
       fi
@@ -72,7 +86,7 @@ func renderDnsmasqWatcher() -> String {
     """#
 }
 
-// swiftlint:enable line_length
+// swiftlint:enable line_length function_body_length
 
 private func xmlEscaped(_ text: String) -> String {
     text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
@@ -80,7 +94,7 @@ private func xmlEscaped(_ text: String) -> String {
 }
 
 /// KeepAlive starts the watcher again only after a non-zero exit, which it gives when scutil ends; a SIGTERM exits 0, so a bootout stays stopped. launchd waits at least 10 s between starts.
-func renderDnsmasqPlist(binary: String, conf: String, watcher: String) -> String {
+func renderDnsmasqPlist(binary: String, conf: String, watcher: String, socketfilterfw: String) -> String {
     """
     <?xml version="1.0" encoding="UTF-8"?>
     <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -95,6 +109,7 @@ func renderDnsmasqPlist(binary: String, conf: String, watcher: String) -> String
     \t\t<string>\(xmlEscaped(watcher))</string>
     \t\t<string>\(xmlEscaped(binary))</string>
     \t\t<string>\(xmlEscaped(conf))</string>
+    \t\t<string>\(xmlEscaped(socketfilterfw))</string>
     \t</array>
     \t<key>RunAtLoad</key>
     \t<true/>
@@ -135,9 +150,12 @@ extension Context {
     }
 
     /// devsite's files that differ from what the setup writes. They sit outside the Caddy directory, so their diff labels are absolute paths.
-    private func dnsmasqChanges(_ dnsmasq: Dnsmasq) -> [FileChange] {
+    func dnsmasqChanges(_ dnsmasq: Dnsmasq) -> [FileChange] {
         let paths = dnsmasq.paths
-        let plist = renderDnsmasqPlist(binary: dnsmasq.binary ?? "dnsmasq", conf: paths.conf, watcher: paths.watcher)
+        let plist = renderDnsmasqPlist(
+            binary: dnsmasq.binary ?? "dnsmasq", conf: paths.conf, watcher: paths.watcher,
+            socketfilterfw: socketfilterfw,
+        )
         let wanted = [
             (paths.conf, "devsite's dnsmasq config", renderDnsmasqConf(dnsmasq.ip)),
             (paths.watcher, "devsite's dnsmasq watcher", renderDnsmasqWatcher()),
@@ -175,7 +193,8 @@ extension Context {
         devsite's LaunchDaemon \(paths.plist) runs dnsmasq as root with \(paths.conf) while this machine has a \
         Tailscale IP: it listens on \(dnsmasq.ip) only and answers .internal with \(dnsmasq.ip)
         """
-        var details = [runs]
+        let firewall = "before each start, it lets dnsmasq through the macOS firewall"
+        var details = [runs, firewall]
         if let stale = dnsmasq.staleIp {
             details
                 .append(
@@ -208,7 +227,7 @@ extension Context {
 }
 
 extension Context {
-    /// The root commands that stop devsite's dnsmasq and delete its files, for `uninstall`; nil when none of them is left. A dnsmasq of the user's own is never touched (ADR 0003).
+    /// The root commands that stop devsite's dnsmasq and delete its files, for `uninstall`; nil when none of them is left. A dnsmasq of the user's own is never touched (ADR 0003), and a firewall entry the user had before the watcher ran stays, as the watcher records only the entries it added.
     func removeDnsmasqCommands() -> [RootCommand]? {
         let paths = dnsmasqPaths
         let dir = paths.rootDir
@@ -216,6 +235,18 @@ extension Context {
         guard loaded || exists(paths.plist) || exists(dir) else { return nil }
         let unload = loaded ? [RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]), waitUntilUnloaded()] :
             []
-        return unload + [RootCommand(["rm", "-f", paths.plist]), RootCommand(["rm", "-rf", dir])]
+        return unload + removeFirewallEntries(paths) + [
+            RootCommand(["rm", "-f", paths.plist]),
+            RootCommand(["rm", "-rf", dir]),
+        ]
+    }
+
+    private func removeFirewallEntries(_ paths: DnsmasqPaths) -> [RootCommand] {
+        // The watcher adds a path again after anyone removed its entry, so the record can name it twice.
+        let added = NSOrderedSet(array: (readText(paths.firewallAdded) ?? "").split(separator: "\n").map(String.init))
+            .array.compactMap { $0 as? String }
+        guard !added.isEmpty else { return [] }
+        let listed = Set(firewallList().map(\.path))
+        return added.filter(listed.contains).map { RootCommand([socketfilterfw, "--remove", $0]) }
     }
 }

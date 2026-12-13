@@ -122,3 +122,24 @@ import Testing
     #expect(!result.stdout.contains(ownFilesRemoved))
     #expect(result.stderr.contains("devsite uninstall stopped: the sudo call failed"))
 }
+
+@Test func `uninstall removes the firewall entries devsite's dnsmasq watcher added that the firewall still lists`(
+) throws {
+    let devsite = try UninstallMachine(DevsiteParts())
+    let machine = devsite.machine
+    let added = "\(machine.systemRoot)/Library/Application Support/devsite/dnsmasq-firewall-added"
+    // 2.93 twice: the watcher added it again after its entry was removed.
+    let record = ["2.92", "2.93", "2.93"].map { "/opt/homebrew/Cellar/dnsmasq/\($0)/sbin/dnsmasq\n" }.joined()
+    write(record, to: added)
+    machine.fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
+    [ "$1" = --listapps ] &&
+      printf '3 : /opt/homebrew/Cellar/dnsmasq/2.93/sbin/dnsmasq \\n\\t(Allow incoming connections)\\n'
+    exit 0
+    """)
+    let result = devsite.uninstall()
+    #expect(result.status == 0)
+    let script = devsite.sudoScripts.first ?? ""
+    let remove = "socketfilterfw --remove /opt/homebrew/Cellar/dnsmasq/2.93/sbin/dnsmasq"
+    #expect(script.components(separatedBy: remove).count == 2)
+    #expect(!script.contains("2.92"))
+}

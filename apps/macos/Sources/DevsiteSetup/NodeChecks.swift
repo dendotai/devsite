@@ -49,9 +49,7 @@ extension Context {
 
     /// The macOS firewall lists a program it blocks as "Block incoming connections", and a program nobody answered its prompt for stays listed that way, as under launchd (#126). The node then still answers on 127.0.0.1, and no other machine reaches it. A path the firewall does not list reads as permitted, and so does a signed program the firewall lets through while it lists it as blocked, which is why the check also needs the failed call.
     private func firewallChecks(_ runtime: String) -> [Check] {
-        let socketfilterfw = systemPath("usr", "libexec", "ApplicationFirewall", "socketfilterfw")
-        let state = exec(socketfilterfw, ["--getglobalstate"])
-        guard state.status == 0, state.out.contains("enabled") else { return [] }
+        guard firewallOn else { return [] }
         let label = "the macOS firewall lets other machines reach the devsite node"
         let blocked = exec(socketfilterfw, ["--getappblocked", runtime]).out.contains("is blocked")
         return [blocked ? .red(label, "it blocks \(runtime)", fix: initFix, repair: .unblockNode) : .green(label)]
