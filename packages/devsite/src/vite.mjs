@@ -41,6 +41,8 @@ async function register(name, project) {
   }
   if (!res.ok)
     throw new Error(`the devsite node answered HTTP ${res.status} — run bunx devsite doctor`);
+  // Only a node that started its update check names its version here (ADR 0008).
+  return res.headers.get("devsite-update");
 }
 
 /**
@@ -113,10 +115,15 @@ export function devsite() {
         });
         register(n, { port, folder, project })
           .then(
-            () =>
+            (nodeVersion) => {
+              if (nodeVersion)
+                server.config.logger.info(
+                  `devsite: the devsite node ${nodeVersion} is older than this project's devsite ${VERSION}; it updates now`,
+                );
               server.config.logger.info(
                 `devsite: https://${internal} and https://${localhost} → 127.0.0.1:${port}`,
-              ),
+              );
+            },
             (err) => {
               // The name has one URL, so a second dev server for it stops: Vite ends once its server closes.
               if (err instanceof Refused) {

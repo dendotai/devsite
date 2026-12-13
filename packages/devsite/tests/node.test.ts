@@ -1,7 +1,14 @@
 // The node (ADR 0005), driven over HTTP as Caddy and the clients drive it: each test starts a real node in its own process.
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, request } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,6 +25,7 @@ import {
   useNodes,
   viaNode,
 } from "./node-helpers";
+import { until } from "./takeover-helpers";
 
 useNodes();
 
@@ -284,6 +292,29 @@ test("a test build's node starts its updater stand-in once, which records the st
   expect(readFileSync(log, "utf8")).toBe("start\n");
 });
 
+// The updater runs its checks in order, so the newer project's check, recorded last, shows that the earlier ones recorded none.
+test("only a project with a newer devsite starts an update check, at once, and its answer names the node's version @devsite-node", async () => {
+  const log = join(mkdtempSync(join(tmpdir(), "devsite-updater-")), "updater.log");
+  const node = await startTestNode(undefined, { env: { DEVSITE_UPDATER_LOG: log } });
+  const dev = await startDevServer();
+  for (const devsiteVersion of [pkg.version, "", "0.0.0-beta"]) {
+    const res = await register(node, "web", { port: dev.port, devsiteVersion });
+    expect(res.headers.get("devsite-update")).toBeNull();
+  }
+  const res = await register(node, "web", { port: dev.port, devsiteVersion: "99.0.0" });
+  expect(res.headers.get("devsite-update")).toBe(pkg.version);
+  await until(() => readFileSync(log, "utf8") !== "start\n", 2000);
+  expect(readFileSync(log, "utf8")).toBe("start\ncheck\n");
+});
+
+test("a node with no updater starts no check for a newer project, and its answer says no update @devsite-node", async () => {
+  const node = await startTestNode();
+  const dev = await startDevServer();
+  const res = await register(node, "web", { port: dev.port, devsiteVersion: "99.0.0" });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("devsite-update")).toBeNull();
+});
+
 test("Caddy may sign a certificate only for a name the node knows @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
@@ -406,4 +437,38 @@ test("two requests sent at once on one connection get their answers in order @de
   });
   expect(got.indexOf("web /a")).toBeGreaterThan(-1);
   expect(got.indexOf("web /a")).toBeLessThan(got.indexOf("web /b"));
+});
+
+// A test node inside a stand-in devsite.app, whose launcher records its arguments in `ran`; a marker when `updated`.
+async function nodeInApp(updated: boolean) {
+  const dir = mkdtempSync(join(tmpdir(), "devsite-after-update-"));
+  const macos = join(dir, "devsite.app", "Contents", "MacOS");
+  mkdirSync(macos, { recursive: true });
+  symlinkSync(nodeCommand("0")[0], join(macos, "devsite"));
+  writeFileSync(join(macos, "devsite-app"), `#!/bin/sh\necho "$@" >> "${dir}/ran"\n`, {
+    mode: 0o755,
+  });
+  const support = join(dir, "home", "Library", "Application Support", "devsite");
+  mkdirSync(support, { recursive: true });
+  if (updated) writeFileSync(join(support, "update-installed"), "");
+  const saved = process.env.DEVSITE_TEST_NODE;
+  process.env.DEVSITE_TEST_NODE = join(macos, "devsite");
+  try {
+    await status(await startTestNode(join(dir, "home")));
+  } finally {
+    if (saved === undefined) delete process.env.DEVSITE_TEST_NODE;
+    else process.env.DEVSITE_TEST_NODE = saved;
+  }
+  return join(dir, "ran");
+}
+
+// The node's own start under launchd after an update (ADR 0008).
+test("a node in devsite.app that finds the update marker at its start runs devsite-app after-update @devsite-node", async () => {
+  const ran = await nodeInApp(true);
+  await until(() => existsSync(ran), 3000);
+  expect(readFileSync(ran, "utf8")).toBe("after-update\n");
+});
+
+test("a node in devsite.app with no update marker runs no launcher at its start @devsite-node", async () => {
+  expect(existsSync(await nodeInApp(false))).toBe(false);
 });

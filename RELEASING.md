@@ -17,7 +17,7 @@
    - npm publish via trusted publishing (OIDC — no tokens exist anywhere), with provenance; semantic-release publishes `packages/devsite` (its `pkgRoot`), and that package's `prepack` copies the root `README.md` and `LICENSE` into it and builds `dist/cli.js`, so the published bin runs under plain Node;
    - the `vX.Y.Z` tag is pushed and the GitHub release notes are written;
    - the merged PR is retitled to `Release vX.Y.Z`;
-   - the `app` job, on a macOS runner in the `prod` environment, builds `devsite.app` at that version with the node's updater on (`apps/macos/build.sh --published-release`, ADR 0008), signs it with the Developer ID certificate, starts the node from it and asks `GET /status`, notarizes it, and attaches `devsite.app.zip` to the release. A node that does not answer fails the job before the upload.
+   - the `app` job, on a macOS runner in the `prod` environment, builds `devsite.app` at that version with the node's updater on (`apps/macos/build.sh --published-release`, ADR 0008), signs it with the Developer ID certificate, starts the node from it and asks `GET /status`, notarizes and staples it, and packs it into `devsite-macos-arm64.tar.gz`. It signs `appcast.xml` with devsite's EdDSA key (`SPARKLE_EDDSA_PRIVATE_KEY`), attaches the `.tar.gz` and `devsite.app.zip` (for `bunx devsite init` of an older devsite) to the release, and uploads the `.tar.gz` and `appcast.xml` to `https://releases.den.ai/devsite/` with `scripts/upload-app-release.ts` (`R2_RELEASES_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`). A node that does not answer, or a feed with no signature, fails the job before any upload.
 
 ## Invariants
 

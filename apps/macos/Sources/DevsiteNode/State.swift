@@ -89,8 +89,27 @@ public func nodeLogFile(_ env: [String: String]) -> String {
     "\(userHome(env))/Library/Logs/devsite/node.log"
 }
 
+/// devsite's directory in the user's Application Support: the node's state, the settings, and the update's marker.
+public func supportDir(_ env: [String: String]) -> String {
+    "\(userHome(env))/Library/Application Support/devsite"
+}
+
 func stateFile(_ env: [String: String]) -> String {
-    "\(userHome(env))/Library/Application Support/devsite/state.json"
+    "\(supportDir(env))/state.json"
+}
+
+/// Appends to the file, and creates it and its directory when missing.
+public func appendText(_ text: String, to file: String) {
+    if let handle = FileHandle(forWritingAtPath: file) {
+        handle.seekToEndOfFile()
+        handle.write(Data(text.utf8))
+        try? handle.close()
+    } else {
+        try? FileManager.default.createDirectory(
+            atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
+        )
+        FileManager.default.createFile(atPath: file, contents: Data(text.utf8))
+    }
 }
 
 func readState(_ file: String) -> NodeState {

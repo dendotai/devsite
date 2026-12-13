@@ -26,7 +26,7 @@ const SIGNED_BY_DEVSITE = `=anchor apple generic and certificate leaf[subject.OU
 
 // The newest release, as GitHub's API names it. DEVSITE_RELEASE_URL points it at a local server in tests.
 const RELEASE_URL = "https://api.github.com/repos/dendotai/devsite/releases/latest";
-const APP_ASSET = "devsite.app.zip";
+const APP_ASSET = "devsite-macos-arm64.tar.gz";
 
 export type NodeAnswer = { ok: true; status: Status } | { ok: false; why: string };
 
@@ -73,7 +73,7 @@ export function runAppCommand(args: string[], ctx: CliContext): number {
   return r.error ? 1 : r.status;
 }
 
-type Release = { version: string; zip: string };
+type Release = { version: string; archive: string };
 
 type ReleaseAnswer = { ok: true; release: Release } | { ok: false; why: string };
 
@@ -89,30 +89,29 @@ async function newestRelease(ctx: CliContext): Promise<ReleaseAnswer> {
       tag_name?: string;
       assets?: { name: string; browser_download_url: string }[];
     };
-    const zip = body.assets?.find((a) => a.name === APP_ASSET)?.browser_download_url;
-    if (body.tag_name === undefined || zip === undefined) {
+    const archive = body.assets?.find((a) => a.name === APP_ASSET)?.browser_download_url;
+    if (body.tag_name === undefined || archive === undefined) {
       return {
         ok: false,
         why: `the newest release (${body.tag_name ?? "no tag"}) has no ${APP_ASSET}`,
       };
     }
-    return { ok: true, release: { version: body.tag_name.replace(/^v/, ""), zip } };
+    return { ok: true, release: { version: body.tag_name.replace(/^v/, ""), archive } };
   } catch (e) {
     return { ok: false, why: `${url} did not answer (${(e as Error).message})` };
   }
 }
 
-// The app, unzipped and checked in a scratch dir; its path there.
+// The app, unpacked and checked in a scratch dir; its path there. The release's .tar.gz is the file the updater installs too.
 async function downloadApp(release: Release, ctx: CliContext): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "devsite-app-"));
   try {
-    const zip = join(dir, APP_ASSET);
-    const res = await fetch(release.zip, { signal: AbortSignal.timeout(120_000) });
-    if (!res.ok) throw new Error(`the download of ${release.zip} answered HTTP ${res.status}`);
-    writeFileSync(zip, Buffer.from(await res.arrayBuffer()));
-    // ditto is how the release zipped the app, and it keeps the bundle's symlinks and signature whole.
-    if (exec("ditto", ["-x", "-k", zip, dir], ctx, true).status !== 0) {
-      throw new Error(`\`ditto -x -k ${zip} ${dir}\` could not unzip the app`);
+    const archive = join(dir, APP_ASSET);
+    const res = await fetch(release.archive, { signal: AbortSignal.timeout(120_000) });
+    if (!res.ok) throw new Error(`the download of ${release.archive} answered HTTP ${res.status}`);
+    writeFileSync(archive, Buffer.from(await res.arrayBuffer()));
+    if (exec("tar", ["-x", "-z", "-f", archive, "-C", dir], ctx, true).status !== 0) {
+      throw new Error(`\`tar -x -z -f ${archive} -C ${dir}\` could not unpack the app`);
     }
     const app = join(dir, "devsite.app");
     if (!existsSync(app) || !signedByDevsite(app, ctx)) {

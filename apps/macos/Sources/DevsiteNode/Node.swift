@@ -44,6 +44,15 @@ final class NodeCore: @unchecked Sendable {
     let refreshing = NIOLockedValueBox(false)
     /// Whether another machine may hold a port other than the peer port for this node: true at the start, as an earlier run may have told one.
     let away = NIOLockedValueBox(true)
+    /// Starts the updater's check at once; nil in a build with no updater. Set before the node listens.
+    var checkForUpdate: (@Sendable () -> Void)?
+
+    /// Whether the node started the check, for a project with a newer devsite.
+    func startUpdateCheck(forProjectVersion projectVersion: String) -> Bool {
+        guard let checkForUpdate, isOlder(devsiteVersion, projectVersion) else { return false }
+        checkForUpdate()
+        return true
+    }
 
     init(loop: EventLoop, env: [String: String]) {
         self.loop = loop
@@ -312,6 +321,9 @@ public func startNode(
 ) throws -> RunningNode {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
     let core = NodeCore(loop: group.next(), env: env)
+    if let updater {
+        core.checkForUpdate = { Task { @MainActor in updater.checkNow() } }
+    }
     // Read before the first request: with no list of the other machines, a name live on one of them would get the offline page.
     let net = blocking { await readTailnet(env: env) }
     core.tailnetBox.withLockedValue { $0 = net }
@@ -336,7 +348,7 @@ public func startNode(
     listenForSleep(env: env, mainMachine: core.mainMachine)
     let node = RunningNode(port: bound, channel: channel, mainMachine: core.mainMachine)
     // Sparkle relaunches nothing after an install (ADR 0008).
-    updater?.start { node.stop(exitCode: updatedExitCode) }
+    updater?.start(installing: { writeUpdateMarker(env) }, restart: { node.stop(exitCode: updatedExitCode) })
     return node
 }
 
@@ -345,3 +357,19 @@ private let signalSources = NIOLockedValueBox<[DispatchSourceSignal]>([])
 
 /// A second signal while the node stops does nothing.
 private let stopping = NIOLockedValueBox(false)
+
+/// Release versions as semantic-release writes them: major.minor.patch.
+public func isOlder(_ first: String, _ second: String) -> Bool {
+    func parts(_ version: String) -> [Int] {
+        version.split(omittingEmptySubsequences: false) { $0 == "." || $0 == "-" }.prefix(3)
+            .map { Int($0.prefix { $0.isNumber }) ?? 0 }
+    }
+    let (x, y) = (parts(first), parts(second))
+    for i in 0 ..< 3 {
+        let diff = (i < x.count ? x[i] : 0) - (i < y.count ? y[i] : 0)
+        if diff != 0 {
+            return diff < 0
+        }
+    }
+    return false
+}

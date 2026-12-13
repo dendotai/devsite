@@ -19,7 +19,7 @@ struct Context {
     }
 
     var supportDir: String {
-        "\(home)/Library/Application Support/devsite"
+        DevsiteNode.supportDir(env)
     }
 
     var settingsFile: String {
@@ -278,22 +278,6 @@ func httpSend(
     guard let (data, response) = try? await session.data(for: request),
           let http = response as? HTTPURLResponse else { return nil }
     return HttpAnswer(status: http.statusCode, body: data)
-}
-
-/// Release versions as semantic-release writes them: major.minor.patch.
-func isOlder(_ first: String, _ second: String) -> Bool {
-    func parts(_ version: String) -> [Int] {
-        version.split(omittingEmptySubsequences: false) { $0 == "." || $0 == "-" }.prefix(3)
-            .map { Int($0.prefix { $0.isNumber }) ?? 0 }
-    }
-    let (x, y) = (parts(first), parts(second))
-    for i in 0 ..< 3 {
-        let diff = (i < x.count ? x[i] : 0) - (i < y.count ? y[i] : 0)
-        if diff != 0 {
-            return diff < 0
-        }
-    }
-    return false
 }
 
 /// A file's text, or nil when it cannot be read.

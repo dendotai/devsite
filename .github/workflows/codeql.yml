@@ -60,10 +60,18 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           config-file: ./.github/codeql/codeql-config.yml
+          # The default query set leaves out the query that reads a `// codeql[<query id>]` comment, so without it no finding gets the mark that drop-excused-findings.sh reads.
+          packs: ${{ matrix.language == 'javascript-typescript' && '+codeql/javascript-queries:AlertSuppression.ql' || '' }}
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}
           output: ${{ runner.temp }}/sarif
+          upload: failure-only
+      - run: .github/codeql/drop-excused-findings.sh "$RUNNER_TEMP/sarif"
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/sarif
+          category: /language:${{ matrix.language }}
       - run: .github/codeql/fail-on-findings.sh "$RUNNER_TEMP/sarif"
 
   # Only devsite's own sources are extracted: an untraced build compiles the dependencies first, so the traced build after it recompiles only the touched sources and the launcher.
@@ -92,4 +100,10 @@ jobs:
         with:
           category: /language:swift
           output: ${{ runner.temp }}/sarif
+          upload: failure-only
+      - run: .github/codeql/drop-excused-findings.sh "$RUNNER_TEMP/sarif"
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/sarif
+          category: /language:swift
       - run: .github/codeql/fail-on-findings.sh "$RUNNER_TEMP/sarif"
