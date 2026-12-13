@@ -27,7 +27,7 @@ func renderCaddyFirewallWatcher() -> String {
     notifier=
     trap '[[ -n $notifier ]] && kill $notifier 2>/dev/null; exit 0' TERM INT
 
-    allow() {
+    allow_through_firewall() {
       setopt localoptions extendedglob
       [[ $($fw --getglobalstate) == *enabled* ]] || return 0
       local real=$prefix/opt/caddy/bin/caddy listed= line entry
@@ -47,9 +47,9 @@ func renderCaddyFirewallWatcher() -> String {
     # DEVSITE_NOTIFYUTIL is for tests.
     coproc ${DEVSITE_NOTIFYUTIL:-/usr/bin/notifyutil} -R -w ai.den.devsite.caddy-firewall
     notifier=$!
-    allow
+    allow_through_firewall
     while read -p -r _; do
-      allow
+      allow_through_firewall
     done
     # notifyutil ended with no SIGTERM: a non-zero exit makes launchd start the watcher again.
     exit 1
@@ -149,13 +149,7 @@ extension Context {
             + changes.map { RootCommand(["install"] + owner + [temps.write($0.next), $0.abs]) }
         let loaded = caddyFirewallLoaded
         let plistChanged = changes.contains { $0.abs == paths.plist }
-        var launchd: [RootCommand] = []
-        if loaded, plistChanged {
-            launchd += [
-                RootCommand(["launchctl", "bootout", "system/\(caddyFirewallLabel)"]),
-                waitUntilUnloaded(caddyFirewallLabel, "devsite's Caddy firewall watcher"),
-            ]
-        }
+        var launchd = loaded && plistChanged ? unloadCaddyFirewallCommands : []
         launchd.append(!loaded || plistChanged
             ? RootCommand(["launchctl", "bootstrap", "system", paths.plist])
             : RootCommand(["launchctl", "kickstart", "-k", "system/\(caddyFirewallLabel)"]))
@@ -178,14 +172,15 @@ extension Context {
         let loaded = caddyFirewallLoaded
         let files = [paths.plist, paths.watcher, paths.firewallAdded].filter(exists)
         guard loaded || !files.isEmpty else { return nil }
-        let unload = loaded ? [
+        let unload = loaded ? unloadCaddyFirewallCommands : []
+        return unload + removeFirewallEntries(recordedIn: paths.firewallAdded)
+            + [RootCommand(["rm", "-f"] + [paths.plist, paths.watcher, paths.firewallAdded])]
+    }
+
+    private var unloadCaddyFirewallCommands: [RootCommand] {
+        [
             RootCommand(["launchctl", "bootout", "system/\(caddyFirewallLabel)"]),
             waitUntilUnloaded(caddyFirewallLabel, "devsite's Caddy firewall watcher"),
-        ] : []
-        let added = NSOrderedSet(array: (readText(paths.firewallAdded) ?? "").split(separator: "\n").map(String.init))
-            .array.compactMap { $0 as? String }
-        let listed = Set(firewallList().map(\.path))
-        let removes = added.filter(listed.contains).map { RootCommand([socketfilterfw, "--remove", $0]) }
-        return unload + removes + [RootCommand(["rm", "-f"] + [paths.plist, paths.watcher, paths.firewallAdded])]
+        ]
     }
 }

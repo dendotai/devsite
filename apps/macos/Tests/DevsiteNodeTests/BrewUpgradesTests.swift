@@ -105,58 +105,58 @@ private final class Brew {
         ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
-    func check() {
-        BrewUpgrades(env: env, prefix: prefix).check()
+    func repair() {
+        BrewUpgrades(env: env, prefix: prefix).repair()
     }
 }
 
 @Test func `a Caddy that started before the upgrade restarts through brew services`() throws {
     let brew = try Brew(caddyStarted: longAgo)
-    brew.check()
+    brew.repair()
     #expect(brew.actions == ["brew services restart caddy"])
 }
 
 @Test func `a new Caddy the firewall does not allow: the node notifies the watcher, waits for the entry, then restarts`(
 ) throws {
     let brew = try Brew(caddyStarted: longAgo, allowed: false)
-    brew.check()
+    brew.repair()
     #expect(brew.actions == ["notifyutil -p ai.den.devsite.caddy-firewall", "brew services restart caddy"])
 }
 
 @Test func `a Caddy that started after its keg was made is left running`() throws {
     let brew = try Brew(caddyStarted: later)
-    brew.check()
+    brew.repair()
     #expect(brew.actions.isEmpty)
 }
 
 @Test func `caddy.run manual: the node neither notifies nor restarts`() throws {
     let brew = try Brew(caddyStarted: longAgo, allowed: false)
     brew.settings(#"{"caddy":{"run":"manual"}}"#)
-    brew.check()
+    brew.repair()
     #expect(brew.actions.isEmpty)
 }
 
 @Test func `a Caddy that brew services does not run is the user's to restart`() throws {
     let brew = try Brew(caddyStarted: longAgo, servicePid: 999)
-    brew.check()
+    brew.repair()
     #expect(brew.actions.isEmpty)
 }
 
 @Test func `with the firewall off the node posts nothing for Caddy`() throws {
     let brew = try Brew(caddyStarted: later, allowed: false, firewallOn: false)
-    brew.check()
+    brew.repair()
     #expect(brew.actions.isEmpty)
 }
 
 @Test func `devsite's dnsmasq that started before the upgrade: the node notifies the dnsmasq watcher`() throws {
     let brew = try Brew(caddyStarted: nil, dnsmasqStarted: longAgo)
-    brew.check()
+    brew.repair()
     #expect(brew.actions == ["notifyutil -p ai.den.devsite.dnsmasq"])
 }
 
 @Test func `devsite's dnsmasq that started after its keg: no notification`() throws {
     let brew = try Brew(caddyStarted: nil, dnsmasqStarted: later)
-    brew.check()
+    brew.repair()
     #expect(brew.actions.isEmpty)
 }
 

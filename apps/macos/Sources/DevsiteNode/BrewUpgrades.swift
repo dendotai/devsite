@@ -7,9 +7,6 @@ public let caddyFirewallNotification = "ai.den.devsite.caddy-firewall"
 /// devsite's dnsmasq watcher restarts dnsmasq on this notification; its start lets the installed program through the firewall.
 public let dnsmasqNotification = "ai.den.devsite.dnsmasq"
 
-/// launchd gives the node no shell PATH, and Homebrew's programs sit in its own bin directory.
-private let homebrewBinDirs = ["/opt/homebrew/bin", "/usr/local/bin"]
-
 /// A process `ps` lists, with its start, which `ps` gives to the second.
 struct ListedProcess {
     let pid: Int
@@ -45,55 +42,39 @@ struct BrewUpgrades {
     let env: [String: String]
     let prefix: String
 
-    private var programEnv: [String: String] {
-        let given = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
-        return env.merging(["PATH": (given + homebrewBinDirs.filter { !given.contains($0) }).joined(separator: ":")]) {
-            $1
-        }
-    }
-
-    private func systemPath(_ path: String) -> String {
-        let root = env["DEVSITE_SYSTEM_ROOT"].flatMap { $0.isEmpty ? nil : $0 } ?? "/"
-        return (root as NSString).appendingPathComponent(path)
-    }
-
     private var socketfilterfw: String {
-        systemPath("usr/libexec/ApplicationFirewall/socketfilterfw")
+        systemPath(env, ["usr", "libexec", "ApplicationFirewall", "socketfilterfw"])
     }
 
     private var dnsmasqConf: String {
-        systemPath("Library/Application Support/devsite/dnsmasq.conf")
+        systemPath(env, ["Library", "Application Support", "devsite", "dnsmasq.conf"])
     }
 
-    private func runs(_ program: String, _ args: [String], seconds: Double = 10) -> String? {
-        runNow(program, args, env: programEnv, seconds: seconds)
+    /// The program's stdout, or nil when it fails.
+    private func output(_ program: String, _ args: [String], seconds: Double = 10) -> String? {
+        runNow(program, args, env: withHomebrewPath(env), seconds: seconds)
     }
 
-    /// The installed program of a formula and when Homebrew installed it; a process that started before then runs a program the upgrade or a reinstall replaced. Its status-change time, because a pour keeps the bottle's creation and modification times, from the day the bottle was built.
+    /// The installed program of a formula and when Homebrew installed it; a process that started before then runs a program the upgrade or a reinstall replaced. Its status-change time, because a pour keeps the bottle's creation and modification times, from the day the bottle was built; any later change of the file's status (a chmod, an extended attribute) also counts, at the cost of one restart. Whole seconds, as `ps` gives a start: a Caddy that setup started in the second of its install is not older.
     private func installed(_ formula: String, _ program: String) -> (path: String, at: Date)? {
         guard let keg = realpath("\(prefix)/opt/\(formula)") else { return nil }
         let path = "\(keg)/\(program)"
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
         let changed = info.st_ctimespec
-        return (path, Date(timeIntervalSince1970: Double(changed.tv_sec) + Double(changed.tv_nsec) / 1e9))
+        return (path, Date(timeIntervalSince1970: Double(changed.tv_sec)))
     }
 
     private func post(_ notification: String) {
-        _ = runs(systemPath("usr/bin/notifyutil"), ["-p", notification])
+        _ = output(systemPath(env, ["usr", "bin", "notifyutil"]), ["-p", notification])
     }
 
     private var firewallOn: Bool {
-        runs(socketfilterfw, ["--getglobalstate"])?.contains("enabled") == true
+        output(socketfilterfw, ["--getglobalstate"])?.contains("enabled") == true
     }
 
-    /// The firewall lists the program and lets it take incoming connections, as `devsite doctor` reads `--listapps`.
     private func firewallAllows(_ program: String) -> Bool {
-        let lines = (runs(socketfilterfw, ["--listapps"]) ?? "").components(separatedBy: "\n")
-        return lines.indices.contains { index in
-            lines[index].wholeMatch(of: /\d+ : (.+?)\s*/).map { String($0.1) } == program
-                && lines.indices.contains(index + 1) && lines[index + 1].contains("Allow incoming")
-        }
+        parseFirewallList(output(socketfilterfw, ["--listapps"]) ?? "").contains { $0.path == program && $0.allowed }
     }
 
     /// caddy.run manual hands every action on the Caddy process to the user (ADR 0004). A settings file devsite cannot read counts as manual: the setup stops on it, and the node acts on nothing it cannot read.
@@ -103,23 +84,22 @@ struct BrewUpgrades {
         return (settings["caddy"] as? [String: Any])?["run"] != nil
     }
 
-    /// The pid `brew services` runs Caddy as for this user.
     private var caddyServicePid: Int? {
-        guard let text = runs("brew", ["services", "info", "caddy", "--json"], seconds: 30),
+        guard let text = output("brew", ["services", "info", "caddy", "--json"], seconds: 30),
               let list = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]]
         else { return nil }
         return (list.first?["pid"] as? NSNumber)?.intValue
     }
 
-    /// Runs the repair once: after an upgrade, at the node's start, or after any other change in `opt`.
-    func check() {
-        let processes = parseProcesses(runs("ps", ["-axo", "pid=,user=,lstart=,args="]) ?? "")
-        checkCaddy(processes)
-        checkDnsmasq(processes)
+    /// Runs once after an upgrade, at the node's start, or after any other change in `opt`.
+    func repair() {
+        let processes = parseProcesses(output("ps", ["-axo", "pid=,user=,lstart=,args="]) ?? "")
+        repairCaddy(processes)
+        repairDnsmasq(processes)
     }
 
     /// Only Homebrew's Caddy that `brew services` runs as this user gets the restart; a root one, or one of another installer, is the user's to restart (`devsite doctor` names it).
-    private func checkCaddy(_ processes: [ListedProcess]) {
+    private func repairCaddy(_ processes: [ListedProcess]) {
         guard !caddyRunManual, let installed = installed("caddy", "bin/caddy") else { return }
         let program = installed.path
         if firewallOn, !firewallAllows(program) {
@@ -129,14 +109,16 @@ struct BrewUpgrades {
                 logError("the macOS firewall still does not let \(program) through; run `devsite doctor`")
             }
         }
-        let homebrews = ["\(prefix)/opt/caddy/bin/caddy", "\(prefix)/bin/caddy"]
+        let homebrewCaddyPaths = ["\(prefix)/opt/caddy/bin/caddy", "\(prefix)/bin/caddy"]
         guard let caddy = processes.first(where: { process in
             let words = process.args.split(separator: " ")
             return words.count > 1 && words[1] == "run"
-                && (homebrews.contains(process.program) || process.program.hasPrefix("\(prefix)/Cellar/caddy/"))
+                &&
+                (homebrewCaddyPaths.contains(process.program) || process.program
+                    .hasPrefix("\(prefix)/Cellar/caddy/"))
         }), caddy.started < installed.at, caddy.user == NSUserName(), caddyServicePid == caddy.pid else { return }
         logError("Caddy (pid \(caddy.pid)) started before Homebrew installed \(program); restarting it")
-        if runs("brew", ["services", "restart", "caddy"], seconds: 60) == nil {
+        if output("brew", ["services", "restart", "caddy"], seconds: 60) == nil {
             logError("`brew services restart caddy` failed; run `devsite doctor`")
         }
     }
@@ -154,7 +136,7 @@ struct BrewUpgrades {
     }
 
     /// devsite's dnsmasq runs as root, so its restart is the dnsmasq watcher's.
-    private func checkDnsmasq(_ processes: [ListedProcess]) {
+    private func repairDnsmasq(_ processes: [ListedProcess]) {
         guard let installed = installed("dnsmasq", "sbin/dnsmasq"),
               let dnsmasq = processes.first(where: {
                   $0.program == "\(prefix)/opt/dnsmasq/sbin/dnsmasq" && $0.args.contains("--conf-file=\(dnsmasqConf)")
@@ -167,21 +149,14 @@ struct BrewUpgrades {
     }
 }
 
-private func realpath(_ path: String) -> String? {
-    guard let resolved = Darwin.realpath(path, nil) else { return nil }
-    defer { free(resolved) }
-    return String(cString: resolved)
-}
-
-/// The watch lives as long as the process.
-private nonisolated(unsafe) let kept = NIOLockedValueBox<[Any]>([])
+/// The kqueue source of the watch lives as long as the process.
+private nonisolated(unsafe) let watchSources = NIOLockedValueBox<[Any]>([])
 
 /// Starts the watch of `<brew prefix>/opt` and runs the repair once. Nothing with no Homebrew or no `opt` yet: Homebrew makes `opt` with its first formula, and the node's next start watches it. DEVSITE_BREW_SETTLE_MS: the quiet time after the last change before the repair runs, shortened in tests.
 func watchBrewUpgrades(env: [String: String]) {
     let queue = DispatchQueue(label: "devsite.brew-upgrades")
     queue.async {
-        let given = env["DEVSITE_BREW_PREFIX"].flatMap { $0.isEmpty ? nil : $0 }
-        guard let prefix = given ?? BrewUpgrades(env: env, prefix: "").brewPrefix() else { return }
+        guard let prefix = brewPrefix(env) else { return }
         let upgrades = BrewUpgrades(env: env, prefix: prefix)
         let descriptor = open("\(prefix)/opt", O_EVTONLY)
         guard descriptor >= 0 else { return }
@@ -194,25 +169,13 @@ func watchBrewUpgrades(env: [String: String]) {
         var pending: DispatchWorkItem?
         source.setEventHandler {
             pending?.cancel()
-            let work = DispatchWorkItem { upgrades.check() }
+            let work = DispatchWorkItem { upgrades.repair() }
             pending = work
             queue.asyncAfter(deadline: .now() + .milliseconds(settle), execute: work)
         }
         source.setCancelHandler { close(descriptor) }
         source.resume()
-        kept.withLockedValue { $0.append(source) }
-        upgrades.check()
-    }
-}
-
-extension BrewUpgrades {
-    func brewPrefix() -> String? {
-        runs("brew", ["--prefix"])?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-    }
-}
-
-private extension String {
-    var nilIfEmpty: String? {
-        isEmpty ? nil : self
+        watchSources.withLockedValue { $0.append(source) }
+        upgrades.repair()
     }
 }

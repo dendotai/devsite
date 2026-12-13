@@ -151,10 +151,6 @@ func waitUntilUnloaded(_ label: String, _ what: String) -> RootCommand {
     return RootCommand(["sh", "-c", script], shown: "wait up to \(unloadTries / 10) s until launchd drops \(what)")
 }
 
-private func waitUntilUnloaded() -> RootCommand {
-    waitUntilUnloaded(dnsmasqLabel, "devsite's dnsmasq")
-}
-
 extension Context {
     /// `launchctl print` reads the system domain without root: exit 0 loaded, 113 not.
     private var dnsmasqLoaded: Bool {
@@ -182,7 +178,10 @@ extension Context {
         let loaded = dnsmasqLoaded
         var commands: [RootCommand] = []
         if loaded, plistChanged {
-            commands += [RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]), waitUntilUnloaded()]
+            commands += [
+                RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]),
+                waitUntilUnloaded(dnsmasqLabel, "devsite's dnsmasq"),
+            ]
         }
         if !loaded || plistChanged {
             commands.append(RootCommand(["launchctl", "bootstrap", "system", paths.plist]))
@@ -245,17 +244,21 @@ extension Context {
         let dir = paths.rootDir
         let loaded = dnsmasqLoaded
         guard loaded || exists(paths.plist) || exists(dir) else { return nil }
-        let unload = loaded ? [RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]), waitUntilUnloaded()] :
+        let unload = loaded ? [
+            RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]),
+            waitUntilUnloaded(dnsmasqLabel, "devsite's dnsmasq"),
+        ] :
             []
-        return unload + removeFirewallEntries(paths) + [
+        return unload + removeFirewallEntries(recordedIn: paths.firewallAdded) + [
             RootCommand(["rm", "-f", paths.plist]),
             RootCommand(["rm", "-rf", dir]),
         ]
     }
 
-    private func removeFirewallEntries(_ paths: DnsmasqPaths) -> [RootCommand] {
+    /// The root commands that remove the firewall entries one of devsite's watchers recorded as its own, while the firewall still lists them.
+    func removeFirewallEntries(recordedIn record: String) -> [RootCommand] {
         // The watcher adds a path again after anyone removed its entry, so the record can name it twice.
-        let added = NSOrderedSet(array: (readText(paths.firewallAdded) ?? "").split(separator: "\n").map(String.init))
+        let added = NSOrderedSet(array: (readText(record) ?? "").split(separator: "\n").map(String.init))
             .array.compactMap { $0 as? String }
         guard !added.isEmpty else { return [] }
         let listed = Set(firewallList().map(\.path))

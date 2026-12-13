@@ -82,7 +82,7 @@ struct DevsiteParts {
     var node = true
     var dnsmasq = true
     var dnsmasqLoaded = true
-    /// devsite's Caddy firewall watcher's files, which the scratch machine writes by default.
+    /// Keeps devsite's Caddy firewall watcher files, which the scratch machine writes; false removes them.
     var caddyFirewall = false
     var secret = true
     var oldSecret = false
