@@ -27,4 +27,23 @@ extension Context {
             return (String(match.1), allowed)
         }
     }
+
+    /// Reads the list, not `--getappblocked`, which reads a path the firewall does not list as permitted: the firewall blocks such a program when it is ad-hoc signed and runs under launchd, as Homebrew's are, with no prompt (#252, #250). real: the program's resolved path.
+    func firewallListCheck(_ label: String, _ real: String, repair: Repair) -> Check {
+        switch firewallList().first(where: { $0.path == real })?.allowed {
+        case true?:
+            .green(label)
+        case false?:
+            .red(label, "it blocks \(real)", fix: initFix, repair: repair)
+        case nil:
+            .red(label, "it does not list \(real)", fix: initFix, repair: repair)
+        }
+    }
+
+    /// The root commands that let `program` take incoming connections: `--unblockapp` changes an entry and adds none, and the firewall keys an entry on the resolved path (#252).
+    func firewallAllowCommands(_ program: String) -> [RootCommand] {
+        let listed = firewallList().contains { $0.path == resolvedPath(program) }
+        return (listed ? [] : [RootCommand([socketfilterfw, "--add", program])])
+            + [RootCommand([socketfilterfw, "--unblockapp", program])]
+    }
 }

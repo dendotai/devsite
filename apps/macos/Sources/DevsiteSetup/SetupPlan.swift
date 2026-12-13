@@ -136,6 +136,8 @@ extension Context {
            !repairs.contains(.start)
         {
             steps.append(restartStep(caddy.install, manual: manual))
+        } else if repairs.contains(.restartCaddy), !repairs.contains(.start) {
+            steps.append(upgradeRestartStep(caddy.install, manual: manual))
         }
         guard repairs.contains(.trust), !(manual && repairs.contains(.start)) else { return (steps, nil) }
         let inStorage = caddy.storage.root.map(rootCrt(in:)).flatMap { exists($0) ? $0 : nil }
@@ -152,7 +154,7 @@ extension Context {
         let dnsmasqPlan = repairs.contains(.runDnsmasq) ? dnsmasq.map { planDnsmasq($0, temps) } : nil
         let node = nodeSteps(repairs, runtime: input.read.runtime)
         let steps = node.filter { !$0.isRoot } + caddy.steps + (caddy.trust.map { [$0.step] } ?? [])
-            + node.filter(\.isRoot) + (dnsmasqPlan?.steps ?? [])
+            + node.filter(\.isRoot) + caddyFirewallSteps(repairs, input.caddy?.install) + (dnsmasqPlan?.steps ?? [])
             + secretSteps(repairs, piped: input.piped.secret, terminal: input.terminal)
         return SetupPlan(
             steps: sortSteps(steps), dnsmasqChanges: dnsmasqPlan?.changes ?? [],

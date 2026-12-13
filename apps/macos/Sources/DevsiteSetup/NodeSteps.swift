@@ -76,14 +76,10 @@ extension Context {
             ))
         }
         if repairs.contains(.unblockNode), let runtime {
-            // --unblockapp changes an entry and adds none; the firewall keys an entry on the resolved path (#252).
-            let resolved = resolvedPath(runtime)
-            let add = firewallList().contains { $0.path == resolved } ? [] :
-                [RootCommand([socketfilterfw, "--add", runtime])]
             steps.append(Step(
                 text: "let other machines reach the devsite node through the macOS firewall",
                 repair: .unblockNode,
-                action: .root(add + [RootCommand([socketfilterfw, "--unblockapp", runtime])]),
+                action: .root(firewallAllowCommands(runtime)),
             ))
         }
         return steps

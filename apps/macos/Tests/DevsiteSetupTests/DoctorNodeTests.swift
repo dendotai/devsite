@@ -75,8 +75,7 @@ private let tick = "✓"
     try machine.nodeAnswers(status: ["answersOnTailnet": true])
     machine.fake("/usr/libexec/ApplicationFirewall/socketfilterfw", "echo 'Firewall is enabled. (State = 1)'")
     let result = machine.run()
-    #expect(!result.stdout.contains("the macOS firewall"))
-    #expect(!result.programs.contains("/usr/libexec/ApplicationFirewall/socketfilterfw"))
+    #expect(!result.stdout.contains("the macOS firewall lets other machines reach the devsite node"))
 }
 
 @Test func `a project whose devsite is newer than the node: red, with init in that project's folder`() throws {
