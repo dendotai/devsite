@@ -22,13 +22,18 @@
       "description": "The `check` job runs the CLI on Node 22, the floor `engines.node` promises.",
       "matchManagers": ["github-actions"],
       "matchDepNames": ["node"],
+      "matchFileNames": [".github/workflows/ci.yml"],
       "allowedVersions": "<23"
     },
     {
-      "description": "A fresh lock file moves every intermediate package inside its range and leaves package.json as it is. Renovate's own lockFileMaintenance never shares a PR with other updates, and `bun update` raises the floor of every range in package.json.",
+      "description": "A fresh lock file, at the root and for the CI tools in .github, moves every intermediate package inside its range and leaves package.json as it is. Renovate's own lockFileMaintenance never shares a PR with other updates, and `bun update` raises the floor of every range in package.json.",
       "matchPackageNames": ["*"],
       "postUpgradeTasks": {
-        "commands": ["rm bun.lock", "bun install --ignore-scripts"],
+        "commands": [
+          "rm bun.lock .github/bun.lock",
+          "bun install --ignore-scripts",
+          "bun install --ignore-scripts --cwd .github"
+        ],
         "installTools": { "bun": {} },
         "executionMode": "branch"
       }
@@ -37,20 +42,12 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The Caddy release that the `check` job downloads.",
+      "description": "The Caddy release that the `check` job downloads. The Go module, not the GitHub release, so the dependency graph matches Go advisories for it; its tags are the release tags.",
       "managerFilePatterns": ["/^packages/devsite/tests/CADDY_VERSION$/"],
       "matchStrings": ["^(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s*$"],
       "depNameTemplate": "caddy",
-      "packageNameTemplate": "caddyserver/caddy",
-      "datasourceTemplate": "github-releases"
-    },
-    {
-      "customType": "regex",
-      "description": "semantic-release runs through bunx or npx, outside package.json, so every line that names its version is bumped here.",
-      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/", "/^RELEASING\\.md$/"],
-      "matchStrings": ["\\bsemantic-release@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
-      "depNameTemplate": "semantic-release",
-      "datasourceTemplate": "npm"
+      "packageNameTemplate": "github.com/caddyserver/caddy/v2",
+      "datasourceTemplate": "go"
     },
     {
       "customType": "regex",

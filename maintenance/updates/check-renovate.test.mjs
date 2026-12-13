@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -56,25 +64,29 @@ function check({
   }
   mkdirSync(join(dir, "maintenance/updates"), { recursive: true });
   writeFileSync(join(dir, "maintenance/updates/renovate-pins.json"), JSON.stringify(list));
-  copyFileSync(
-    join(import.meta.dir, "check-renovate.mjs"),
-    join(dir, "maintenance/updates/check-renovate.mjs"),
-  );
+  for (const script of ["check-renovate.mjs", "renovate-report.mjs"])
+    copyFileSync(join(import.meta.dir, script), join(dir, "maintenance/updates", script));
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["add", "."], { cwd: repo });
   const reportPath = join(dir, "renovate-report.json");
   if (reportFile) writeFileSync(reportPath, JSON.stringify(reportFile));
-  const run = spawnSync("bun", ["maintenance/updates/check-renovate.mjs", reportPath], {
-    cwd: dir,
-    encoding: "utf8",
-  });
+  const unlistedPath = join(dir, "unlisted-pins.json");
+  const run = spawnSync(
+    "bun",
+    ["maintenance/updates/check-renovate.mjs", reportPath, unlistedPath],
+    {
+      cwd: dir,
+      encoding: "utf8",
+    },
+  );
+  const unlisted = existsSync(unlistedPath) ? JSON.parse(readFileSync(unlistedPath, "utf8")) : null;
   rmSync(repo, { recursive: true });
-  return { status: run.status, output: run.stdout + run.stderr };
+  return { status: run.status, output: run.stdout + run.stderr, unlisted };
 }
 
 describe("check-renovate", () => {
   test("passes silently when Renovate found every listed place and every package file", () => {
-    expect(check()).toEqual({ status: 0, output: "" });
+    expect(check()).toEqual({ status: 0, output: "", unlisted: null });
   });
 
   test("fails, naming the place, when Renovate did not find a listed version pin", () => {
@@ -83,10 +95,12 @@ describe("check-renovate", () => {
     expect(result.output).toContain("semantic-release in .github/workflows/deploy.yml");
   });
 
-  test("fails, naming the place, when Renovate found a version pin the list misses", () => {
-    const result = check({ list: pins.slice(0, 1) });
-    expect(result.status).toBe(1);
-    expect(result.output).toContain("semantic-release in .github/workflows/deploy.yml");
+  test("passes, and writes the pin for the PR, when Renovate found a version pin the list misses", () => {
+    expect(check({ list: pins.slice(0, 1) })).toEqual({
+      status: 0,
+      output: "",
+      unlisted: [{ file: ".github/workflows/deploy.yml", depName: "semantic-release" }],
+    });
   });
 
   test("fails, naming the file, when Renovate skipped a package.json or a workflow", () => {
@@ -105,7 +119,7 @@ describe("check-renovate", () => {
       ".github/workflows/hello.yml":
         "jobs:\n  hello:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n",
     };
-    expect(check({ tree })).toEqual({ status: 0, output: "" });
+    expect(check({ tree })).toEqual({ status: 0, output: "", unlisted: null });
   });
 
   // The template inside its own repo is such a project: Renovate runs on the whole repo, so its report names each file from the repo root.
@@ -120,6 +134,7 @@ describe("check-renovate", () => {
     expect(check({ folder: "template", packageFiles: inFolder })).toEqual({
       status: 0,
       output: "",
+      unlisted: null,
     });
   });
 
