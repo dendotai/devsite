@@ -17,6 +17,8 @@ struct NodeStatus: Decodable {
 struct NodeProject: Decodable {
     let folder: String
     let devsiteVersion: String
+    /// Whether the project's dev server answers on this machine; absent from an older node.
+    let live: Bool?
 }
 
 /// One per Tailscale IP of this machine: the address the node listens on for other machines, with the error code while another program holds the port, and the fallback address it listens on meanwhile.

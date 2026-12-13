@@ -321,8 +321,11 @@ final class Machine {
         projects: [String: [String: String]], status: [String: Any], peers: [[String: Any]],
         extra: [String: (Int, String)], whileUp: Bool,
     ) throws {
-        let known = projects.mapValues { fields in
-            ["folder": fields["folder"] ?? "\(repo)/apps/web", "devsiteVersion": fields["devsiteVersion"] ?? ""]
+        let known = projects.mapValues { fields -> [String: Any] in
+            [
+                "folder": fields["folder"] ?? "\(repo)/apps/web", "devsiteVersion": fields["devsiteVersion"] ?? "",
+                "live": fields["live"] == "true",
+            ]
         }
         var body: [String: Any] = [
             "version": "0.0.0", "pid": 4242, "runtime": nodeProgram, "projects": known, "tailnetListeners": [],

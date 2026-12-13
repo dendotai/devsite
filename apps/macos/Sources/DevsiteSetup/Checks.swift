@@ -188,6 +188,7 @@ private func routeChecks(_ servers: [String: Any]) -> [Check] {
 
 let chainLabel = "the served certificate chains to the CA in Caddy's storage"
 private let trustLabel = "that CA is trusted in the keychain"
+let adminLabel = "Caddy's admin API answers"
 
 /// The name the certificate checks open: Caddy signs a certificate at a name's first TLS handshake, only for a project the node knows, and makes its CA for the first one.
 enum CertTarget {
@@ -264,7 +265,7 @@ extension Context {
 
     /// Who starts a Caddy whose admin API is down: the setup, for a Homebrew Caddy that does not run; the user, for a Caddy that runs (its admin API sits elsewhere or is off), one of a kind devsite does not know, or one the caddy.run setting hands over.
     private func adminDown(_ install: KnownInstall, why: String, runManual: Bool) -> Check {
-        let label = "Caddy's admin API answers"
+        let label = adminLabel
         if let running = install.running {
             let config = install.config.path ?? "Caddy's config"
             return .red(
@@ -319,7 +320,7 @@ extension Context {
         let admin = await caddy("/config/apps/http/servers")
         let adminUp = admin?.succeeded == true
         if let admin, admin.succeeded {
-            checks.append(.green("Caddy's admin API answers"))
+            checks.append(.green(adminLabel))
             checks += routeChecks(admin.json() as? [String: Any] ?? [:])
         } else {
             let why = admin.map { "HTTP \($0.status) for its HTTP servers" } ?? "no answer"

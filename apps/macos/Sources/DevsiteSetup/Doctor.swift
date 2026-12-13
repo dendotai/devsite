@@ -137,7 +137,9 @@ extension Context {
         let dns = probeDnsmasq(settings, peers)
         printSetup(caddy, dns)
 
-        let caddyChecks = await caddySectionChecks(caddy, node, settings)
+        var caddyChecks = await caddySectionChecks(caddy, node, settings)
+        let caddyUp = caddyChecks.contains { $0.label == adminLabel && !$0.isRed }
+        caddyChecks += tailnetHttpsChecks(node, dns.tailscale, caddyUp: caddyUp)
         printSection("Caddy", caddyChecks)
         checks += caddyChecks
 
