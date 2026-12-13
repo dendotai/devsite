@@ -4,7 +4,7 @@ import Testing
 
 private let label = "other machines reach web.internal on this machine's Tailscale IP"
 
-/// A set-up machine with Tailscale up, whose node lists web, running when `live`; curl runs `curl`, a shell script.
+/// A set-up machine with Tailscale up, whose node lists web, running when `live`. curl: the body of the stand-in curl script.
 private func runningMachine(live: Bool, curl: String) throws -> Machine {
     let machine = Machine()
     try machine.caddyRuns(routes: [nodeRoute()])
@@ -55,5 +55,32 @@ private func runningMachine(live: Bool, curl: String) throws -> Machine {
     machine.tailnet(DnsNet(backend: "Stopped"))
     let result = machine.run()
     #expect(result.stdout.contains("– \(label) — Tailscale is switched off"))
+    #expect(!result.programs.contains("curl"))
+}
+
+@Test func `an HTTP status counts even when curl fails after it`() throws {
+    let machine = try runningMachine(live: true, curl: "printf 200; exit 28")
+    let result = machine.run()
+    #expect(result.stdout.contains("✓ \(label) — HTTP 200 from https://web.internal on \(tailscaleIp)"))
+}
+
+@Test func `a node that does not answer: the request is skipped with that reason`() {
+    let machine = Machine()
+    machine.tailnet(DnsNet())
+    machine.fake("curl", "exit 99")
+    let result = machine.run()
+    #expect(result.stdout.contains(
+        "– other machines reach a project's .internal name — the devsite node does not answer",
+    ))
+    #expect(!result.programs.contains("curl"))
+}
+
+@Test func `a Caddy whose admin API does not answer: the request is skipped`() throws {
+    let machine = Machine()
+    try machine.nodeAnswers(projects: ["web": ["live": "true"]])
+    machine.tailnet(DnsNet())
+    machine.fake("curl", "exit 99")
+    let result = machine.run()
+    #expect(result.stdout.contains("– \(label) — Caddy's admin API does not answer"))
     #expect(!result.programs.contains("curl"))
 }
