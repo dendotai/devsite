@@ -5,8 +5,21 @@ name: CodeQL
 
 on:
   pull_request:
+    # No scan reads these files, so a change to them alone gets no run; a PR that also changes code scans every changed file. Safe only while no status check is required: a required check that never reports blocks the merge.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+      - ".editorconfig"
   push:
     branches: [dev]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+      - ".editorconfig"
   schedule:
     - cron: "23 4 * * 1"
 

@@ -1,0 +1,26 @@
+name: lint
+
+# Biome checks the format of Markdown too, so this workflow has no path list: a PR that changes only docs, which starts no ci.yml run, still gets its format checked. SwiftLint and SwiftFormat need macOS and read no Markdown, so they stay in ci.yml (`lint-swift`, `format-swift`).
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # setup-bun installs the latest Bun when `packageManager` names no version, so CI would run a Bun no one chose.
+      - name: packageManager pins Bun
+        run: jq -e '.packageManager | test("^bun@[0-9]+\\.[0-9]+\\.[0-9]+$")' package.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      # Biome runs over the whole repo first; the project name keeps the Swift checks, which need macOS, out of this Linux job.
+      - run: bun run lint devsite
