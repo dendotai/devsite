@@ -20,7 +20,7 @@ func renderDnsmasqConf(_ ip: String) -> String {
 
 // The script is one string, longer than a function body may be.
 // swiftlint:disable line_length function_body_length
-/// The watcher starts a dnsmasq that exited only on the next settled change, so a failing dnsmasq never loops. The macOS firewall blocks a root dnsmasq it does not list as allowed, and keys the entry on the binary's real path, which a `brew upgrade` changes; `--unblockapp` alone adds no entry (#252). So before each start the watcher adds the real path, allows it, records an added path for `uninstall`, and removes the entries of dnsmasq Cellar paths that no longer exist. zsh, because macOS's bash 3.2 takes no fractional read timeout. `tailscale down` removes the address from the interface, though `tailscale ip -4` still reports it, so the ifconfig test agrees with doctor's BackendState read; the reason sits here, not in the script, so a change to it does not rewrite the installed watcher.
+/// The watcher starts a dnsmasq that exited only on the next settled change, so a failing dnsmasq never loops. The macOS firewall blocks a root dnsmasq it does not list as allowed, and keys the entry on the binary's real path, which a `brew upgrade` changes; `--unblockapp` alone adds no entry (#252). So before each start the watcher adds the real path, allows it, records an added path for `uninstall`, and removes the entries of dnsmasq Cellar paths that no longer exist. A `brew upgrade` leaves the old dnsmasq running, so the node posts the notification `dnsmasqNotification` after one (ADR 0009) and the watcher restarts dnsmasq; notifyutil runs beside scutil in the coprocess, so both print to one pipe; the coprocess stops notifyutil when scutil ends, so the pipe closes, and stops both on a SIGTERM. zsh, because macOS's bash 3.2 takes no fractional read timeout. `tailscale down` removes the address from the interface, though `tailscale ip -4` still reports it, so the ifconfig test agrees with doctor's BackendState read; the reason sits here, not in the script, so a change to it does not rewrite the installed watcher.
 func renderDnsmasqWatcher() -> String {
     #"""
     #!/bin/zsh -f
@@ -67,16 +67,25 @@ func renderDnsmasqWatcher() -> String {
       fi
     }
 
-    # A coprocess keeps scutil's stdin open, so it watches until the watcher stops it.
-    coproc scutil
+    # A coprocess keeps scutil's stdin open, so it watches until the watcher stops it. DEVSITE_NOTIFYUTIL is for tests.
+    coproc {
+      ${DEVSITE_NOTIFYUTIL:-/usr/bin/notifyutil} -R -w ai.den.devsite.dnsmasq & n=$!
+      scutil <&0 & s=$!
+      trap 'kill $s $n 2>/dev/null; exit 0' TERM
+      wait $s
+      kill $n 2>/dev/null
+    }
     notifier=$!
     print -p 'n.add State:/Network/Global/IPv4'
     print -p 'n.add State:/Network/Interface/[^/]+/IPv4 pattern'
     print -p 'n.watch'
     apply
-    # Any line from scutil is a notification; the state is read after the burst ends.
-    while read -p -r _; do
-      while read -p -r -t $settle _; do :; done
+    # A line ai.den.devsite.dnsmasq asks for a restart, after a `brew upgrade`; any other line is a network notification. The state is read after the burst ends.
+    while read -p -r line; do
+      restart=
+      [[ $line == ai.den.devsite.dnsmasq ]] && restart=1
+      while read -p -r -t $settle line; do [[ $line == ai.den.devsite.dnsmasq ]] && restart=1; done
+      [[ -n $restart ]] && stop
       apply
     done
     # scutil ended with no SIGTERM: a non-zero exit makes launchd start the watcher again.
@@ -88,7 +97,7 @@ func renderDnsmasqWatcher() -> String {
 
 // swiftlint:enable line_length function_body_length
 
-private func xmlEscaped(_ text: String) -> String {
+func xmlEscaped(_ text: String) -> String {
     text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         .replacingOccurrences(of: ">", with: "&gt;")
 }
@@ -133,14 +142,17 @@ struct DnsmasqPlan {
 /// launchctl bootout returns before launchd has removed the job, and a bootstrap right after fails with "5: Input/output error", so the shell waits until the job is gone.
 private let unloadTries = 50
 
-private func waitUntilUnloaded() -> RootCommand {
+/// what: the job as the plan names it.
+func waitUntilUnloaded(_ label: String, _ what: String) -> RootCommand {
     let script = """
-    i=0; while launchctl print system/\(dnsmasqLabel) >/dev/null 2>&1; do i=$((i+1)); \
+    i=0; while launchctl print system/\(label) >/dev/null 2>&1; do i=$((i+1)); \
     [ $i -ge \(unloadTries) ] && exit 1; sleep 0.1; done
     """
-    return RootCommand(
-        ["sh", "-c", script], shown: "wait up to \(unloadTries / 10) s until launchd drops devsite's dnsmasq",
-    )
+    return RootCommand(["sh", "-c", script], shown: "wait up to \(unloadTries / 10) s until launchd drops \(what)")
+}
+
+private func waitUntilUnloaded() -> RootCommand {
+    waitUntilUnloaded(dnsmasqLabel, "devsite's dnsmasq")
 }
 
 extension Context {

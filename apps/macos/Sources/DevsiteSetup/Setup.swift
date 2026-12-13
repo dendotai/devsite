@@ -153,7 +153,7 @@ extension Context {
             read: read, caddy: caddy, settings: settings, piped: piped, caImport: caImport, terminal: terminal,
         )
         let plan = await planSteps(input, temps)
-        let changes = (caddy?.plan.changes ?? []) + plan.dnsmasqChanges
+        let changes = (caddy?.plan.changes ?? []) + plan.rootFileChanges
         // Printed until Caddy has the route, so a set-up machine prints nothing.
         let routeMissing = read.checks.contains { $0.isRed && $0.repair == .load }
         let jsonHelp = try caddy.map { $0.plan.printsJson && (!$0.plan.changes.isEmpty || routeMissing) } == true

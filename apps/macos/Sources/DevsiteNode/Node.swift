@@ -346,6 +346,7 @@ public func startNode(
         }
     }
     listenForSleep(env: env, mainMachine: core.mainMachine)
+    watchBrewUpgrades(env: env)
     let node = RunningNode(port: bound, channel: channel, mainMachine: core.mainMachine)
     // Sparkle relaunches nothing after an install (ADR 0008).
     updater?.start(installing: { writeUpdateMarker(env) }, restart: { node.stop(exitCode: updatedExitCode) })

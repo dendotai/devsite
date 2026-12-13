@@ -31,10 +31,10 @@ struct PlanInput {
     let terminal: Int32?
 }
 
-/// The steps, and what the run reads after them: the dnsmasq files to name and diff, the IP devsite's dnsmasq answers on once its step runs, and the file the trust step marks when macOS refuses it.
+/// The steps, and what the run reads after them: devsite's root files to name and diff (dnsmasq's and the Caddy firewall watcher's), the IP devsite's dnsmasq answers on once its step runs, and the file the trust step marks when macOS refuses it.
 struct SetupPlan {
     let steps: [Step]
-    let dnsmasqChanges: [FileChange]
+    let rootFileChanges: [FileChange]
     let dnsmasqIp: String?
     let trustRefusedMarker: String?
 }
@@ -153,11 +153,12 @@ extension Context {
         let dnsmasq = input.read.dnsmasq
         let dnsmasqPlan = repairs.contains(.runDnsmasq) ? dnsmasq.map { planDnsmasq($0, temps) } : nil
         let node = nodeSteps(repairs, runtime: input.read.runtime)
+        let watcher = caddyFirewallWatcherSteps(repairs, input.caddy?.install, temps)
         let steps = node.filter { !$0.isRoot } + caddy.steps + (caddy.trust.map { [$0.step] } ?? [])
-            + node.filter(\.isRoot) + caddyFirewallSteps(repairs, input.caddy?.install) + (dnsmasqPlan?.steps ?? [])
-            + secretSteps(repairs, piped: input.piped.secret, terminal: input.terminal)
+            + node.filter(\.isRoot) + caddyFirewallSteps(repairs, input.caddy?.install) + watcher.steps
+            + (dnsmasqPlan?.steps ?? []) + secretSteps(repairs, piped: input.piped.secret, terminal: input.terminal)
         return SetupPlan(
-            steps: sortSteps(steps), dnsmasqChanges: dnsmasqPlan?.changes ?? [],
+            steps: sortSteps(steps), rootFileChanges: watcher.changes + (dnsmasqPlan?.changes ?? []),
             dnsmasqIp: dnsmasqPlan == nil ? nil : dnsmasq?.ip, trustRefusedMarker: caddy.trust?.refusedMarker,
         )
     }

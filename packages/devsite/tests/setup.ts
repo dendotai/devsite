@@ -37,6 +37,9 @@ process.env.DEVSITE_TAILSCALE_API = "http://127.0.0.1:9";
 process.env.DEVSITE_SLEEP_LISTENER = join(import.meta.dir, "bin", "sleep-listener");
 process.env.DEVSITE_FAKE_SLEEP = mkdtempSync(join(tmpdir(), "devsite-sleep-none-"));
 
+// The node watches Homebrew's opt directory and repairs Caddy and dnsmasq after an upgrade; an empty prefix keeps every suite off this machine's real Homebrew, firewall, and services.
+process.env.DEVSITE_BREW_PREFIX = mkdtempSync(join(tmpdir(), "devsite-brew-none-"));
+
 // Before a node takes the route it asks this machine's dnsmasq and Caddy; closed ports keep every suite off the real ones. Suites that need a machine that serves names re-point both (tests/serving.ts).
 process.env.DEVSITE_DNSMASQ_AT = "127.0.0.1:9";
 process.env.DEVSITE_CADDY_AT = "127.0.0.1:9";

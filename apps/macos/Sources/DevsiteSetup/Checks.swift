@@ -16,6 +16,7 @@ enum Repair {
     case unblockNode
     case unblockCaddy
     case restartCaddy
+    case caddyFirewallWatcher
 }
 
 enum CheckState {
@@ -317,6 +318,7 @@ extension Context {
             [.green(installLabel, describeKind(install))]
         }
         checks += caddyFirewallChecks(install)
+        checks += caddyFirewallWatcherCheck(install).map { [$0] } ?? []
         let admin = await caddy("/config/apps/http/servers")
         let adminUp = admin?.succeeded == true
         if let admin, admin.succeeded {

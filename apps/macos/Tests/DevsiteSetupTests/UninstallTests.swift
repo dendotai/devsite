@@ -143,3 +143,26 @@ import Testing
     #expect(script.components(separatedBy: remove).count == 2)
     #expect(!script.contains("2.92"))
 }
+
+@Test func `uninstall stops the Caddy firewall watcher, removes the firewall entries it added, and deletes its files`(
+) throws {
+    let devsite = try UninstallMachine(DevsiteParts(caddyFirewall: true))
+    let machine = devsite.machine
+    let added = "\(machine.prefix)/Cellar/caddy/2.11.9/bin/caddy"
+    let users = "/Applications/Other.app"
+    write("\(added)\n\(users)\n", to: "\(machine.systemRoot)/Library/Application Support/devsite/caddy-firewall-added")
+    machine.fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
+    [ "$1" = --listapps ] && printf '1 : \(added) \\n\\t(Allow incoming connections)\\n'
+    true
+    """)
+    let result = devsite.uninstall()
+    #expect(result.stdout.contains(
+        "stop devsite's Caddy firewall watcher and remove its LaunchDaemon and root files  [sudo]",
+    ))
+    let script = devsite.sudoScripts.first ?? ""
+    #expect(script.contains("\(machine.socketfilterfw) --remove \(added)"))
+    #expect(!script.contains("--remove \(users)"))
+    #expect(!FileManager.default.fileExists(atPath: machine.caddyFirewallPlist))
+    #expect(!FileManager.default.fileExists(atPath: machine.caddyFirewallWatcher))
+    #expect(result.status == 0)
+}

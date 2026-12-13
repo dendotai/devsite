@@ -184,14 +184,7 @@ extension Context {
                 },
             ))
         }
-        if let commands = removeDnsmasqCommands() {
-            let paths = dnsmasqPaths
-            steps.append(Step(
-                text: "stop devsite's dnsmasq and remove its LaunchDaemon and root files",
-                details: [paths.plist, paths.rootDir], repair: nil,
-                action: .root(commands),
-            ))
-        }
+        steps += rootFileSteps()
         if case .missing = secretState() {} else {
             steps.append(Step(
                 text: "delete the Tailscale OAuth client secret from the login Keychain",
@@ -204,5 +197,27 @@ extension Context {
             ))
         }
         return sortSteps(steps)
+    }
+
+    /// devsite's root LaunchDaemons and files, removed in the one sudo call.
+    private func rootFileSteps() -> [Step] {
+        var steps: [Step] = []
+        if let commands = removeCaddyFirewallCommands() {
+            let paths = caddyFirewallPaths
+            steps.append(Step(
+                text: "stop devsite's Caddy firewall watcher and remove its LaunchDaemon and root files",
+                details: [paths.plist, paths.watcher].filter(exists), repair: nil,
+                action: .root(commands),
+            ))
+        }
+        if let commands = removeDnsmasqCommands() {
+            let paths = dnsmasqPaths
+            steps.append(Step(
+                text: "stop devsite's dnsmasq and remove its LaunchDaemon and root files",
+                details: [paths.plist, paths.rootDir], repair: nil,
+                action: .root(commands),
+            ))
+        }
+        return steps
     }
 }
