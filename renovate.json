@@ -6,6 +6,7 @@
     "helpers:pinGitHubActionDigests",
     "group:all"
   ],
+  "minimumReleaseAge": "5 days",
   "description": "config:recommended ignores every `tests/` folder, which holds the Caddy version file, so only node_modules stays ignored.",
   "ignorePaths": ["**/node_modules/**"],
   "dependencyDashboard": false,
@@ -26,15 +27,10 @@
       "allowedVersions": "<23"
     },
     {
-      "description": "A fresh lock file, at the root and for the CI tools in .github, moves every intermediate package inside its range and leaves package.json as it is. Renovate's own lockFileMaintenance never shares a PR with other updates, and `bun update` raises the floor of every range in package.json.",
+      "description": "Every update PR moves each intermediate package to the newest version its parents' ranges allow, in bun.lock and .github/bun.lock: maintenance/updates/README.md, \"Intermediate packages\".",
       "matchPackageNames": ["*"],
       "postUpgradeTasks": {
-        "commands": [
-          "rm bun.lock .github/bun.lock",
-          "bun install --ignore-scripts",
-          "bun install --ignore-scripts --cwd .github"
-        ],
-        "installTools": { "bun": {} },
+        "commands": ["bun maintenance/updates/update-intermediate-packages.mjs"],
         "executionMode": "branch"
       }
     }

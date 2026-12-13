@@ -1,6 +1,14 @@
 # Updates
 
-Renovate opens the update PRs: [`.github/workflows/renovate.yml`](../../.github/workflows/renovate.yml) runs it every Monday at 03:17 UTC, with the rules in [`renovate.json`](../../renovate.json). The CI tools (`renovate`, `semantic-release` and its preset `conventional-changelog-conventionalcommits`) run only in workflows, so they sit in `.github/package.json` with their own `.github/bun.lock`, outside the root workspace: each job that runs one runs `bun install --frozen-lockfile --cwd .github` and the tool from `.github/node_modules/.bin`, and Renovate bumps them like any other package. Each update PR makes `bun.lock` and `.github/bun.lock` again, so every intermediate package moves to the newest version its parents' ranges allow.
+Renovate opens the update PRs: [`.github/workflows/renovate.yml`](../../.github/workflows/renovate.yml) runs it every Monday at 03:17 UTC, with the rules in [`renovate.json`](../../renovate.json). The CI tools (`renovate`, `semantic-release` and its preset `conventional-changelog-conventionalcommits`) run only in workflows, so they sit in `.github/package.json` with their own `.github/bun.lock`, outside the root workspace: each job that runs one runs `bun install --frozen-lockfile --cwd .github` and the tool from `.github/node_modules/.bin`, and Renovate bumps them like any other package.
+
+Renovate proposes a version only once it is 5 days old (`minimumReleaseAge`), so malware scanners get time to flag a bad release and npm's 72-hour unpublish window has closed. A `[SECURITY]` update skips the wait, because Renovate's `vulnerabilityAlerts` defaults set `minimumReleaseAge` to null.
+
+## Intermediate packages
+
+Every update PR runs `update-intermediate-packages.mjs`, which deletes `bun.lock` and `.github/bun.lock` and resolves each again with `bun install --ignore-scripts`, so every intermediate package (one no `package.json` lists) moves to the newest version its parents' ranges allow, and each `package.json` stays as it is. Renovate moves only the packages a `package.json` lists, so without it a security fix for an intermediate package never arrives, and its Dependabot alert stays open.
+
+An intermediate package waits as long as `minimumReleaseAge` (bun's `--minimum-release-age`). A listed package skips bun's wait, because Renovate already applied it, and a package a listed parent needs in a younger version gets in too, because bun otherwise fails the install. A fix that only an intermediate package needs arrives at once with **Run workflow** on the Renovate workflow's page, without the wait for Monday. Renovate runs only the commands that `RENOVATE_ALLOWED_COMMANDS` in `renovate.yml` matches, so a new task command adds its pattern there.
 
 ## Security advisories
 
