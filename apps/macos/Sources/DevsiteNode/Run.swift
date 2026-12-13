@@ -19,7 +19,8 @@ func programPath(_ name: String, env: [String: String]) -> String? {
     return dirs.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
 }
 
-private func runNow(_ program: String, _ args: [String], env: [String: String], seconds: Double) -> String? {
+/// As `run`, on the caller's thread, for work that runs on a queue of its own.
+func runNow(_ program: String, _ args: [String], env: [String: String], seconds: Double) -> String? {
     guard let path = programPath(program, env: env) else { return nil }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)

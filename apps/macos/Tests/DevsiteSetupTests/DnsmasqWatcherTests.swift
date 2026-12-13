@@ -10,7 +10,7 @@ private let lanLine = "\tinet 192.168.1.5 netmask 0xffffff00 broadcast 192.168.1
 /// In 100.0.0.0/8 but outside Tailscale's 100.64.0.0/10.
 private let other100Line = "\tinet 100.20.1.2 netmask 0xffffff00"
 
-/// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would. The watcher starts dnsmasq in the background, so nothing else orders dnsmasq's lines before "end": scutil first waits until the log holds FAKE_LINES_BEFORE_END lines, and touches FAKE_LATE when they do not come within 30 s, as long as a loaded full run can stall a test. FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it; a full test run can hold up this test's next look for over 30 s, and a scutil that ended by then sends the watcher down its exit 1 path.
+/// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; restart: the line notifyutil prints for the node's notification after a `brew upgrade`, on the same pipe; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would. The watcher starts dnsmasq in the background, so nothing else orders dnsmasq's lines before "end": scutil first waits until the log holds FAKE_LINES_BEFORE_END lines, and touches FAKE_LATE when they do not come within 30 s, as long as a loaded full run can stall a test. FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it; a full test run can hold up this test's next look for over 30 s, and a scutil that ended by then sends the watcher down its exit 1 path.
 private let fakeScutil = """
 #!/bin/zsh -f
 looked() { local n=$1; while (( $(wc -l < $FAKE_LOOKS) < n )); do sleep 0.01; done; sleep 0.1 }
@@ -22,6 +22,7 @@ for step in "${(@f)$(<$FAKE_STEPS)}"; do
     down) print -r -- $'\(lanLine.replacingOccurrences(of: "\t", with: "\\t"))' > $FAKE_ADDRESSES ;;
     other) print -r -- $'\(other100Line.replacingOccurrences(of: "\t", with: "\\t"))' > $FAKE_ADDRESSES ;;
     event) print '  changed key [0] = State:/Network/Interface/utun4/IPv4' ;;
+    restart) print ai.den.devsite.dnsmasq ;;
     settled) looked $(( ++looks )) ;;
     *) sleep $step ;;
   esac
@@ -42,6 +43,13 @@ private let fakeIfconfig = """
 print >> $FAKE_LOOKS
 print -r -- $'\\tinet 127.0.0.1 netmask 0xff000000'
 cat $FAKE_ADDRESSES
+
+"""
+
+/// notifyutil stays registered until the watcher stops it; the scripted restart line comes from the stand-in scutil.
+private let fakeNotifyutil = """
+#!/bin/zsh -f
+exec sleep 600
 
 """
 
@@ -68,6 +76,7 @@ private struct Scripts {
     let bin: String
     let dnsmasq: String
     let socketfilterfw: String
+    let notifyutil: String
     let watcher: String
 
     static let shared = make()
@@ -97,6 +106,7 @@ private struct Scripts {
         }
         return Scripts(
             bin: "\(dir)/bin", dnsmasq: fakeDnsmasqPath, socketfilterfw: fakeSocketfilterfwPath,
+            notifyutil: script("\(dir)/notifyutil", fakeNotifyutil),
             watcher: script("\(dir)/dnsmasq-watcher.zsh", renderDnsmasqWatcher()),
         )
     }
@@ -133,6 +143,7 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false, term
         "PATH": "\(scripts.bin):/usr/bin:/bin", "DEVSITE_WATCHER_SETTLE": settle, "FAKE_LOG": log,
         "FAKE_LOOKS": looks, "FAKE_ADDRESSES": addresses, "FAKE_STEPS": stepsFile,
         "FAKE_LINES_BEFORE_END": "\(linesBeforeEnd)", "FAKE_LATE": late, "FAKE_FW_LIST": fwList, "FAKE_FW_LOG": fwLog,
+        "DEVSITE_NOTIFYUTIL": scripts.notifyutil,
     ]
     environment["FAKE_HOLD"] = term ? "1" : nil
     environment["FAKE_EXITS"] = exits ? "1" : nil
@@ -287,4 +298,12 @@ private func listed(_ path: String, _ state: String) -> String {
     let (link, _) = try cellar()
     let run = try await watch("down", [], dnsmasq: link, expect: ["end"])
     #expect(run.changes.isEmpty)
+}
+
+@Test func `the node's restart notification restarts a running dnsmasq once`() async throws {
+    try await watch("up", ["restart", "settled"], expect: [started, "stop", started, "end", "stop"])
+}
+
+@Test func `the node's restart notification while Tailscale is down starts nothing`() async throws {
+    try await watch("down", ["restart", "settled"], expect: ["end"])
 }

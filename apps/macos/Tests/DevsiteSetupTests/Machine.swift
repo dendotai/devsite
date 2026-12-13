@@ -144,6 +144,7 @@ final class Machine {
         )
         write(text.replacingOccurrences(of: "STORAGE", with: storage), to: caddyfile)
         writeDevsiteFiles()
+        caddyFirewallWatcherFiles()
         // Also in the storage Caddy uses with no storage line (Sources/DevsiteSetup/Storage.swift), so a machine of any install has a CA.
         if let root {
             for storageRoot in [storage, "\(prefix)/var/lib/caddy", "\(home)/Library/Application Support/Caddy"] {

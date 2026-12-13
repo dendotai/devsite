@@ -10,8 +10,7 @@ struct Context {
 
     /// A path outside the home: root-owned files, /Applications, and the programs devsite runs by their full path.
     func systemPath(_ parts: String...) -> String {
-        let root = env["DEVSITE_SYSTEM_ROOT"].flatMap { $0.isEmpty ? nil : $0 } ?? "/"
-        return parts.reduce(root) { ($0 as NSString).appendingPathComponent($1) }
+        DevsiteNode.systemPath(env, parts)
     }
 
     var home: String {
@@ -112,19 +111,13 @@ struct CommandResult {
 }
 
 extension Context {
-    /// Over `ssh <machine> <command>` PATH is only /usr/bin:/bin:/usr/sbin:/sbin, with no Homebrew.
-    private var homebrewBinDirs: [String] {
-        [systemPath("opt", "homebrew", "bin"), systemPath("usr", "local", "bin")]
+    /// sudo keeps the caller's PATH, so a root step that names `caddy` needs Homebrew's directories on it.
+    var childEnv: [String: String] {
+        withHomebrewPath(env)
     }
 
     private var searchDirs: [String] {
-        let given = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
-        return given + homebrewBinDirs.filter { !given.contains($0) }
-    }
-
-    /// sudo keeps the caller's PATH, so a root step that names `caddy` needs Homebrew's directories on it.
-    var childEnv: [String: String] {
-        env.merging(["PATH": searchDirs.joined(separator: ":")]) { $1 }
+        (childEnv["PATH"] ?? "").split(separator: ":").map(String.init)
     }
 
     /// A bare name is looked up on PATH, as a shell does, then in Homebrew's bin directories.

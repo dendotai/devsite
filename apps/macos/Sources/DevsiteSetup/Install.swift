@@ -1,4 +1,5 @@
 // The install seam: where this machine's Caddy lives and how it runs, so the setup and `doctor` never assume one install. This file knows the Homebrew kind; another kind with no config file it can find (no caddy.config setting, no running Caddy's --config) stops the setup with a message that names the caddy.config setting.
+import DevsiteNode
 import Foundation
 
 struct CaddyProcess {
@@ -89,13 +90,8 @@ extension Context {
         return ((first["pid"] as? NSNumber)?.intValue, first["log_path"] as? String)
     }
 
-    /// DEVSITE_BREW_PREFIX points the seam at a scratch Homebrew prefix in tests, in place of `brew --prefix`.
     func brewPrefix() -> String? {
-        if let prefix = env["DEVSITE_BREW_PREFIX"], !prefix.isEmpty {
-            return prefix
-        }
-        let brew = exec("brew", ["--prefix"])
-        return brew.status == 0 && !brew.out.isEmpty ? brew.out : nil
+        DevsiteNode.brewPrefix(env)
     }
 
     func findCaddy(_ settings: Settings) -> CaddyInstall {
@@ -175,13 +171,6 @@ extension Context {
     func unknownFix() -> String {
         "set caddy.config to the path of your main Caddy config in \(settingsFile)"
     }
-}
-
-/// The path with every link resolved; nil when it does not exist.
-func realpath(_ path: String) -> String? {
-    guard let resolved = Darwin.realpath(path, nil) else { return nil }
-    defer { free(resolved) }
-    return String(cString: resolved)
 }
 
 /// Caddy's own rule (cmd/main.go, isCaddyfile): the caddyfile adapter by flag, or with no adapter a file named Caddyfile* or *.caddyfile; any other file loads as JSON.

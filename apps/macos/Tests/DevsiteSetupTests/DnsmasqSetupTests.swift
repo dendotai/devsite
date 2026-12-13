@@ -55,7 +55,7 @@ private func dnsmasqSnapshot(_ machine: Machine) -> [String: String] {
     #expect(dry.stdout.contains("+address=/internal/\(tailscaleIp)"))
     #expect(dry.stdout.contains("+\t\t<string>\(machine.dnsmasqBinary)</string>"))
     #expect(dry.stdout.contains("+\t\t<string>\(machine.dnsmasqWatcher)</string>"))
-    #expect(dry.stdout.contains("+coproc scutil"))
+    #expect(dry.stdout.contains("+  scutil <&0 & s=$!"))
     #expect(dry.stdout.contains("+\t\t<key>SuccessfulExit</key>\n+\t\t<false/>"))
     machine.tailnet(DnsNet(dig: nil, digAfter: tailscaleIp, resolver: tailscaleIp, loaded: false))
     let result = machine.run(["setup"], typing: "y")

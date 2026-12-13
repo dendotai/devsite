@@ -122,3 +122,78 @@ private let runningLabel = "the running Caddy is the installed one"
     #expect(result.stdout.contains("Step 1 of 1: restart Caddy, so it runs the installed program"))
     #expect(result.calls.contains("brew services restart caddy"))
 }
+
+private let watcherLabel = "devsite's Caddy firewall watcher and LaunchDaemon are up to date"
+
+@Test func `a firewall that is on with no Caddy firewall watcher: doctor is red, with init as the fix`() throws {
+    let (machine, real) = try machineWithCaddy()
+    firewall(machine, [(real, "Allow")])
+    try FileManager.default.removeItem(atPath: machine.caddyFirewallWatcher)
+    try FileManager.default.removeItem(atPath: machine.caddyFirewallPlist)
+    let result = machine.run()
+    #expect(result.stdout.contains(
+        "✗ \(watcherLabel) — it is not installed, so a `brew upgrade` of Caddy cuts other machines off until init runs",
+    ))
+    #expect(result.status == 1)
+}
+
+@Test func `a Caddy firewall watcher from another devsite version: red`() throws {
+    let (machine, real) = try machineWithCaddy()
+    firewall(machine, [(real, "Allow")])
+    write("#!/bin/zsh -f\n# an older watcher\n", to: machine.caddyFirewallWatcher)
+    let result = machine.run()
+    #expect(result.stdout.contains(
+        "✗ \(watcherLabel) — \(machine.caddyFirewallWatcher) is from another devsite version",
+    ))
+}
+
+@Test func `a Caddy firewall watcher as this devsite writes it: green`() throws {
+    let (machine, real) = try machineWithCaddy()
+    firewall(machine, [(real, "Allow")])
+    let result = machine.run()
+    #expect(result.stdout.contains("✓ \(watcherLabel)"))
+    #expect(result.status == 0)
+}
+
+@Test func `a Caddy that is not Homebrew's gets no Caddy firewall watcher line`() throws {
+    let machine = Machine()
+    try machine.caddyRuns(routes: [nodeRoute()])
+    try machine.nodeAnswers()
+    machine.caddyProcess("/usr/local/bin/caddy run --config \(machine.caddyfile)")
+    let result = machine.run()
+    #expect(!result.stdout.contains(watcherLabel))
+}
+
+@Test func `setup writes the Caddy firewall watcher root-owned and loads its LaunchDaemon in the one sudo call`(
+) throws {
+    let (machine, real) = try machineWithCaddy()
+    firewall(machine, [(real, "Allow")])
+    try FileManager.default.removeItem(atPath: machine.caddyFirewallWatcher)
+    try FileManager.default.removeItem(atPath: machine.caddyFirewallPlist)
+    machine.sudoRunsScript()
+    machine.fake("launchctl", "[ \"$1\" = print ] && exit 113; exit 0")
+    let dry = machine.run(["setup", "--dry-run"])
+    #expect(dry.stdout.contains("+++ \(machine.caddyFirewallWatcher)"))
+    #expect(dry.stdout
+        .contains("+coproc ${DEVSITE_NOTIFYUTIL:-/usr/bin/notifyutil} -R -w ai.den.devsite.caddy-firewall"))
+    #expect(dry.stdout.contains("+\t\t<string>\(machine.prefix)</string>"))
+    let result = machine.run(["setup"], typing: "y")
+    #expect(result.stdout.contains("Step 1 of 1: run devsite's Caddy firewall watcher  [sudo]"))
+    #expect(result.calls.contains("launchctl bootstrap system \(machine.caddyFirewallPlist)"))
+    #expect(readText(machine.caddyFirewallWatcher) == renderCaddyFirewallWatcher())
+    let after = try #require(result.stdout.components(separatedBy: "Checks after this run").last)
+    #expect(after.contains("✓ \(watcherLabel)"))
+    #expect(result.status == 0)
+}
+
+@Test func `setup restarts a loaded Caddy firewall watcher whose script changed, with no new LaunchDaemon`() throws {
+    let (machine, real) = try machineWithCaddy()
+    firewall(machine, [(real, "Allow")])
+    write("#!/bin/zsh -f\n# an older watcher\n", to: machine.caddyFirewallWatcher)
+    machine.sudoRunsScript()
+    machine.fake("launchctl", "exit 0")
+    let result = machine.run(["setup"], typing: "y")
+    #expect(result.calls.contains("launchctl kickstart -k system/ai.den.devsite.caddy-firewall"))
+    #expect(!result.calls.contains { $0.hasPrefix("launchctl bootstrap") })
+    #expect(result.status == 0)
+}

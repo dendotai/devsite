@@ -238,3 +238,22 @@ extension Machine {
         "9 : \(resolvedPath("\(prefix)/opt/caddy/bin/caddy")) \\n\\t(Allow incoming connections)\\n"
     }
 }
+
+extension Machine {
+    var caddyFirewallWatcher: String {
+        "\(systemRoot)/Library/Application Support/devsite/caddy-firewall.zsh"
+    }
+
+    var caddyFirewallPlist: String {
+        "\(systemRoot)/Library/LaunchDaemons/ai.den.devsite.caddy-firewall.plist"
+    }
+
+    /// devsite's Caddy firewall watcher as the setup writes it, for a test of another check with the firewall on.
+    func caddyFirewallWatcherFiles() {
+        write(renderCaddyFirewallWatcher(), to: caddyFirewallWatcher)
+        write(
+            renderCaddyFirewallPlist(prefix: prefix, watcher: caddyFirewallWatcher, socketfilterfw: socketfilterfw),
+            to: caddyFirewallPlist,
+        )
+    }
+}

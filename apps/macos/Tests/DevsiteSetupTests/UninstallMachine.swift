@@ -82,6 +82,8 @@ struct DevsiteParts {
     var node = true
     var dnsmasq = true
     var dnsmasqLoaded = true
+    /// Keeps devsite's Caddy firewall watcher files, which the scratch machine writes; false removes them.
+    var caddyFirewall = false
     var secret = true
     var oldSecret = false
     var caddyfile = setUpCaddyfile
@@ -128,6 +130,12 @@ final class UninstallMachine {
             write("{}", to: "\(supportDir)/config.json")
         } else {
             machine.removeApp()
+        }
+        if !parts.caddyFirewall {
+            try? fileManager.removeItem(atPath: machine.caddyFirewallWatcher)
+            try? fileManager.removeItem(atPath: machine.caddyFirewallPlist)
+            // The directory the setup writes only for devsite's root files.
+            rmdir((machine.caddyFirewallWatcher as NSString).deletingLastPathComponent)
         }
         if parts.dnsmasq {
             machine.dnsmasqFiles(tailscaleIp)
@@ -225,8 +233,9 @@ final class UninstallMachine {
     private func fakePrograms() {
         machine.fake("launchctl", """
         case "$1 $2" in
-        "print system/"*) [ -e '\(dnsmasqLoaded)' ] || exit 113 ;;
-        "bootout system/"*) /bin/rm -f '\(dnsmasqLoaded)' ;;
+        "print system/ai.den.devsite.dnsmasq") [ -e '\(dnsmasqLoaded)' ] || exit 113 ;;
+        "print system/"*) exit 113 ;;
+        "bootout system/ai.den.devsite.dnsmasq") /bin/rm -f '\(dnsmasqLoaded)' ;;
         esac
         """)
         machine.fake("open", """
