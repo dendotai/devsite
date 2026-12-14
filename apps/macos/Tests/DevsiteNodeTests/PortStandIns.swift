@@ -1,6 +1,6 @@
 import Darwin
 
-// Stand-ins for a dev server port the node cannot use: one that is gone, and one too busy to take a connection.
+// Stand-ins for a dev server port the node cannot use: one that is gone, one too busy to take a connection, and one that never answers.
 @testable import DevsiteNode
 import NIOCore
 
@@ -40,7 +40,7 @@ private func loopback(port: Int) -> sockaddr_in {
     return address
 }
 
-/// The port of a dev server that is gone: nothing holds it, so a connect is refused. A socket bound with no listen would hold the port, but macOS drops a connect to it with no answer.
+/// The port of a dev server that is gone: nothing holds it, so a connect is refused. The OS can give the freed port to another test, which is rare, as macOS hands out ports in turn.
 final class ClosedPort {
     let port: Int
 
@@ -49,10 +49,22 @@ final class ClosedPort {
     }
 }
 
+/// A dev server that never answers a connect: a socket bound with no listen, which macOS drops a connect to, so the connect times out.
+final class SilentPort {
+    private let socket: BoundSocket
+    var port: Int {
+        socket.port
+    }
+
+    init() throws {
+        socket = try BoundSocket(listening: false)
+    }
+}
+
 /// A dev server too busy to take a connection: it listens and never accepts, and its listen queue is full, so macOS resets each new connect, as for Vite during a page's module burst.
 final class FullPort {
     private let listener: BoundSocket
-    private var queued: [Int32] = []
+    private let queued: [Int32]
     var port: Int {
         listener.port
     }
@@ -60,7 +72,7 @@ final class FullPort {
     init() throws {
         listener = try BoundSocket(listening: true)
         var address = loopback(port: listener.port)
-        for _ in 0 ..< 8 {
+        queued = (0 ..< 8).map { _ in
             let client = Darwin.socket(AF_INET, SOCK_STREAM, 0)
             _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK)
             _ = withUnsafePointer(to: &address) { pointer in
@@ -68,7 +80,7 @@ final class FullPort {
                     Darwin.connect(client, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
             }
-            queued.append(client)
+            return client
         }
     }
 

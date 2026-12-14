@@ -211,7 +211,9 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     ) {
         let host = head.headers.first(name: "host") ?? ""
         let (offline, page) = core.offlineResponse(host: host, name: name, others: others)
-        if core.loggedOffline.withLockedValue({ $0.insert(name).inserted }) {
+        // A name that went live while its question waited keeps no mark, so its next offline page is logged.
+        let liveHere = core.state.projects[name]?.live ?? false
+        if !liveHere, core.loggedOffline.withLockedValue({ $0.insert(name).inserted }) {
             logError(
                 "\(offline.status.code) offline page for \(head.uri) at \(host); "
                     + "the next ones are not logged until \(name) is live",
@@ -272,14 +274,12 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     /// A 502 for this request alone: the dev server still listens, so the next request goes to it.
     private func respondDropped(context: ChannelHandlerContext, head: HTTPRequestHead, port: Int) {
         let host = head.headers.first(name: "host") ?? ""
-        logError(
-            "502 for \(head.uri) at \(host): the dev server on port \(port) closed the connection before it answered",
-        )
+        let why = "the dev server of \(host) on port \(port) did not answer: it was busy, or it closed the connection"
+        logError("502 for \(head.uri): \(why)")
         respond(
             context: context, head: head, status: .badGateway,
             headers: ["content-type": "text/plain; charset=utf-8", "cache-control": "no-store"],
-            body: "devsite: the dev server of \(host) on port \(port) closed the connection before it answered. "
-                + "It still runs: reload the page.\n",
+            body: "devsite: \(why). It still runs: reload the page.\n",
         )
     }
 

@@ -10,7 +10,7 @@ extension RequestHandler {
         }
         mode = .finding([])
         let core = core
-        let promise = core.loop.makePromise(of: (live: Peer?, records: [PeerRecord]).self)
+        let promise = core.loop.makePromise(of: LiveLookup.self)
         promise.completeWithTask { await core.findLive(name) }
         promise.futureResult.assumeIsolated().whenSuccess { found in
             guard context.channel.isActive else { return }

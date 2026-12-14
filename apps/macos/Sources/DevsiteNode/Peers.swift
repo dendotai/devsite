@@ -79,6 +79,9 @@ private func errorCode(_ error: Error) -> String {
     }
 }
 
+/// The machine where a name is live, if any, and each other machine's record of the name.
+typealias LiveLookup = (live: Peer?, records: [PeerRecord])
+
 extension NodeCore {
     var tailnet: Tailnet? {
         tailnetBox.withLockedValue { $0 }
@@ -93,9 +96,12 @@ extension NodeCore {
             for peer in peers {
                 Task {
                     var answer = await caller.ask(peer, "/projects/\(name)")
-                    // A call refused or dropped at once, as in a page's burst, is asked once more; a machine that sleeps times out, and is not.
-                    if answer.nodeMayBeElsewhere {
+                    // A call refused or dropped at once, as in a page's burst, is asked once more, all its ports again; a machine that sleeps times out, and is not.
+                    switch answer {
+                    case .refused, .notANode(http: false):
                         answer = await caller.ask(peer, "/projects/\(name)")
+                    default:
+                        break
                     }
                     let record = PeerProject(json: answer.json).map { PeerRecord(peer: peer, project: $0) }
                     let result: (PeerRecord?, [PeerRecord])? = tally.withLockedValue { tally in
@@ -121,7 +127,7 @@ extension NodeCore {
     }
 
     /// The machine a request for a name not live here goes to; the peer list is the last refresh's, as this runs for each request of a page. The requests of a page's burst share one question, as hundreds of calls at once fail (#267).
-    func findLive(_ name: String) async -> (live: Peer?, records: [PeerRecord]) {
+    func findLive(_ name: String) async -> LiveLookup {
         if let kept = livePeers.withLockedValue({ $0[name] }), kept.until > Date() {
             return (kept.peer, [])
         }
@@ -136,7 +142,7 @@ extension NodeCore {
         return await lookup.value
     }
 
-    private func askOnce(_ name: String) async -> (live: Peer?, records: [PeerRecord]) {
+    private func askOnce(_ name: String) async -> LiveLookup {
         let (live, records) = await askPeersUntilLive(name, tailnet?.peers ?? [])
         // The answer is kept before the question ends, so no request comes between to ask again.
         lookups.withLockedValue { lookups in

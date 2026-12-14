@@ -40,7 +40,7 @@ final class NodeCore: @unchecked Sendable {
     /// The names whose offline page went to the log since each was last live, as an open page of a stopped dev server asks again every second.
     let loggedOffline = NIOLockedValueBox<Set<String>>([])
     /// The question to the other machines in flight for each name, which every request for the name waits on.
-    let lookups = NIOLockedValueBox<[String: Task<(live: Peer?, records: [PeerRecord]), Never>]>([:])
+    let lookups = NIOLockedValueBox<[String: Task<LiveLookup, Never>]>([:])
     /// The listener for other machines on each Tailscale IP, at the peer port or a fallback port.
     let listeners = NIOLockedValueBox<[String: PeerListener]>([:])
     /// A bind that fails is logged once per IP, as each refresh tries it again; the code stays for `GET /status`.
@@ -188,12 +188,7 @@ final class NodeCore: @unchecked Sendable {
             // Stopped since the request started: not live. Started again on another port: still live there.
             return loop.makeSucceededFuture(state.projects[name]?.live ?? false)
         }
-        return isGone(port).assumeIsolated().map { gone in
-            if gone {
-                self.markNotLive(name, port: port, because: "nothing listens on port \(port)")
-            }
-            return !gone
-        }.nonisolated()
+        return markNotLiveIfGone(name, port: port).map { !$0 }
     }
 
     /// Whether the dev server on the port is gone: a connect with a short limit that is refused, as nothing holds the port. A full listen queue resets the connect, and a slow one times out: the dev server is busy, not gone (#267).
@@ -205,14 +200,20 @@ final class NodeCore: @unchecked Sendable {
             .recover(isRefused)
     }
 
+    /// The answer is whether the dev server on the port was gone.
+    private func markNotLiveIfGone(_ name: String, port: Int) -> EventLoopFuture<Bool> {
+        isGone(port).assumeIsolated().map { gone in
+            if gone {
+                self.markNotLive(name, port: port, because: "nothing listens on port \(port)")
+            }
+            return gone
+        }.nonisolated()
+    }
+
     /// A live project whose dev server is gone is no longer live.
     func checkLive(_ name: String) -> EventLoopFuture<Void> {
         guard let project = state.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
-        return isGone(project.port).assumeIsolated().map { gone in
-            if gone {
-                self.markNotLive(name, port: project.port, because: "nothing listens on port \(project.port)")
-            }
-        }.nonisolated()
+        return markNotLiveIfGone(name, port: project.port).map { _ in }
     }
 }
 
