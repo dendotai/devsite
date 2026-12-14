@@ -3,7 +3,6 @@ import Foundation
 import Network
 import NIOConcurrencyHelpers
 import NIOCore
-import NIOHTTP1
 import NIOHTTP2
 import NIOTransportServices
 import Security
