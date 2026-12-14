@@ -183,7 +183,7 @@ extension NodeCore {
         // The answer is kept before the question ends, so no request comes between to ask again.
         lookups.withLockedValue { lookups in
             if let live = found.live {
-                livePeers.withLockedValue { $0[name] = (live.peer, Date().addingTimeInterval(livePeerSeconds)) }
+                keepLive(name, on: live.peer)
                 loggedOffline.withLockedValue { _ = $0.remove(name) }
             }
             lookups[name] = nil
@@ -191,7 +191,7 @@ extension NodeCore {
         return LiveLookup(live: found.live?.peer, records: found.records, why: found.why)
     }
 
-    /// The name stays live on that machine for livePeerSeconds more, so a page that loads longer than that asks no question in the middle of its burst, when that machine's node can be too busy to answer in time (#269).
+    /// A page that loads for longer than livePeerSeconds then asks no question in the middle of its burst, when that machine's node can be too busy to answer in time (#269).
     func keepLive(_ name: String, on peer: Peer) {
         livePeers.withLockedValue { $0[name] = (peer, Date().addingTimeInterval(livePeerSeconds)) }
     }

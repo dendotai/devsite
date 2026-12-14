@@ -1,10 +1,9 @@
+// The relay (#109): a request for a name live on another machine goes over HTTPS to that machine's Caddy, never to its dev server, which stays on 127.0.0.1 behind the LAN guard (ADR 0002). Every machine serves from one CA root (#104), so this machine's root checks the other machine's certificate. Network.framework makes the TLS connection (ADR 0006).
 import Foundation
 import Network
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
-
-// The relay (#109): a request for a name live on another machine goes over HTTPS to that machine's Caddy, never to its dev server, which stays on 127.0.0.1 behind the LAN guard (ADR 0002). Every machine serves from one CA root (#104), so this machine's root checks the other machine's certificate. Network.framework makes the TLS connection (ADR 0006).
 import NIOHTTP2
 import NIOTransportServices
 import Security
@@ -81,6 +80,29 @@ private final class Link: @unchecked Sendable {
 
     init(ip: String) {
         self.ip = ip
+    }
+}
+
+/// Completes once Caddy's first SETTINGS frame arrives. Before it, NIOHTTP2 does not know Caddy's stream limit, so a burst's streams past it go out, and Caddy refuses them.
+private final class FirstSettings: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = HTTP2Frame
+
+    private let arrived: EventLoopPromise<Void>
+
+    init(_ arrived: EventLoopPromise<Void>) {
+        self.arrived = arrived
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        if case .settings(.settings) = unwrapInboundIn(data).payload {
+            arrived.succeed()
+        }
+        context.fireChannelRead(data)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        arrived.fail(ChannelError.ioOnClosedChannel)
+        context.fireChannelInactive()
     }
 }
 
@@ -162,20 +184,38 @@ final class Relay: Sendable {
     private func connectHttp2(
         to peer: Peer, host: String, link: Link, key: String,
     ) async -> Result<(channel: Channel, streams: NIOHTTP2Handler.StreamMultiplexer), RelayFailure> {
-        let multiplexer = NIOLockedValueBox<NIOHTTP2Handler.StreamMultiplexer?>(nil)
+        let made = NIOLockedValueBox<(NIOHTTP2Handler.StreamMultiplexer, EventLoopPromise<Void>)?>(nil)
         let opened = await connect(to: peer, host: host, http2: true) { channel in
             channel.eventLoop.makeCompletedFuture {
-                let made = try channel.pipeline.syncOperations.configureHTTP2Pipeline(
+                let streams = try channel.pipeline.syncOperations.configureHTTP2Pipeline(
                     mode: .client, connectionConfiguration: http2Connection, streamConfiguration: http2Stream,
                 ) { $0.eventLoop.makeSucceededVoidFuture() }
-                multiplexer.withLockedValue { $0 = made }
+                let settings = channel.eventLoop.makePromise(of: Void.self)
+                try channel.pipeline.syncOperations.addHandler(FirstSettings(settings))
+                made.withLockedValue { $0 = (streams, settings) }
             }
         }
-        return opened.flatMap { channel in
-            // A Caddy that closes the connection, as it does after 5 idle minutes, leaves the next request to open a new one.
-            channel.closeFuture.whenComplete { _ in self.drop(link, key) }
-            guard let made = multiplexer.withLockedValue({ $0 }) else { return .failure(.unreachable) }
-            return .success((channel, made))
+        let channel: Channel
+        switch opened {
+        case let .success(opened):
+            channel = opened
+        case let .failure(failure):
+            // The pipeline is built before the handshake, so a failed handshake leaves its promise to fail here.
+            made.withLockedValue { $0 }?.1.fail(ChannelError.ioOnClosedChannel)
+            return .failure(failure)
+        }
+        // A Caddy that closes the connection, as it does after 5 idle minutes, leaves the next request to open a new one.
+        channel.closeFuture.whenComplete { _ in self.drop(link, key) }
+        guard let (streams, settings) = made.withLockedValue({ $0 }) else { return .failure(.unreachable) }
+        let limit = channel.eventLoop.scheduleTask(in: .milliseconds(connectMilliseconds)) {
+            channel.close(promise: nil)
+        }
+        defer { limit.cancel() }
+        do {
+            try await settings.futureResult.get()
+            return .success((channel, streams))
+        } catch {
+            return .failure(.unreachable)
         }
     }
 

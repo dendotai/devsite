@@ -5,7 +5,7 @@ import NIOHTTP1
 /// Headers that describe one connection, never the request or the answer.
 private let hopByHop = ["connection", "keep-alive", "proxy-connection"]
 
-/// The upstream may run on another event loop (the relay's TLS connection), so each call from one side to the other runs on that side's own loop; the browser's side is the node's loop.
+/// The upstream may run on another event loop (a stream of the relay's connection), so each call from one side to the other runs on that side's own loop; the browser's side is the node's loop.
 final class Exchange: @unchecked Sendable {
     enum Outcome {
         /// The upstream's whole answer, of this status, went to the browser.
@@ -80,7 +80,7 @@ final class Exchange: @unchecked Sendable {
     }
 
     func start() {
-        // With no reuse, one request per connection, so the upstream's answer ends with its body or its close.
+        // With no reuse, the answer ends with its body or its close; on a relay stream the HTTP/2 codec drops the header.
         if reuse == nil, case var .head(head) = pending.first {
             head.headers.add(name: "connection", value: "close")
             pending[0] = .head(head)

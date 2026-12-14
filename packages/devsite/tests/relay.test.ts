@@ -119,13 +119,20 @@ async function adminWithRoot(root: string): Promise<string> {
   return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 }
 
-// The other machine's Caddy at ::1: TLS with `ca`'s leaf over HTTP/2 or HTTP/1.1, as Caddy offers both, then every request and upgrade to that machine's node with its Host header, as devsite's route does. `connections` counts the TLS connections it took.
+// The other machine's Caddy at ::1: TLS with `ca`'s leaf over HTTP/2 or HTTP/1.1, as Caddy offers both, with 10 streams on one connection where Caddy allows 250, so a test's burst passes the limit, then every request and upgrade to that machine's node with its Host header, as devsite's route does. `connections` counts the TLS connections it took.
 async function otherCaddy(port: number, ca: Ca, node: TestNode) {
   let connections = 0;
   // Caddy keeps its connections to the node, so a burst stays inside the node's listen queue.
   const toNode = new Agent({ keepAlive: true, maxSockets: 50 });
   let itself = false;
-  const s = createSecureServer({ cert: ca.leaf, key: ca.leafKey, allowHTTP1: true }, (req, res) => {
+  const own = new Set<Socket>();
+  const options = {
+    cert: ca.leaf,
+    key: ca.leafKey,
+    allowHTTP1: true,
+    settings: { maxConcurrentStreams: 10 },
+  };
+  const s = createSecureServer(options, (req, res) => {
     if (itself) {
       res.end(`caddy ${req.url}`);
       return;
@@ -167,6 +174,7 @@ async function otherCaddy(port: number, ca: Ca, node: TestNode) {
   s.on("secureConnection", (socket: Socket) => {
     connections += 1;
     sockets.add(socket);
+    own.add(socket);
   });
   s.on("close", () => toNode.destroy());
   caddys.push(s);
@@ -176,6 +184,11 @@ async function otherCaddy(port: number, ca: Ca, node: TestNode) {
     connections: () => connections,
     answerItself: () => {
       itself = true;
+    },
+    // closeConnections: it closes each TLS connection it holds, as Caddy does after 5 idle minutes.
+    closeConnections: () => {
+      for (const socket of own) socket.destroy();
+      own.clear();
     },
   };
 }
@@ -201,7 +214,7 @@ test("a request for a name live on the other machine returns that machine's dev 
   expect(res).toMatchObject({ status: 200, body: "web /src/main.ts host=web.internal" });
 });
 
-test("a page's 300 requests at once for a name live on the other machine share one connection to its Caddy, and each gets its answer @devsite-node", async () => {
+test("a page's 300 requests, 50 at a time, for a name live on the other machine share one connection to its Caddy past its stream limit, and each gets its answer @devsite-node", async () => {
   const { here, there, caddy } = await relayMachines();
   const dev = await startDevServer();
   await register(there, "web", { port: dev.port });
@@ -241,6 +254,17 @@ test("6 answers of 4 MB at once for a name live on the other machine each come t
   );
   expect(answers.map((a) => a.body.length)).toEqual(Array(6).fill(big.length));
 }, 30_000);
+
+test("after the other machine's Caddy closes the relay's connection, the next request opens one new connection @devsite-node", async () => {
+  const { here, there, caddy } = await relayMachines();
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  expect((await viaNode(here, "web.internal", "/a")).body).toBe("web /a host=web.internal");
+  caddy?.closeConnections();
+  await Bun.sleep(200);
+  expect((await viaNode(here, "web.internal", "/b")).body).toBe("web /b host=web.internal");
+  expect(caddy?.connections()).toBe(2);
+});
 
 test("HMR: a WebSocket upgrade for a name live on the other machine reaches its dev server @devsite-node", async () => {
   const { here, there } = await relayMachines();

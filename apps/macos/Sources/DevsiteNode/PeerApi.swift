@@ -56,13 +56,13 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
         let from = (context.channel.remoteAddress?.ipAddress ?? "").replacing(/^::ffff:/, with: "")
         let node = core
         let promise = context.eventLoop.makePromise(of: PeerReply.self)
-        let steps = PeerSteps()
+        let steps = SlowAnswerLog()
         promise.completeWithTask {
-            steps.mark("task")
+            steps.mark("start")
             return await node.peerReply(head: head, body: body, from: from, steps: steps)
         }
         promise.futureResult.assumeIsolated().whenSuccess { reply in
-            steps.mark("loop")
+            steps.mark("wait to send")
             steps.logIfSlow("the answer to \(from) for \(head.uri)")
             // A caller that left during the lookup gets no answer, and a closed connection never follows.
             guard context.channel.isActive else { return }
@@ -137,7 +137,9 @@ private func errorReply(_ status: HTTPResponseStatus, _ text: String) -> PeerRep
 }
 
 extension NodeCore {
-    fileprivate func peerReply(head: HTTPRequestHead, body: Data, from: String, steps: PeerSteps) async -> PeerReply {
+    fileprivate func peerReply(head: HTTPRequestHead, body: Data, from: String,
+                               steps: SlowAnswerLog) async -> PeerReply
+    {
         let who = await whois(from, env: env)
         steps.mark("whois")
         guard let net = tailnet, let who, who.user == net.user else {
@@ -170,16 +172,16 @@ extension NodeCore {
         return errorReply(.notFound, "no \(head.method.rawValue) \(path)")
     }
 
-    private func peerProject(_ name: String, steps: PeerSteps) async -> PeerProject? {
+    private func peerProject(_ name: String, steps: SlowAnswerLog) async -> PeerProject? {
         guard isName(name) else { return nil }
         // A live project whose dev server does not answer is told as not live.
         _ = try? await loop.flatSubmit {
-            steps.mark("loop")
+            steps.mark("wait for the loop")
             return self.checkLive(name)
         }.get()
         steps.mark("dev server check")
         return try? await loop.submit { () -> PeerProject? in
-            steps.mark("loop")
+            steps.mark("wait to read the project")
             guard let here = self.state.projects[name] else { return nil }
             return PeerProject(
                 folder: self.shownFolder(here.folder), live: here.live, project: here.project,
@@ -191,7 +193,7 @@ extension NodeCore {
 }
 
 /// The time each step of an answer to another node took, for a log line when the whole answer passes 1 s, as another node waits 1.5 s for it (#269).
-final class PeerSteps: Sendable {
+final class SlowAnswerLog: Sendable {
     private let started = Date()
     private let marks = NIOLockedValueBox<[(step: String, at: Date)]>([])
 
