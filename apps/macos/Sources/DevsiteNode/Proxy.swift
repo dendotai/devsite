@@ -103,6 +103,8 @@ final class Exchange: @unchecked Sendable {
                 self.answerHandler = handler
                 channel.pipeline.addHandler(handler).hop(to: self.browser.eventLoop).assumeIsolated()
                     .whenComplete { added in
+                        // The connection closed as the handler joined, and the exchange moved on: a retry holds the parts now.
+                        guard self.upstream === channel, !self.over else { return }
                         guard case .success = added else {
                             // A reused connection the upstream closed as it was handed over: the same case as a close before the answer.
                             channel.close(promise: nil)
@@ -247,8 +249,13 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
         self.loop = loop
     }
 
+    /// A connection that closed just before this handler joined it tells it nothing: SwiftNIO tells the handlers in place, and takes no more handlers a loop turn later. The exchange joins from the browser's loop, so it can land in that turn.
     func handlerAdded(context: ChannelHandlerContext) {
         self.context = context
+        if !context.channel.isActive {
+            let target = exchange
+            target.onBrowserLoop { target.upstreamClosed() }
+        }
     }
 
     func read(context: ChannelHandlerContext) {
