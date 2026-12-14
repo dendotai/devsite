@@ -5,7 +5,7 @@ import NIOHTTP1
 /// Headers that describe one connection, never the request or the answer.
 private let hopByHop = ["connection", "keep-alive", "proxy-connection"]
 
-/// The upstream may run on another event loop (a stream of the relay's connection), so each call from one side to the other runs on that side's own loop; the browser's side is the node's loop.
+/// The upstream may run on another event loop (a stream of the relay's connection), so each call from one side to the other runs on that side's own loop; the browser's side is its connection's loop.
 final class Exchange: @unchecked Sendable {
     enum Outcome {
         /// The upstream's whole answer, of this status, went to the browser.
@@ -16,11 +16,10 @@ final class Exchange: @unchecked Sendable {
         case broken
     }
 
-    private let core: NodeCore
     /// Opens the connection to the upstream, its HTTP client handlers in place.
     private let open: () -> EventLoopFuture<Channel>
     private let downstream: ChannelHandlerContext
-    /// The browser's connection, which the upstream's loop may read; its context is for the node's loop alone.
+    /// The browser's connection, which the upstream's loop may read; its context is for the connection's own loop alone.
     private let browser: Channel
     private let onOutcome: (Outcome) -> Void
     private let version: HTTPVersion
@@ -51,12 +50,11 @@ final class Exchange: @unchecked Sendable {
     private var upstreamKeepsOpen = false
 
     init(
-        core: NodeCore, request: HTTPRequestHead, downstream: ChannelHandlerContext,
+        request: HTTPRequestHead, downstream: ChannelHandlerContext,
         extraHeaders: HTTPHeaders,
         open: @escaping () -> EventLoopFuture<Channel>,
         onOutcome: @escaping (Outcome) -> Void,
     ) {
-        self.core = core
         self.open = open
         self.downstream = downstream
         browser = downstream.channel
@@ -71,11 +69,11 @@ final class Exchange: @unchecked Sendable {
         pending = [.head(head)]
     }
 
-    func onNodeLoop(_ body: @escaping @Sendable () -> Void) {
-        if core.loop.inEventLoop {
+    func onBrowserLoop(_ body: @escaping @Sendable () -> Void) {
+        if browser.eventLoop.inEventLoop {
             body()
         } else {
-            core.loop.execute(body)
+            browser.eventLoop.execute(body)
         }
     }
 
@@ -89,7 +87,7 @@ final class Exchange: @unchecked Sendable {
     }
 
     private func attach(_ opening: EventLoopFuture<Channel>) {
-        opening.hop(to: core.loop).assumeIsolated().whenComplete { result in
+        opening.hop(to: browser.eventLoop).assumeIsolated().whenComplete { result in
             switch result {
             case let .failure(error):
                 // A browser that left says nothing about the upstream.
@@ -103,19 +101,20 @@ final class Exchange: @unchecked Sendable {
                 self.upstream = channel
                 let handler = AnswerHandler(exchange: self, loop: channel.eventLoop)
                 self.answerHandler = handler
-                channel.pipeline.addHandler(handler).hop(to: self.core.loop).assumeIsolated().whenComplete { added in
-                    guard case .success = added else {
-                        // A reused connection the upstream closed as it was handed over: the same case as a close before the answer.
-                        channel.close(promise: nil)
-                        return self.upstreamClosed()
+                channel.pipeline.addHandler(handler).hop(to: self.browser.eventLoop).assumeIsolated()
+                    .whenComplete { added in
+                        guard case .success = added else {
+                            // A reused connection the upstream closed as it was handed over: the same case as a close before the answer.
+                            channel.close(promise: nil)
+                            return self.upstreamClosed()
+                        }
+                        let parts = self.pending
+                        self.pending = []
+                        for part in parts {
+                            self.write(part, to: channel)
+                        }
+                        channel.flush()
                     }
-                    let parts = self.pending
-                    self.pending = []
-                    for part in parts {
-                        self.write(part, to: channel)
-                    }
-                    channel.flush()
-                }
             }
         }
     }
@@ -270,7 +269,7 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
     func channelWritabilityChanged(context: ChannelHandlerContext) {
         if context.channel.isWritable {
             let target = exchange
-            target.onNodeLoop { target.upstreamWritable() }
+            target.onBrowserLoop { target.upstreamWritable() }
         }
         context.fireChannelWritabilityChanged()
     }
@@ -278,12 +277,12 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
     func channelRead(context _: ChannelHandlerContext, data: NIOAny) {
         let part = unwrapInboundIn(data)
         let target = exchange
-        target.onNodeLoop { target.answer(part) }
+        target.onBrowserLoop { target.answer(part) }
     }
 
     func channelInactive(context: ChannelHandlerContext) {
         let target = exchange
-        target.onNodeLoop { target.upstreamClosed() }
+        target.onBrowserLoop { target.upstreamClosed() }
         context.fireChannelInactive()
     }
 

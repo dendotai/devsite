@@ -17,20 +17,40 @@ let maxBody = 64 * 1024
 /// How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP. DEVSITE_TAILNET_REFRESH_MS shortens it in tests.
 public let tailnetRefreshMilliseconds = 10000
 
-/// Everything the node knows. Every channel of the node's own listeners runs on one event loop, so `state` needs no lock: each use is on that loop. What the async work of the tailnet also reads sits in a lock.
+/// Everything the node knows. The browser connections run on one loop per core (#273); `state` changes and is read in full on `loop` alone, so it needs no lock, and a connection on another loop reads its projects from `projects`. What the async work of the tailnet also reads sits in a lock.
 final class NodeCore: @unchecked Sendable {
     let loop: EventLoop
     let env: [String: String]
     let file: String
     let machine: String
     var state: NodeState {
-        didSet { retirePools() }
+        didSet {
+            shared.withLockedValue { $0 = state.projects }
+            retirePools()
+        }
     }
 
+    /// A copy of `state.projects` for the connections on the other loops.
+    private let shared = NIOLockedValueBox<[String: Project]>([:])
     /// The connections to each live project's dev server, by its port.
-    private var pools: [Int: DevServerPool] = [:]
+    private let pools = NIOLockedValueBox<[Int: DevServerPool]>([:])
+    private let bound = NIOLockedValueBox(0)
+
     /// The port the loopback listener binds; it differs from the port asked for only when that is 0.
-    var boundPort = 0
+    var boundPort: Int {
+        get { bound.withLockedValue { $0 } }
+        set { bound.withLockedValue { $0 = newValue } }
+    }
+
+    /// The projects as `loop` last left them, from any thread.
+    var projects: [String: Project] {
+        shared.withLockedValue { $0 }
+    }
+
+    func project(_ name: String) -> Project? {
+        shared.withLockedValue { $0[name] }
+    }
+
     let tailnetBox = NIOLockedValueBox<Tailnet?>(nil)
     let peerPorts: PeerPorts
     let caller: PeerCaller
@@ -77,6 +97,8 @@ final class NodeCore: @unchecked Sendable {
         if removeUnused(&state) {
             save()
         }
+        let loaded = state.projects
+        shared.withLockedValue { $0 = loaded }
         saveLater.withLockedValue { save in
             save = { [weak self] in
                 guard let self else { return }
@@ -122,7 +144,7 @@ final class NodeCore: @unchecked Sendable {
 
     /// The newest run of a name, from this machine's state or another machine's node.
     func lastRun(_ name: String, others: [PeerRecord]) -> LastRun? {
-        var newest = state.projects[name].map { here in
+        var newest = project(name).map { here in
             LastRun(
                 project: here.project, folder: here.folder, machine: here.machine, live: here.live,
                 lastUsed: here.lastUsed,
@@ -161,34 +183,44 @@ final class NodeCore: @unchecked Sendable {
         return (head, renderOfflinePage(host: host, run: run, noList: noList))
     }
 
-    /// The pool for the dev server on the port, made at its first request.
+    /// The pool for the dev server on the port, made at its first request, from any thread.
     func pool(_ port: Int) -> DevServerPool {
-        if let pool = pools[port] {
-            return pool
-        }
         let idle = env["DEVSITE_DEV_SERVER_IDLE_MS"].flatMap(Int64.init)
             .map(TimeAmount.milliseconds) ?? devServerIdleTimeout
-        let pool = DevServerPool(port: port, loop: loop, idleTimeout: idle)
-        pools[port] = pool
-        return pool
+        return pools.withLockedValue { pools in
+            if let pool = pools[port] {
+                return pool
+            }
+            let pool = DevServerPool(port: port, loop: loop, idleTimeout: idle)
+            pools[port] = pool
+            return pool
+        }
     }
 
     /// A dev server that stopped, or started again on another port, leaves its pool.
     private func retirePools() {
         let ports = Set(state.projects.values.filter(\.live).map(\.port))
-        for (port, pool) in pools where !ports.contains(port) {
+        let retired = pools.withLockedValue { pools in
+            let gone = pools.filter { !ports.contains($0.key) }
+            for port in gone.keys {
+                pools[port] = nil
+            }
+            return gone.values
+        }
+        for pool in retired {
             pool.retire()
-            pools[port] = nil
         }
     }
 
-    /// A request the dev server did not answer: the project stays live while its port takes a new connection, as one failed connect in a burst says nothing of the dev server (#240). The answer is whether it stays live.
+    /// A request the dev server did not answer: the project stays live while its port takes a new connection, as one failed connect in a burst says nothing of the dev server (#240). The answer is whether it stays live. From any thread.
     func stillListens(_ name: String, port: Int) -> EventLoopFuture<Bool> {
-        guard let project = state.projects[name], project.live, project.port == port else {
-            // Stopped since the request started: not live. Started again on another port: still live there.
-            return loop.makeSucceededFuture(state.projects[name]?.live ?? false)
+        loop.flatSubmit { [self] in
+            guard let project = state.projects[name], project.live, project.port == port else {
+                // Stopped since the request started: not live. Started again on another port: still live there.
+                return loop.makeSucceededFuture(state.projects[name]?.live ?? false)
+            }
+            return markNotLiveIfGone(name, port: port).map { !$0 }
         }
-        return markNotLiveIfGone(name, port: port).map { !$0 }
     }
 
     /// Whether the dev server on the port is gone: a connect with a short limit that is refused, as nothing holds the port. A full listen queue resets the connect, and a slow one times out: the dev server is busy, not gone (#267).
@@ -215,20 +247,6 @@ final class NodeCore: @unchecked Sendable {
         guard let project = state.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
         return markNotLiveIfGone(name, port: project.port).map { _ in }
     }
-}
-
-/// Whether a connect failed because nothing listens on the port. A connect by host name wraps the socket's error in a `NIOConnectionError`.
-func isRefused(_ error: Error) -> Bool {
-    if let failure = error as? NIOConnectionError {
-        return failure.connectionErrors.contains { isRefused($0.error) }
-    }
-    return (error as? IOError)?.errnoCode == ECONNREFUSED
-}
-
-/// A JSON integer, never a boolean, which JSONSerialization also reads as a number.
-func jsonInt(_ value: Any?) -> Int? {
-    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-    return number as? Int
 }
 
 /// The listener on 127.0.0.1, until the process ends.
@@ -321,8 +339,7 @@ func listen(core: NodeCore, group: EventLoopGroup, port: Int) throws -> Channel 
             }
         }
         .bind(host: "127.0.0.1", port: port).wait()
-    let bound = channel.localAddress?.port ?? port
-    try core.loop.submit { core.boundPort = bound }.wait()
+    core.boundPort = channel.localAddress?.port ?? port
     return channel
 }
 
@@ -334,7 +351,8 @@ public func startNode(
     env: [String: String],
     updater: (any NodeUpdater)?,
 ) throws -> RunningNode {
-    let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+    // A page's burst parses and writes on every core; the node's records stay on the first loop.
+    let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
     let core = NodeCore(loop: group.next(), env: env)
     if let updater {
         core.checkForUpdate = { Task { @MainActor in updater.checkNow() } }
@@ -373,19 +391,3 @@ private let signalSources = NIOLockedValueBox<[DispatchSourceSignal]>([])
 
 /// A second signal while the node stops does nothing.
 private let stopping = NIOLockedValueBox(false)
-
-/// Release versions as semantic-release writes them: major.minor.patch.
-public func isOlder(_ first: String, _ second: String) -> Bool {
-    func parts(_ version: String) -> [Int] {
-        version.split(omittingEmptySubsequences: false) { $0 == "." || $0 == "-" }.prefix(3)
-            .map { Int($0.prefix { $0.isNumber }) ?? 0 }
-    }
-    let (x, y) = (parts(first), parts(second))
-    for i in 0 ..< 3 {
-        let diff = (i < x.count ? x[i] : 0) - (i < y.count ? y[i] : 0)
-        if diff != 0 {
-            return diff < 0
-        }
-    }
-    return false
-}

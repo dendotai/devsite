@@ -8,7 +8,8 @@ import NIOPosix
 
 /// The node's own listener and request handling, with no tailnet: a name not live here gets the offline page. An idle connection to a dev server stays a minute, so a test the machine slows down never meets the idle limit by chance.
 final class TestNode {
-    private let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+    /// One loop per core, as the node runs, so a browser connection and the node's records sit on different loops.
+    private let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
     private let home: String
     let core: NodeCore
     private let channel: Channel
