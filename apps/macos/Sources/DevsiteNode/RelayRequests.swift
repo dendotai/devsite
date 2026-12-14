@@ -35,7 +35,11 @@ extension RequestHandler {
         } onOutcome: { [weak self] outcome in
             guard let self else { return }
             switch outcome {
-            case .done:
+            case let .done(status):
+                // An answer of the dev server there shows the name is still live there; an offline page from that machine is a 404 or 503.
+                if status.code < 400 {
+                    core.keepLive(name, on: peer)
+                }
                 answered(context: context, keepAlive: head.isKeepAlive)
             case let .unreachable(error):
                 core.forgetLive(name)

@@ -191,6 +191,11 @@ extension NodeCore {
         return LiveLookup(live: found.live?.peer, records: found.records, why: found.why)
     }
 
+    /// The name stays live on that machine for livePeerSeconds more, so a page that loads longer than that asks no question in the middle of its burst, when that machine's node can be too busy to answer in time (#269).
+    func keepLive(_ name: String, on peer: Peer) {
+        livePeers.withLockedValue { $0[name] = (peer, Date().addingTimeInterval(livePeerSeconds)) }
+    }
+
     func forgetLive(_ name: String) {
         livePeers.withLockedValue { $0[name] = nil }
     }

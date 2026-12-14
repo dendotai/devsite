@@ -17,7 +17,7 @@ import {
   useNodes,
   viaNode,
 } from "./node-helpers";
-import { freePort, THIS_MACHINE, twoMachines } from "./two-machines";
+import { freePort, OTHER_MACHINE, THIS_MACHINE, twoMachines } from "./two-machines";
 
 useNodes();
 
@@ -124,7 +124,12 @@ async function otherCaddy(port: number, ca: Ca, node: TestNode) {
   let connections = 0;
   // Caddy keeps its connections to the node, so a burst stays inside the node's listen queue.
   const toNode = new Agent({ keepAlive: true, maxSockets: 50 });
+  let itself = false;
   const s = createSecureServer({ cert: ca.leaf, key: ca.leafKey, allowHTTP1: true }, (req, res) => {
+    if (itself) {
+      res.end(`caddy ${req.url}`);
+      return;
+    }
     const headers: Record<string, string | string[] | undefined> = {};
     for (const [name, value] of Object.entries(req.headers)) {
       if (!name.startsWith(":")) headers[name] = value;
@@ -166,7 +171,13 @@ async function otherCaddy(port: number, ca: Ca, node: TestNode) {
   s.on("close", () => toNode.destroy());
   caddys.push(s);
   await new Promise<void>((r) => s.listen(port, "::1", r));
-  return { connections: () => connections };
+  // answerItself: from now on it answers each request itself, with no node behind it.
+  return {
+    connections: () => connections,
+    answerItself: () => {
+      itself = true;
+    },
+  };
 }
 
 // Two machines whose Caddys share one port; the other machine's Caddy serves a leaf of `served` (null: no Caddy answers there), and this machine's Caddy holds the shared root.
@@ -202,6 +213,33 @@ test("a page's 300 requests at once for a name live on the other machine share o
   const wrong = answers.filter((a, i) => a.body !== `web ${paths[i]} host=web.internal`);
   expect(wrong).toEqual([]);
   expect(caddy?.connections()).toBe(1);
+}, 30_000);
+
+test("a page that loads for longer than 5 s through the other machine gets every answer while that machine's node answers no question @devsite-node", async () => {
+  const { here, there, caddy } = await relayMachines();
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  expect((await viaNode(here, "web.internal", "/first")).status).toBe(200);
+  // As when a page's burst keeps that node's loop too busy to answer in time.
+  caddy?.answerItself();
+  there.kill();
+  for (let i = 0; i < 7; i++) {
+    await Bun.sleep(1000);
+    expect((await viaNode(here, "web.internal", `/m${i}`)).body).toBe(`caddy /m${i}`);
+  }
+}, 30_000);
+
+test("6 answers of 4 MB at once for a name live on the other machine each come through whole @devsite-node", async () => {
+  const { here, there } = await relayMachines();
+  const big = "x".repeat(4 * 1024 * 1024);
+  const server = createServer((_req, res) => res.end(big));
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await register(there, "web", { port: (server.address() as AddressInfo).port });
+  const answers = await Promise.all(
+    Array.from({ length: 6 }, (_, i) => viaNode(here, "web.internal", `/deps/${i}.js`)),
+  );
+  expect(answers.map((a) => a.body.length)).toEqual(Array(6).fill(big.length));
 }, 30_000);
 
 test("HMR: a WebSocket upgrade for a name live on the other machine reaches its dev server @devsite-node", async () => {
@@ -275,6 +313,15 @@ test("the node's log line for the first offline page of a name says the other ma
   expect(here.log()).toContain(
     "404 offline page for / at web.internal (Mac mini refused the call); the next ones are not logged until web is live",
   );
+});
+
+test("two questions from this machine within 60 s run tailscale whois once on the other machine @devsite-node", async () => {
+  const { here, there } = await relayMachines();
+  expect((await viaNode(here, "nope.internal")).status).toBe(404);
+  expect((await viaNode(here, "nope.internal")).status).toBe(404);
+  const calls = readFileSync(join(there.fakeTailscale, "whois-calls"), "utf8").trim().split("\n");
+  // On loopback a call comes from the address it goes to.
+  expect(calls).toEqual([OTHER_MACHINE.ip]);
 });
 
 test("Caddy may sign a certificate for a name the other machine knows, so the phone reaches it through this machine @devsite-node", async () => {

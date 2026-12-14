@@ -8,8 +8,8 @@ private let hopByHop = ["connection", "keep-alive", "proxy-connection"]
 /// The upstream may run on another event loop (the relay's TLS connection), so each call from one side to the other runs on that side's own loop; the browser's side is the node's loop.
 final class Exchange: @unchecked Sendable {
     enum Outcome {
-        /// The upstream's whole answer went to the browser.
-        case done
+        /// The upstream's whole answer, of this status, went to the browser.
+        case done(HTTPResponseStatus)
         /// No answer came: the dev server is gone (the browser gets the offline page), or the relay failed with the error.
         case unreachable(Error?)
         /// The upstream stopped mid-answer: the browser's connection closes.
@@ -42,6 +42,7 @@ final class Exchange: @unchecked Sendable {
     /// Parts of the request that came before the connection to the upstream.
     private var pending: [HTTPClientRequestPart]
     private var answered = false
+    private var status = HTTPResponseStatus.ok
     private var over = false
     private var left = false
     /// Why the relay cut the exchange, given before the close it causes.
@@ -174,6 +175,7 @@ final class Exchange: @unchecked Sendable {
         switch part {
         case var .head(head):
             answered = true
+            status = head.status
             upstreamKeepsOpen = head.isKeepAlive
             onSettled?()
             for name in hopByHop {
@@ -189,7 +191,7 @@ final class Exchange: @unchecked Sendable {
         case .end:
             downstream.writeAndFlush(NIOAny(HTTPServerResponsePart.end(nil)), promise: nil)
             // The outcome first: a close on this loop reports the closed connection at once.
-            end(.done)
+            end(.done(status))
             keepOrClose()
         }
     }

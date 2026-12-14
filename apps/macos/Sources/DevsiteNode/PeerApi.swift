@@ -1,5 +1,6 @@
 // The routes another machine's node calls on this machine's Tailscale IPs: `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
 import Foundation
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 
@@ -55,8 +56,14 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
         let from = (context.channel.remoteAddress?.ipAddress ?? "").replacing(/^::ffff:/, with: "")
         let node = core
         let promise = context.eventLoop.makePromise(of: PeerReply.self)
-        promise.completeWithTask { await node.peerReply(head: head, body: body, from: from) }
+        let steps = PeerSteps()
+        promise.completeWithTask {
+            steps.mark("task")
+            return await node.peerReply(head: head, body: body, from: from, steps: steps)
+        }
         promise.futureResult.assumeIsolated().whenSuccess { reply in
+            steps.mark("loop")
+            steps.logIfSlow("the answer to \(from) for \(head.uri)")
             // A caller that left during the lookup gets no answer, and a closed connection never follows.
             guard context.channel.isActive else { return }
             switch reply {
@@ -130,8 +137,9 @@ private func errorReply(_ status: HTTPResponseStatus, _ text: String) -> PeerRep
 }
 
 extension NodeCore {
-    fileprivate func peerReply(head: HTTPRequestHead, body: Data, from: String) async -> PeerReply {
+    fileprivate func peerReply(head: HTTPRequestHead, body: Data, from: String, steps: PeerSteps) async -> PeerReply {
         let who = await whois(from, env: env)
+        steps.mark("whois")
         guard let net = tailnet, let who, who.user == net.user else {
             return errorReply(.forbidden, "only a device of this machine's Tailscale user")
         }
@@ -157,16 +165,21 @@ extension NodeCore {
         }
         if head.method == .GET, parts.first == "projects", parts.count == 2 {
             let name = parts[1].lowercased()
-            return await .json(.ok, jsonText(["project": peerProject(name)]))
+            return await .json(.ok, jsonText(["project": peerProject(name, steps: steps)]))
         }
         return errorReply(.notFound, "no \(head.method.rawValue) \(path)")
     }
 
-    private func peerProject(_ name: String) async -> PeerProject? {
+    private func peerProject(_ name: String, steps: PeerSteps) async -> PeerProject? {
         guard isName(name) else { return nil }
         // A live project whose dev server does not answer is told as not live.
-        _ = try? await loop.flatSubmit { self.checkLive(name) }.get()
+        _ = try? await loop.flatSubmit {
+            steps.mark("loop")
+            return self.checkLive(name)
+        }.get()
+        steps.mark("dev server check")
         return try? await loop.submit { () -> PeerProject? in
+            steps.mark("loop")
             guard let here = self.state.projects[name] else { return nil }
             return PeerProject(
                 folder: self.shownFolder(here.folder), live: here.live, project: here.project,
@@ -174,5 +187,26 @@ extension NodeCore {
                 startLine: here.startCommand.map { startLine(of: $0, shown: self.shownFolder) },
             )
         }.get()
+    }
+}
+
+/// The time each step of an answer to another node took, for a log line when the whole answer passes 1 s, as another node waits 1.5 s for it (#269).
+final class PeerSteps: Sendable {
+    private let started = Date()
+    private let marks = NIOLockedValueBox<[(step: String, at: Date)]>([])
+
+    func mark(_ step: String) {
+        marks.withLockedValue { $0.append((step, Date())) }
+    }
+
+    func logIfSlow(_ what: String) {
+        let total = Date().timeIntervalSince(started)
+        guard total > 1 else { return }
+        let parts = marks.withLockedValue { marks in
+            zip([started] + marks.map(\.at), marks).map { from, mark in
+                String(format: "%@ %.2f s", mark.step, mark.at.timeIntervalSince(from))
+            }
+        }
+        logError(String(format: "%@ took %.2f s: ", what, total) + parts.joined(separator: ", "))
     }
 }

@@ -55,18 +55,21 @@ private func failure(ofTrust error: CFError?) -> RelayFailure {
     }
 }
 
-/// An answer larger than the HTTP/2 default window of 64 KiB would wait a round trip over the tailnet for each 64 KiB, as a large module or source map does.
-private let windowBytes = 1 << 20
+/// The bytes the other machine's Caddy may send before the relay reads them, as Chrome allows: 6 MB on one stream, 15 MB on the whole connection. With HTTP/2's default of 64 KiB on the connection, a page's large modules share 64 KiB for each round trip over the tailnet, and they stall for seconds (#269).
+private let streamWindowBytes = 6 * 1024 * 1024
+private let connectionWindowBytes = 15 * 1024 * 1024
 
 private let http2Connection = {
     var config = NIOHTTP2Handler.ConnectionConfiguration()
-    config.initialSettings = nioDefaultSettings + [HTTP2Setting(parameter: .initialWindowSize, value: windowBytes)]
+    let streamWindow = HTTP2Setting(parameter: .initialWindowSize, value: streamWindowBytes)
+    config.initialSettings = nioDefaultSettings + [streamWindow]
+    config.targetWindowSize = connectionWindowBytes
     return config
 }()
 
 private let http2Stream = {
     var config = NIOHTTP2Handler.StreamConfiguration()
-    config.targetWindowSize = windowBytes
+    config.targetWindowSize = streamWindowBytes
     return config
 }()
 

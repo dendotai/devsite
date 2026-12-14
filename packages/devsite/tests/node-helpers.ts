@@ -35,6 +35,8 @@ export type TestNode = {
   resume: () => void;
   // What the node wrote to stderr so far: the lines `node.log` gets.
   log: () => string;
+  // The directory of the stand-in tailscale's answers and its whois-calls.
+  fakeTailscale: string;
 };
 
 const children: ChildProcess[] = [];
@@ -131,6 +133,7 @@ export async function startTestNode(
     kill: () => child.kill("SIGKILL"),
     resume: () => child.kill("SIGCONT"),
     log: () => log,
+    fakeTailscale: answers,
   };
   return node;
 }
