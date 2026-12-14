@@ -105,6 +105,18 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     #expect(try !node.isLive("web"))
 }
 
+@Test func `a dev server too busy to take a connection gets a 502, and the project stays live`() async throws {
+    let node = try TestNode()
+    let busy = try FullPort()
+    defer { node.stop(); withExtendedLifetime(busy) {} }
+    try node.register("web", port: busy.port)
+    let browser = try await Browser(nodePort: node.port)
+    defer { browser.close() }
+    let answer = try await browser.get(host: "web.localhost")
+    #expect(answer.status == 502)
+    #expect(try node.isLive("web"))
+}
+
 @Test func `a GET the dev server drops on a reused connection is sent again once; a POST is not`() async throws {
     let node = try TestNode()
     // Each connection's second request is dropped, as by a dev server that closed it while it sat idle.

@@ -211,6 +211,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     ) {
         let host = head.headers.first(name: "host") ?? ""
         let (offline, page) = core.offlineResponse(host: host, name: name, others: others)
+        logError("\(offline.status.code) offline page for \(head.uri) at \(host)")
         respond(context: context, head: head, status: offline.status, headers: offline.headers, body: page)
     }
 
@@ -266,6 +267,9 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     /// A 502 for this request alone: the dev server still listens, so the next request goes to it.
     private func respondDropped(context: ChannelHandlerContext, head: HTTPRequestHead, port: Int) {
         let host = head.headers.first(name: "host") ?? ""
+        logError(
+            "502 for \(head.uri) at \(host): the dev server on port \(port) closed the connection before it answered",
+        )
         respond(
             context: context, head: head, status: .badGateway,
             headers: ["content-type": "text/plain; charset=utf-8", "cache-control": "no-store"],

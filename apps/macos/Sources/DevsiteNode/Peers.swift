@@ -92,7 +92,11 @@ extension NodeCore {
             let tally = NIOLockedValueBox((left: peers.count, records: [PeerRecord](), done: false))
             for peer in peers {
                 Task {
-                    let answer = await caller.ask(peer, "/projects/\(name)")
+                    var answer = await caller.ask(peer, "/projects/\(name)")
+                    // A call refused or dropped at once, as in a page's burst, is asked once more; a machine that sleeps times out, and is not.
+                    if answer.nodeMayBeElsewhere {
+                        answer = await caller.ask(peer, "/projects/\(name)")
+                    }
                     let record = PeerProject(json: answer.json).map { PeerRecord(peer: peer, project: $0) }
                     let result: (PeerRecord?, [PeerRecord])? = tally.withLockedValue { tally in
                         if let record {
@@ -116,15 +120,32 @@ extension NodeCore {
         }
     }
 
-    /// The machine a request for a name not live here goes to; the peer list is the last refresh's, as this runs for each request of a page.
+    /// The machine a request for a name not live here goes to; the peer list is the last refresh's, as this runs for each request of a page. The requests of a page's burst share one question, as hundreds of calls at once fail (#267).
     func findLive(_ name: String) async -> (live: Peer?, records: [PeerRecord]) {
         if let kept = livePeers.withLockedValue({ $0[name] }), kept.until > Date() {
             return (kept.peer, [])
         }
+        let lookup = lookups.withLockedValue { lookups in
+            if let asking = lookups[name] {
+                return asking
+            }
+            let asking = Task { await self.askOnce(name) }
+            lookups[name] = asking
+            return asking
+        }
+        return await lookup.value
+    }
+
+    private func askOnce(_ name: String) async -> (live: Peer?, records: [PeerRecord]) {
         let (live, records) = await askPeersUntilLive(name, tailnet?.peers ?? [])
-        guard let live else { return (nil, records) }
-        livePeers.withLockedValue { $0[name] = (live.peer, Date().addingTimeInterval(livePeerSeconds)) }
-        return (live.peer, records)
+        // The answer is kept before the question ends, so no request comes between to ask again.
+        lookups.withLockedValue { lookups in
+            if let live {
+                livePeers.withLockedValue { $0[name] = (live.peer, Date().addingTimeInterval(livePeerSeconds)) }
+            }
+            lookups[name] = nil
+        }
+        return (live?.peer, records)
     }
 
     func forgetLive(_ name: String) {
