@@ -8,7 +8,7 @@ import NIOPosix
 
 /// The node's own listener and request handling, with no tailnet: a name not live here gets the offline page. An idle connection to a dev server stays a minute, so a test the machine slows down never meets the idle limit by chance.
 final class TestNode {
-    /// One loop per core, as the node runs, so a browser connection and the node's records sit on different loops.
+    /// One loop per core, as the node runs, so a browser connection and the node's records can sit on different loops.
     private let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
     private let home: String
     let core: NodeCore
@@ -194,7 +194,7 @@ private final class DevServerConnection: ChannelInboundHandler, @unchecked Senda
             case .answer:
                 answer(context: context, after: delay)
             case let .answerBytes(count):
-                answer(context: context, after: delay, bytes: count)
+                answer(context: context, after: delay, body: String(repeating: "x", count: count))
             case .close:
                 context.close(promise: nil)
             case .hold:
@@ -208,12 +208,12 @@ private final class DevServerConnection: ChannelInboundHandler, @unchecked Senda
         }
     }
 
-    private func answer(context: ChannelHandlerContext, after delay: TimeAmount, bytes: Int = 2) {
+    private func answer(context: ChannelHandlerContext, after delay: TimeAmount, body text: String = "ok") {
         let bound = NIOLoopBound(context, eventLoop: context.eventLoop)
         context.eventLoop.scheduleTask(in: delay) {
             let later = bound.value
-            let body = later.channel.allocator.buffer(string: bytes == 2 ? "ok" : String(repeating: "x", count: bytes))
-            let headers: HTTPHeaders = ["content-length": String(bytes)]
+            let body = later.channel.allocator.buffer(string: text)
+            let headers: HTTPHeaders = ["content-length": String(text.utf8.count)]
             later.write(
                 NIOAny(HTTPServerResponsePart.head(HTTPResponseHead(version: .http1_1, status: .ok, headers: headers))),
                 promise: nil,

@@ -69,11 +69,11 @@ extension RequestHandler {
             }
             if head.method == .POST, parts.count == 3, parts[2] == "stop" {
                 let (core, port) = (core, jsonInt((json as? [String: Any])?["port"]))
-                return core.loop.submit {
+                return afterChange(context: context) {
                     if let port {
                         core.markNotLive(name, port: port, because: "its dev server stopped")
                     }
-                }.hop(to: context.eventLoop).assumeIsolated().whenSuccess {
+                } answer: {
                     self.respondJson(context: context, head: head, status: .ok, core.project(name))
                 }
             }
@@ -96,6 +96,13 @@ extension RequestHandler {
         promise.futureResult.assumeIsolated().whenSuccess { known in
             self.respond(context: context, head: head, status: known ? .ok : .forbidden, headers: [:], body: "")
         }
+    }
+
+    /// A change to the records runs on the node's loop, and the answer goes out on the connection's loop after it.
+    private func afterChange(
+        context: ChannelHandlerContext, _ change: @escaping @Sendable () -> Void, answer: @escaping () -> Void,
+    ) {
+        core.loop.submit(change).hop(to: context.eventLoop).assumeIsolated().whenSuccess { answer() }
     }
 
     /// An answer that waits on async work: the work runs in a task, and the answer goes out on the connection's loop.
@@ -180,13 +187,12 @@ extension RequestHandler {
                 lastUsed: daysAgo(0), devsiteVersion: projectVersion,
                 startCommand: startCommand,
             )
-            core.loop.submit { core.register(name, project) }.hop(to: context.eventLoop).assumeIsolated()
-                .whenSuccess {
-                    // The answer names the node's version, so `bun dev` says the node updates now (ADR 0008).
-                    let updating = core.startUpdateCheck(forProjectVersion: projectVersion)
-                    let headers: HTTPHeaders = updating ? ["devsite-update": devsiteVersion] : [:]
-                    self.respondJson(context: context, head: head, status: .ok, core.project(name), headers: headers)
-                }
+            self.afterChange(context: context) { core.register(name, project) } answer: {
+                // The answer names the node's version, so `bun dev` says the node updates now (ADR 0008).
+                let updating = core.startUpdateCheck(forProjectVersion: projectVersion)
+                let headers: HTTPHeaders = updating ? ["devsite-update": devsiteVersion] : [:]
+                self.respondJson(context: context, head: head, status: .ok, core.project(name), headers: headers)
+            }
         }
     }
 }
@@ -315,10 +321,4 @@ extension NodeCore {
         }
         return (.ok, [String: String]())
     }
-}
-
-/// A JSON integer, never a boolean, which JSONSerialization also reads as a number.
-func jsonInt(_ value: Any?) -> Int? {
-    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-    return number as? Int
 }

@@ -23,32 +23,30 @@ final class NodeCore: @unchecked Sendable {
     let env: [String: String]
     let file: String
     let machine: String
+    /// Each change is one assignment, so the other loops never read a change half made.
     var state: NodeState {
-        didSet {
-            shared.withLockedValue { $0 = state.projects }
-            retirePools()
-        }
+        didSet { publish() }
     }
 
     /// A copy of `state.projects` for the connections on the other loops.
-    private let shared = NIOLockedValueBox<[String: Project]>([:])
+    private let publishedProjects = NIOLockedValueBox<[String: Project]>([:])
     /// The connections to each live project's dev server, by its port.
     private let pools = NIOLockedValueBox<[Int: DevServerPool]>([:])
-    private let bound = NIOLockedValueBox(0)
+    private let boundPortBox = NIOLockedValueBox(0)
 
     /// The port the loopback listener binds; it differs from the port asked for only when that is 0.
     var boundPort: Int {
-        get { bound.withLockedValue { $0 } }
-        set { bound.withLockedValue { $0 = newValue } }
+        get { boundPortBox.withLockedValue { $0 } }
+        set { boundPortBox.withLockedValue { $0 = newValue } }
     }
 
     /// The projects as `loop` last left them, from any thread.
     var projects: [String: Project] {
-        shared.withLockedValue { $0 }
+        publishedProjects.withLockedValue { $0 }
     }
 
     func project(_ name: String) -> Project? {
-        shared.withLockedValue { $0[name] }
+        publishedProjects.withLockedValue { $0[name] }
     }
 
     let tailnetBox = NIOLockedValueBox<Tailnet?>(nil)
@@ -97,8 +95,7 @@ final class NodeCore: @unchecked Sendable {
         if removeUnused(&state) {
             save()
         }
-        let loaded = state.projects
-        shared.withLockedValue { $0 = loaded }
+        publish()
         saveLater.withLockedValue { save in
             save = { [weak self] in
                 guard let self else { return }
@@ -115,13 +112,15 @@ final class NodeCore: @unchecked Sendable {
 
     /// A start of a project's dev server. A port the OS gave a dead dev server can go to the next one, so the project that held it is no longer live.
     func register(_ name: String, _ project: Project) {
-        for (other, var held) in state.projects where held.port == project.port {
+        var next = state
+        for (other, var held) in next.projects where held.port == project.port {
             held.live = false
-            state.projects[other] = held
+            next.projects[other] = held
         }
-        state.projects[name] = project
+        next.projects[name] = project
+        _ = removeUnused(&next)
+        state = next
         loggedOffline.withLockedValue { _ = $0.remove(name) }
-        _ = removeUnused(&state)
         save()
     }
 
@@ -192,16 +191,23 @@ final class NodeCore: @unchecked Sendable {
                 return pool
             }
             let pool = DevServerPool(port: port, loop: loop, idleTimeout: idle)
+            // A request that read its project just before the port stopped gets a pool that takes no request.
+            guard publishedProjects.withLockedValue({ $0.values.contains { $0.live && $0.port == port } }) else {
+                pool.retire()
+                return pool
+            }
             pools[port] = pool
             return pool
         }
     }
 
-    /// A dev server that stopped, or started again on another port, leaves its pool.
-    private func retirePools() {
-        let ports = Set(state.projects.values.filter(\.live).map(\.port))
+    /// Publishes the projects to the other loops, and retires the pool of each port no live project uses: under the pools' lock both, so no request makes a pool for a port that just stopped.
+    private func publish() {
+        let current = state.projects
+        let live = Set(current.values.filter(\.live).map(\.port))
         let retired = pools.withLockedValue { pools in
-            let gone = pools.filter { !ports.contains($0.key) }
+            publishedProjects.withLockedValue { $0 = current }
+            let gone = pools.filter { !live.contains($0.key) }
             for port in gone.keys {
                 pools[port] = nil
             }
@@ -211,42 +217,12 @@ final class NodeCore: @unchecked Sendable {
             pool.retire()
         }
     }
+}
 
-    /// A request the dev server did not answer: the project stays live while its port takes a new connection, as one failed connect in a burst says nothing of the dev server (#240). The answer is whether it stays live. From any thread.
-    func stillListens(_ name: String, port: Int) -> EventLoopFuture<Bool> {
-        loop.flatSubmit { [self] in
-            guard let project = state.projects[name], project.live, project.port == port else {
-                // Stopped since the request started: not live. Started again on another port: still live there.
-                return loop.makeSucceededFuture(state.projects[name]?.live ?? false)
-            }
-            return markNotLiveIfGone(name, port: port).map { !$0 }
-        }
-    }
-
-    /// Whether the dev server on the port is gone: a connect with a short limit that is refused, as nothing holds the port. A full listen queue resets the connect, and a slow one times out: the dev server is busy, not gone (#267).
-    func isGone(_ port: Int) -> EventLoopFuture<Bool> {
-        ClientBootstrap(group: loop)
-            .connectTimeout(.milliseconds(300))
-            .connect(host: "127.0.0.1", port: port)
-            .flatMap { channel in channel.close().map { false } }
-            .recover(isRefused)
-    }
-
-    /// The answer is whether the dev server on the port was gone.
-    private func markNotLiveIfGone(_ name: String, port: Int) -> EventLoopFuture<Bool> {
-        isGone(port).assumeIsolated().map { gone in
-            if gone {
-                self.markNotLive(name, port: port, because: "nothing listens on port \(port)")
-            }
-            return gone
-        }.nonisolated()
-    }
-
-    /// A live project whose dev server is gone is no longer live.
-    func checkLive(_ name: String) -> EventLoopFuture<Void> {
-        guard let project = state.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
-        return markNotLiveIfGone(name, port: project.port).map { _ in }
-    }
+/// A JSON integer, never a boolean, which JSONSerialization also reads as a number.
+func jsonInt(_ value: Any?) -> Int? {
+    guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+    return number as? Int
 }
 
 /// The listener on 127.0.0.1, until the process ends.
@@ -391,3 +367,19 @@ private let signalSources = NIOLockedValueBox<[DispatchSourceSignal]>([])
 
 /// A second signal while the node stops does nothing.
 private let stopping = NIOLockedValueBox(false)
+
+/// Release versions as semantic-release writes them: major.minor.patch.
+public func isOlder(_ first: String, _ second: String) -> Bool {
+    func parts(_ version: String) -> [Int] {
+        version.split(omittingEmptySubsequences: false) { $0 == "." || $0 == "-" }.prefix(3)
+            .map { Int($0.prefix { $0.isNumber }) ?? 0 }
+    }
+    let (x, y) = (parts(first), parts(second))
+    for i in 0 ..< 3 {
+        let diff = (i < x.count ? x[i] : 0) - (i < y.count ? y[i] : 0)
+        if diff != 0 {
+            return diff < 0
+        }
+    }
+    return false
+}

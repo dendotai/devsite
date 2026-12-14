@@ -47,7 +47,8 @@ final class DevServerPool: @unchecked Sendable {
     /// An idle connection, or a new one within the cap; past the cap, the ticket waits with no time limit. fresh: a new connection only, for a request sent again.
     func acquire(_ ticket: PoolTicket, fresh: Bool) -> EventLoopFuture<Channel> {
         let promise = loop.makePromise(of: Channel.self)
-        loop.execute {
+        // At once on the pool's loop, so a cancel from that loop never comes before it.
+        onLoop {
             ticket.promise = promise
             ticket.fresh = fresh
             // A request on another loop can read its project just before the port is retired.
@@ -56,6 +57,14 @@ final class DevServerPool: @unchecked Sendable {
             self.serve()
         }
         return promise.futureResult
+    }
+
+    private func onLoop(_ body: @escaping @Sendable () -> Void) {
+        if loop.inEventLoop {
+            body()
+        } else {
+            loop.execute(body)
+        }
     }
 
     /// A request whose browser left gives up its place; a connection it already holds goes back through its exchange.
@@ -80,6 +89,7 @@ final class DevServerPool: @unchecked Sendable {
 
     /// The port no live project uses any more: idle connections close now, busy ones once their answer ends.
     func retire() {
+        guard loop.inEventLoop else { return loop.execute { self.retire() } }
         retired = true
         for (channel, timer) in idle {
             timer.cancel()
@@ -172,12 +182,4 @@ final class DevServerPool: @unchecked Sendable {
         }
         serve()
     }
-}
-
-/// Whether a connect failed because nothing listens on the port. A connect by host name wraps the socket's error in a `NIOConnectionError`.
-func isRefused(_ error: Error) -> Bool {
-    if let failure = error as? NIOConnectionError {
-        return failure.connectionErrors.contains { isRefused($0.error) }
-    }
-    return (error as? IOError)?.errnoCode == ECONNREFUSED
 }
