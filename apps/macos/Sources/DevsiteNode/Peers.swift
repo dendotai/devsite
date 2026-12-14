@@ -79,44 +79,80 @@ private func errorCode(_ error: Error) -> String {
     }
 }
 
-/// The machine where a name is live, if any, and each other machine's record of the name.
-typealias LiveLookup = (live: Peer?, records: [PeerRecord])
+/// The machine where a name is live, if any, and each other machine's record of the name; why: for each other machine with no live record, why not, for the log line of an offline page.
+struct LiveLookup {
+    var live: Peer?
+    var records: [PeerRecord] = []
+    var why: [String] = []
+}
+
+/// What a question for a name found on the other machines, as `LiveLookup`, with the live machine's record.
+struct LiveAnswers {
+    var live: PeerRecord?
+    var records: [PeerRecord] = []
+    var why: [String] = []
+}
+
+extension PeerAnswer {
+    /// Why a machine's answer holds no record of the name, after the machine's name in a log line.
+    func missed(_ name: String) -> String {
+        switch self {
+        case .answer: "does not know \(name)"
+        case .otherProtocol: "runs another version of devsite"
+        case .notANode: "has no devsite node at its port"
+        case .refused: "refused the call"
+        case .timeout: "did not answer in time"
+        case .denied: "refused this machine's call"
+        }
+    }
+}
 
 extension NodeCore {
     var tailnet: Tailnet? {
         tailnetBox.withLockedValue { $0 }
     }
 
+    /// One machine's record of a name, or why it has none.
+    private func ask(_ peer: Peer, for name: String) async -> (record: PeerRecord?, why: String?) {
+        var answer = await caller.ask(peer, "/projects/\(name)")
+        // A call refused or dropped at once, as in a page's burst, is asked once more, all its ports again; a machine that sleeps times out, and is not.
+        switch answer {
+        case .refused, .notANode(http: false):
+            answer = await caller.ask(peer, "/projects/\(name)")
+        default:
+            break
+        }
+        guard let project = PeerProject(json: answer.json)
+        else { return (nil, "\(peer.machine) \(answer.missed(name))") }
+        let record = PeerRecord(peer: peer, project: project)
+        return (record, project.live ? nil : "\(peer.machine) does not have \(name) live")
+    }
+
     /// Each other machine's record of a name, until one says it is live: the relay needs no more, and a machine that sleeps costs no wait then.
-    func askPeersUntilLive(_ name: String, _ peers: [Peer]) async -> (live: PeerRecord?, records: [PeerRecord]) {
-        guard !peers.isEmpty else { return (nil, []) }
-        let caller = caller
+    func askPeersUntilLive(_ name: String, _ peers: [Peer]) async -> LiveAnswers {
+        guard !peers.isEmpty else { return LiveAnswers(why: ["this machine knows no other machine"]) }
         return await withCheckedContinuation { continuation in
-            let tally = NIOLockedValueBox((left: peers.count, records: [PeerRecord](), done: false))
+            let tally = NIOLockedValueBox((left: peers.count, found: LiveAnswers(), done: false))
             for peer in peers {
                 Task {
-                    var answer = await caller.ask(peer, "/projects/\(name)")
-                    // A call refused or dropped at once, as in a page's burst, is asked once more, all its ports again; a machine that sleeps times out, and is not.
-                    switch answer {
-                    case .refused, .notANode(http: false):
-                        answer = await caller.ask(peer, "/projects/\(name)")
-                    default:
-                        break
-                    }
-                    let record = PeerProject(json: answer.json).map { PeerRecord(peer: peer, project: $0) }
-                    let result: (PeerRecord?, [PeerRecord])? = tally.withLockedValue { tally in
+                    let (record, why) = await self.ask(peer, for: name)
+                    let result: LiveAnswers? = tally.withLockedValue { tally in
                         if let record {
-                            tally.records.append(record)
+                            tally.found.records.append(record)
+                        }
+                        if let why {
+                            tally.found.why.append(why)
                         }
                         tally.left -= 1
                         guard !tally.done else { return nil }
                         if let record, record.project.live {
                             tally.done = true
-                            return (record, tally.records)
+                            tally.found.live = record
+                            return tally.found
                         }
                         guard tally.left == 0 else { return nil }
                         tally.done = true
-                        return (nil, tally.records)
+                        return tally.found
                     }
                     if let result {
                         continuation.resume(returning: result)
@@ -129,7 +165,7 @@ extension NodeCore {
     /// The machine a request for a name not live here goes to; the peer list is the last refresh's, as this runs for each request of a page. The requests of a page's burst share one question, as hundreds of calls at once fail (#267).
     func findLive(_ name: String) async -> LiveLookup {
         if let kept = livePeers.withLockedValue({ $0[name] }), kept.until > Date() {
-            return (kept.peer, [])
+            return LiveLookup(live: kept.peer)
         }
         let lookup = lookups.withLockedValue { lookups in
             if let asking = lookups[name] {
@@ -143,16 +179,16 @@ extension NodeCore {
     }
 
     private func askOnce(_ name: String) async -> LiveLookup {
-        let (live, records) = await askPeersUntilLive(name, tailnet?.peers ?? [])
+        let found = await askPeersUntilLive(name, tailnet?.peers ?? [])
         // The answer is kept before the question ends, so no request comes between to ask again.
         lookups.withLockedValue { lookups in
-            if let live {
+            if let live = found.live {
                 livePeers.withLockedValue { $0[name] = (live.peer, Date().addingTimeInterval(livePeerSeconds)) }
                 loggedOffline.withLockedValue { _ = $0.remove(name) }
             }
             lookups[name] = nil
         }
-        return (live?.peer, records)
+        return LiveLookup(live: found.live?.peer, records: found.records, why: found.why)
     }
 
     func forgetLive(_ name: String) {

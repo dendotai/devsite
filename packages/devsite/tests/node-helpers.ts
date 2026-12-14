@@ -2,7 +2,7 @@
 import { afterEach } from "bun:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { createServer, request, type Server } from "node:http";
+import { type Agent, createServer, request, type Server } from "node:http";
 import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +33,8 @@ export type TestNode = {
   // Ends the node with no word to the other nodes, as a crash does.
   kill: () => void;
   resume: () => void;
+  // What the node wrote to stderr so far: the lines `node.log` gets.
+  log: () => string;
 };
 
 const children: ChildProcess[] = [];
@@ -102,9 +104,14 @@ export async function startTestNode(
       ...(peerPort === undefined ? {} : { DEVSITE_PEER_PORT: String(peerPort) }),
       ...env,
     },
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
   children.push(child);
+  let log = "";
+  child.stderr?.on("data", (d) => {
+    log += d;
+    process.stderr.write(d);
+  });
   const port = await new Promise<number>((resolve, reject) => {
     let out = "";
     child.stdout?.on("data", (d) => {
@@ -123,6 +130,7 @@ export async function startTestNode(
     pause: () => child.kill("SIGSTOP"),
     kill: () => child.kill("SIGKILL"),
     resume: () => child.kill("SIGCONT"),
+    log: () => log,
   };
   return node;
 }
@@ -153,12 +161,12 @@ export async function startDevServer(name = "web") {
   };
 }
 
-// A request to the node as Caddy sends it: the visited host in the Host header.
+// A request to the node as Caddy sends it: the visited host in the Host header. agent: Caddy's pool of kept connections, for a burst larger than the node's listen queue.
 export function viaNode(
   node: TestNode,
   host: string,
   path = "/",
-  send: { method?: string; headers?: Record<string, string>; body?: string } = {},
+  send: { method?: string; headers?: Record<string, string>; body?: string; agent?: Agent } = {},
 ): Promise<{ status: number; body: string; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -168,6 +176,7 @@ export function viaNode(
         path,
         method: send.method,
         headers: { ...send.headers, host },
+        agent: send.agent,
       },
       (res) => {
         let body = "";

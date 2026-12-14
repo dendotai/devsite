@@ -208,14 +208,16 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
     func respondOffline(
         context: ChannelHandlerContext, head: HTTPRequestHead, name: String, others: [PeerRecord],
+        why: [String],
     ) {
         let host = head.headers.first(name: "host") ?? ""
         let (offline, page) = core.offlineResponse(host: host, name: name, others: others)
         // A name that went live while its question waited keeps no mark, so its next offline page is logged.
         let liveHere = core.state.projects[name]?.live ?? false
         if !liveHere, core.loggedOffline.withLockedValue({ $0.insert(name).inserted }) {
+            let reasons = why.isEmpty ? "" : " (\(why.joined(separator: "; ")))"
             logError(
-                "\(offline.status.code) offline page for \(head.uri) at \(host); "
+                "\(offline.status.code) offline page for \(head.uri) at \(host)\(reasons); "
                     + "the next ones are not logged until \(name) is live",
             )
         }
@@ -255,7 +257,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
                     if listens {
                         self.respondDropped(context: context, head: head, port: port)
                     } else {
-                        self.respondOffline(context: context, head: head, name: name, others: [])
+                        self.respondOffline(context: context, head: head, name: name, others: [], why: [])
                     }
                 }
             case .broken:

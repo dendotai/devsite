@@ -3,6 +3,7 @@
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-atomics" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-collections" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-nio" },
+  { "file": "apps/macos/Package.resolved", "depName": "apple/swift-nio-http2" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-nio-transport-services" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-system" },
   { "file": "apps/macos/Package.resolved", "depName": "sparkle-project/Sparkle" },

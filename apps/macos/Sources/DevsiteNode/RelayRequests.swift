@@ -6,7 +6,7 @@ extension RequestHandler {
     /// A name not live here: a relayed request is served from this machine's projects only; any other goes to the machine where the name is live, found before the request's body is read.
     func relay(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
         if head.headers.contains(name: relayedHeader) {
-            return respondOffline(context: context, head: head, name: name, others: [])
+            return respondOffline(context: context, head: head, name: name, others: [], why: [])
         }
         mode = .finding([])
         let core = core
@@ -15,7 +15,9 @@ extension RequestHandler {
         promise.futureResult.assumeIsolated().whenSuccess { found in
             guard context.channel.isActive else { return }
             guard let peer = found.live else {
-                return self.respondOffline(context: context, head: head, name: name, others: found.records)
+                return self.respondOffline(
+                    context: context, head: head, name: name, others: found.records, why: found.why,
+                )
             }
             self.relay(context: context, head: head, name: name, to: peer)
         }
@@ -28,7 +30,7 @@ extension RequestHandler {
             core: core, request: head, downstream: context, extraHeaders: [relayedHeader: "1"],
         ) {
             let promise = core.loop.makePromise(of: Channel.self)
-            promise.completeWithTask { try await relay.open(to: peer, host: host, http: true).get() }
+            promise.completeWithTask { try await relay.openStream(to: peer, host: host).get() }
             return promise.futureResult
         } onOutcome: { [weak self] outcome in
             guard let self else { return }
@@ -49,7 +51,6 @@ extension RequestHandler {
         }
         relay.track(exchange, ip: peer.ip)
         exchange.onSettled = { relay.settled(exchange, ip: peer.ip) }
-        exchange.reuse = { relay.keep($0, peer: peer, host: host) }
         let held = if case let .finding(held) = mode {
             held
         } else {
@@ -76,7 +77,7 @@ extension RequestHandler {
         let promise = core.loop.makePromise(of: Result<(Channel, Peer), RelayFailure>?.self)
         promise.completeWithTask {
             guard let peer = await core.findLive(name).live else { return nil }
-            return await core.relay.open(to: peer, host: host, http: false).map { ($0, peer) }.mapError { failure in
+            return await core.relay.openTunnel(to: peer, host: host).map { ($0, peer) }.mapError { failure in
                 // A browser shows no text for a refused WebSocket, so the reason goes to the log.
                 logError(core.relay.explain(failure, host: host, peer: peer).trimmingCharacters(in: .newlines))
                 return failure
