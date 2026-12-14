@@ -58,6 +58,8 @@ final class TestNode {
 /// What the stand-in dev server does with one request.
 enum Reply: Sendable {
     case answer
+    /// A `200` whose body is this many bytes, as a large module of a page.
+    case answerBytes(Int)
     /// The connection closes with no answer, as a dev server that drops it.
     case close
     /// The answer waits for `release()`.
@@ -191,6 +193,8 @@ private final class DevServerConnection: ChannelInboundHandler, @unchecked Senda
             switch reply(nth, head.method.rawValue) {
             case .answer:
                 answer(context: context, after: delay)
+            case let .answerBytes(count):
+                answer(context: context, after: delay, bytes: count)
             case .close:
                 context.close(promise: nil)
             case .hold:
@@ -204,12 +208,12 @@ private final class DevServerConnection: ChannelInboundHandler, @unchecked Senda
         }
     }
 
-    private func answer(context: ChannelHandlerContext, after delay: TimeAmount) {
+    private func answer(context: ChannelHandlerContext, after delay: TimeAmount, bytes: Int = 2) {
         let bound = NIOLoopBound(context, eventLoop: context.eventLoop)
         context.eventLoop.scheduleTask(in: delay) {
             let later = bound.value
-            let body = later.channel.allocator.buffer(string: "ok")
-            let headers: HTTPHeaders = ["content-length": "2"]
+            let body = later.channel.allocator.buffer(string: bytes == 2 ? "ok" : String(repeating: "x", count: bytes))
+            let headers: HTTPHeaders = ["content-length": String(bytes)]
             later.write(
                 NIOAny(HTTPServerResponsePart.head(HTTPResponseHead(version: .http1_1, status: .ok, headers: headers))),
                 promise: nil,

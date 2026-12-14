@@ -266,6 +266,15 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
         context?.read()
     }
 
+    /// A read held for a slow browser goes on as the connection is kept for the next request, or that request's answer is never read. The browser's writes run on its own loop, behind the answer's parts, so the read is often held when the answer ends.
+    func removeHandler(context: ChannelHandlerContext, removalToken: ChannelHandlerContext.RemovalToken) {
+        if readPending {
+            readPending = false
+            context.read()
+        }
+        context.leavePipeline(removalToken: removalToken)
+    }
+
     func channelWritabilityChanged(context: ChannelHandlerContext) {
         if context.channel.isWritable {
             let target = exchange

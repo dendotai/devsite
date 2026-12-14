@@ -50,6 +50,8 @@ final class DevServerPool: @unchecked Sendable {
         loop.execute {
             ticket.promise = promise
             ticket.fresh = fresh
+            // A request on another loop can read its project just before the port is retired.
+            guard !self.retired else { return self.fail(ticket, ChannelError.ioOnClosedChannel) }
             self.waiting.append(ticket)
             self.serve()
         }

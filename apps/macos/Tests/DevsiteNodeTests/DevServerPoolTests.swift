@@ -38,6 +38,33 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     #expect(counts.opened <= maxDevServerConnections)
 }
 
+@Test func `a burst of 700 requests with a 2 MB answer every 50th passes, on connections reused after a large answer`(
+) async throws {
+    let node = try TestNode()
+    let served = NIOLockedValueBox(0)
+    // The stand-in never closes an idle connection, so an answer the node stops reading never comes.
+    let vite = try DevServer { _, _ in
+        served.withLockedValue { $0 += 1
+            return $0
+        } % 50 == 0 ? .answerBytes(2 << 20) : .answer
+    }
+    defer { node.stop(); vite.stop() }
+    try node.register("web", port: vite.port)
+    let nodePort = node.port
+    // A lost read shows in some bursts only, as it needs a browser that takes bytes slower than the answer comes.
+    for _ in 0 ..< 5 {
+        let statuses = NIOLockedValueBox<[Int]?>(nil)
+        Task {
+            let answered = await (try? burst(700, to: nodePort, host: "web.localhost")) ?? []
+            statuses.withLockedValue { $0 = answered }
+        }
+        try #require(await eventually(within: 30) { statuses.withLockedValue { $0 } != nil })
+        let answered = statuses.withLockedValue { $0 } ?? []
+        #expect(answered.count == 700)
+        #expect(answered.allSatisfy { $0 == 200 })
+    }
+}
+
 @Test func `a project answers while every connection to another project's dev server is busy`() async throws {
     let node = try TestNode()
     let slow = try DevServer { _, _ in .hold }
