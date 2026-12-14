@@ -53,7 +53,7 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
     }
 
     private func answer(context: ChannelHandlerContext, head: HTTPRequestHead, body: Data) {
-        let from = (context.channel.remoteAddress?.ipAddress ?? "").replacing(/^::ffff:/, with: "")
+        let from = peerAddress(context.channel.remoteAddress?.ipAddress ?? "")
         let node = core
         let promise = context.eventLoop.makePromise(of: PeerReply.self)
         let steps = SlowAnswerLog()
@@ -211,4 +211,9 @@ final class SlowAnswerLog: Sendable {
         }
         logError(String(format: "%@ took %.2f s: ", what, total) + parts.joined(separator: ", "))
     }
+}
+
+/// An IPv4 caller's address on a dual-stack socket, without its `::ffff:` prefix.
+func peerAddress(_ address: String) -> String {
+    address.hasPrefix("::ffff:") ? String(address.dropFirst(7)) : address
 }

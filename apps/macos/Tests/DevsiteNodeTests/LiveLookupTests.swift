@@ -12,13 +12,16 @@ private final class PeerNode: @unchecked Sendable {
     private let channel: Channel
     let port: Int
     let questions = NIOLockedValueBox(0)
+    let connections = NIOLockedValueBox(0)
 
     init(delay: TimeAmount = .zero, dropFirst: Int = 0) throws {
         let counting = questions
+        let accepted = connections
         channel = try ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
-                channel.pipeline.configureHTTPServerPipeline(withErrorHandling: false).flatMap {
+                accepted.withLockedValue { $0 += 1 }
+                return channel.pipeline.configureHTTPServerPipeline(withErrorHandling: false).flatMap {
                     channel.pipeline.addHandler(PeerAnswers(delay: delay, dropFirst: dropFirst, questions: counting))
                 }
             }
@@ -106,5 +109,16 @@ private func nodeWith(_ peer: PeerNode) throws -> TestNode {
         #expect(await node.core.findLive("web").live == other)
         let asked = peer.questions.withLockedValue { $0 }
         #expect(asked == 2)
+    }
+
+    @Test func `a second question to the other machine goes on the connection the first one opened`() async throws {
+        let peer = try PeerNode()
+        let node = try nodeWith(peer)
+        defer { node.stop() }
+        #expect(await node.core.findLive("web").live == other)
+        node.core.forgetLive("web")
+        #expect(await node.core.findLive("web").live == other)
+        #expect(peer.questions.withLockedValue { $0 } == 2)
+        #expect(peer.connections.withLockedValue { $0 } == 1)
     }
 }

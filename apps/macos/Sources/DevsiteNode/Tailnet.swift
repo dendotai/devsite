@@ -6,8 +6,8 @@ import NIOConcurrencyHelpers
 public let peerProtocol = 1
 let protocolHeader = "devsite-protocol"
 
-/// A machine that is asleep or off drops the packets, so a call waits this long for no answer.
-let peerSeconds = 1.5
+/// A machine that is asleep or off drops the packets, so a call waits this long for no answer. During a page's burst on the other machine, over a tailnet path through a Tailscale relay server, the slowest answer took 1.56 s, and a lost SYN adds 1 s (#271).
+let peerSeconds = 2.5
 private let tailscaleSeconds = 3.0
 private let tailscaleAppCli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
@@ -105,13 +105,67 @@ func whois(_ ip: String, env: [String: String]) async -> (user: Int, ips: [Strin
 }
 
 private func runWhois(_ ip: String, env: [String: String]) async -> (user: Int, ips: [String])? {
-    guard let out = await tailscale(["whois", "--json", ip], env: env),
+    let asked = await localApiWhois(ip, env: env)
+    guard let out = asked != nil ? asked : await tailscale(["whois", "--json", ip], env: env),
           let answer = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any],
           let user = jsonInt((answer["UserProfile"] as? [String: Any])?["ID"])
     else { return nil }
     let addresses = ((answer["Node"] as? [String: Any])?["Addresses"] as? [Any]) ?? []
     let deviceIps = addresses.compactMap { ($0 as? String)?.replacing(/\/\d+$/, with: "") }
     return (user, deviceIps)
+}
+
+/// Tailscale's LocalAPI on this Mac: a localhost port and the token it asks for.
+private struct LocalApi: Sendable {
+    let port: Int
+    let token: String
+}
+
+private let localApiKept = NIOLockedValueBox<LocalApi?>(nil)
+
+/// The answer of `tailscale whois --json`, from the LocalAPI the CLI itself calls: 2–4 ms, where a run of the CLI took 60 ms and once 1.24 s during a page's burst (#271). nil when this Tailscale publishes no LocalAPI port or a test stands in for the CLI, which then answers.
+private func localApiWhois(_ ip: String, env: [String: String]) async -> String? {
+    guard env["DEVSITE_TAILSCALE"]?.isEmpty ?? true else { return nil }
+    for fresh in [false, true] {
+        let kept = localApiKept.withLockedValue { $0 }
+        guard let api = fresh || kept == nil ? await findLocalApi(env: env) : kept else { return nil }
+        localApiKept.withLockedValue { $0 = api }
+        guard let url = URL(string: "http://127.0.0.1:\(api.port)/localapi/v0/whois?addr=\(addressOf(ip, 1))")
+        else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: tailscaleSeconds)
+        request.setValue(
+            "Basic " + Data(":\(api.token)".utf8).base64EncodedString(),
+            forHTTPHeaderField: "authorization",
+        )
+        request.setValue("localapi", forHTTPHeaderField: "sec-tailscale")
+        // A new Tailscale start gives a new port and token: a failed call looks them up once more.
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200
+        else { continue }
+        return String(bytes: data, encoding: .utf8)
+    }
+    return nil
+}
+
+/// The LocalAPI's port and token where Tailscale's CLI finds them (safesocket_darwin.go): the standalone app links /Library/Tailscale/ipnport to the port beside a `sameuserproof-<port>` token file the admin group reads; the App Store app's extension holds open a `sameuserproof-<port>-<token>` file, which `lsof` names.
+private func findLocalApi(env: [String: String]) async -> LocalApi? {
+    let dir = "/Library/Tailscale"
+    if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: "\(dir)/ipnport"),
+       let port = Int(target),
+       let token = try? String(contentsOfFile: "\(dir)/sameuserproof-\(port)", encoding: .utf8)
+           .trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty
+    {
+        return LocalApi(port: port, token: token)
+    }
+    let args = ["-n", "-a", "-u\(getuid())", "-c", "IPNExtension", "-F"]
+    guard let out = await run("/usr/sbin/lsof", args, env: env, seconds: tailscaleSeconds) else { return nil }
+    for line in out.split(separator: "\n") where line.hasPrefix("n") {
+        let parts = (String(line) as NSString).lastPathComponent.split(separator: "-")
+        if parts.count == 3, parts[0] == "sameuserproof", let port = Int(parts[1]) {
+            return LocalApi(port: port, token: String(parts[2]))
+        }
+    }
+    return nil
 }
 
 /// Whether the device at a Tailscale IP is up: `tailscale ping` sends a disco ping, which passes through neither device's firewall nor Tailscale's access rules, so a device whose node no call reaches still answers (#126). A machine that sleeps or is off gives no pong.

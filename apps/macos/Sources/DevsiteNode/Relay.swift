@@ -10,6 +10,7 @@ import Security
 /// The receiving node serves a request with this header from its own projects only, so two nodes never pass one request back and forth.
 public let relayedHeader = "devsite-relayed"
 
+/// This machine's own Caddy answers in 3–12 ms; the limit only ends the wait on a hung Caddy.
 private let adminSeconds = 2.0
 /// The limit holds for the whole call, not for each packet.
 private let adminSession = {
@@ -18,8 +19,8 @@ private let adminSession = {
     return URLSession(configuration: config)
 }()
 
-/// A machine that sleeps or left the tailnet drops the packets, so a relay whose TLS handshake does not end in this time gives up. The answer has no limit: a dev server can take long to build a page.
-private let connectMilliseconds: Int64 = 1500
+/// A machine that sleeps or left the tailnet drops the packets, so a relay whose TLS handshake does not end in this time gives up. The answer has no limit: a dev server can take long to build a page. The connect, TLS, and the first SETTINGS frame take 3 round trips, about 0.6 s when Tailscale carries the path through a relay server, and a lost SYN adds 1 s (#271).
+private let connectMilliseconds: Int64 = 2500
 
 /// noRoot: the node cannot read this machine's CA root. root: another CA root signed the certificate. tls: the handshake failed for another reason (a name the certificate does not hold, an alert from that Caddy). unreachable: no answer. gone: that machine closed its heartbeat connection while the request waited.
 enum RelayFailure: Error {
@@ -28,10 +29,6 @@ enum RelayFailure: Error {
     case tls(String)
     case unreachable
     case gone
-}
-
-private func hostname(of host: String) -> String {
-    host.replacing(/:\d+$/, with: "")
 }
 
 /// The DER bytes of a PEM certificate.

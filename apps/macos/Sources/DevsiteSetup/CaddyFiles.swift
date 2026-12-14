@@ -94,7 +94,7 @@ func renderNodeRoute(page: String?) throws(StopError) -> String {
         "\t\ton_demand",
         "\t}",
     ]
-    let lines = try head + guardLines(matcher: "outside") + toMainLines() + toNodeLines()
+    let lines = try head + guardLines(matcher: "outside") + toMainLines() + relayedEncodeLines() + toNodeLines()
         + errorLines(down: downLines(page: page)) + ["}", ""]
     return lines.joined(separator: "\n")
 }
@@ -142,6 +142,14 @@ private func toMainLines() -> [String] {
         "\t\t\ttls_timeout 1500ms",
         "\t\t}",
         "\t}",
+    ]
+}
+
+/// An answer this Caddy sends to another machine's relay crosses the tailnet, where a page's JavaScript compressed is about 4 times smaller; one a browser on this machine asks for stays as it is, as compressing it costs CPU and saves no time (#271).
+private func relayedEncodeLines() -> [String] {
+    [
+        "\t@relayed header \(relayedHeader) *",
+        "\tencode @relayed zstd gzip",
     ]
 }
 
