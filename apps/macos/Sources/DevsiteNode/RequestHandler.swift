@@ -211,7 +211,12 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     ) {
         let host = head.headers.first(name: "host") ?? ""
         let (offline, page) = core.offlineResponse(host: host, name: name, others: others)
-        logError("\(offline.status.code) offline page for \(head.uri) at \(host)")
+        if core.loggedOffline.withLockedValue({ $0.insert(name).inserted }) {
+            logError(
+                "\(offline.status.code) offline page for \(head.uri) at \(host); "
+                    + "the next ones are not logged until \(name) is live",
+            )
+        }
         respond(context: context, head: head, status: offline.status, headers: offline.headers, body: page)
     }
 

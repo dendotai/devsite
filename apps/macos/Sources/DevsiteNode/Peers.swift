@@ -142,6 +142,7 @@ extension NodeCore {
         lookups.withLockedValue { lookups in
             if let live {
                 livePeers.withLockedValue { $0[name] = (live.peer, Date().addingTimeInterval(livePeerSeconds)) }
+                loggedOffline.withLockedValue { _ = $0.remove(name) }
             }
             lookups[name] = nil
         }

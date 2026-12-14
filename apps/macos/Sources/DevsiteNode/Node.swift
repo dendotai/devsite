@@ -37,6 +37,8 @@ final class NodeCore: @unchecked Sendable {
     let mainMachine: MainMachine
     let relay: Relay
     let livePeers = NIOLockedValueBox<[String: (peer: Peer, until: Date)]>([:])
+    /// The names whose offline page went to the log since each was last live, as an open page of a stopped dev server asks again every second.
+    let loggedOffline = NIOLockedValueBox<Set<String>>([])
     /// The question to the other machines in flight for each name, which every request for the name waits on.
     let lookups = NIOLockedValueBox<[String: Task<(live: Peer?, records: [PeerRecord]), Never>]>([:])
     /// The listener for other machines on each Tailscale IP, at the peer port or a fallback port.
@@ -96,6 +98,7 @@ final class NodeCore: @unchecked Sendable {
             state.projects[other] = held
         }
         state.projects[name] = project
+        loggedOffline.withLockedValue { _ = $0.remove(name) }
         _ = removeUnused(&state)
         save()
     }
