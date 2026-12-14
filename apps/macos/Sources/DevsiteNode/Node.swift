@@ -144,7 +144,7 @@ final class NodeCore: @unchecked Sendable {
 
     /// The node has no list of the other machines while Tailscale is not running, and a .localhost name never goes to another machine.
     func noList(host: String) -> Bool {
-        tailnet == nil && host.lowercased().wholeMatch(of: /.*\.internal(:\d+)?/) != nil
+        tailnet == nil && hostname(of: host.lowercased()).hasSuffix(".internal")
     }
 
     func offlineResponse(host: String, name: String, others: [PeerRecord]) -> (HTTPResponseHead, String) {

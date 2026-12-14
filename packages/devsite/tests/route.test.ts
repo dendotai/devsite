@@ -80,7 +80,7 @@ const server = (c: Config) =>
 test("one route takes every .internal and .localhost name, and guards it before it proxies to the node", () => {
   const route = server(adapt(PAGE)).routes[0];
   expect(route?.match).toEqual([{ host: ["*.internal", "*.localhost"] }]);
-  const [guard, toMain, proxy] = route?.handle[0]?.routes ?? [];
+  const [, guard, toMain, proxy] = route?.handle[0]?.routes ?? [];
   expect(guard).toEqual({
     match: [{ not: [{ remote_ip: { ranges: ["127.0.0.1", "::1", "100.64.0.0/10"] } }] }],
     handle: [{ handler: "static_response", abort: true }],
@@ -91,13 +91,26 @@ test("one route takes every .internal and .localhost name, and guards it before 
   ]);
 });
 
+test("Caddy compresses only an answer another machine's node relays, which crosses the tailnet", () => {
+  const routes = server(adapt(PAGE)).routes[0]?.handle[0]?.routes ?? [];
+  const encoding = routes.filter((route) =>
+    route.handle?.some((handler) => handler.handler === "encode"),
+  );
+  expect(encoding).toHaveLength(1);
+  expect(encoding[0]?.match).toEqual([{ header: { "Devsite-Relayed": ["*"] } }]);
+  expect(encoding[0]?.handle[0]).toMatchObject({
+    handler: "encode",
+    encodings: { zstd: {}, gzip: {} },
+  });
+});
+
 test("Caddy holds at most 100 connections to the node, under its listen queue", () => {
-  const proxy = server(adapt(PAGE)).routes[0]?.handle[0]?.routes[2]?.handle[0];
+  const proxy = server(adapt(PAGE)).routes[0]?.handle[0]?.routes[3]?.handle[0];
   expect(proxy?.transport).toEqual({ protocol: "http", max_conns_per_host: 100 });
 });
 
 test("every answer but a WebSocket's 101 tells the browser not to use HTTP/3", () => {
-  const proxy = server(adapt(PAGE)).routes[0]?.handle[0]?.routes[2]?.handle[0];
+  const proxy = server(adapt(PAGE)).routes[0]?.handle[0]?.routes[3]?.handle[0];
   expect(proxy?.handle_response).toEqual([
     {
       match: { status_code: [2, 3, 4, 5] },

@@ -393,7 +393,7 @@ test("an answer that takes 12 s comes through, also on a connection that an earl
   expect(await viaNode(here, "web.internal", "/slow")).toMatchObject({ status: 200, body: "slow" });
 }, 30_000);
 
-test("the other machine's Caddy accepts the connection and then says nothing: the answer names that machine after 1.5 s @devsite-node", async () => {
+test("the other machine's Caddy accepts the connection and then says nothing: the answer names that machine after 2.5 s @devsite-node", async () => {
   const caddyPort = await freePort();
   const env = { DEVSITE_PEER_CADDY_PORT: String(caddyPort) };
   const { here, there } = await twoMachines({
