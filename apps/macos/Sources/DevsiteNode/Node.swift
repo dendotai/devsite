@@ -37,6 +37,10 @@ final class NodeCore: @unchecked Sendable {
     let mainMachine: MainMachine
     let relay: Relay
     let livePeers = NIOLockedValueBox<[String: (peer: Peer, until: Date)]>([:])
+    /// The names whose offline page went to the log since each was last live, as an open page of a stopped dev server asks again every second.
+    let loggedOffline = NIOLockedValueBox<Set<String>>([])
+    /// The question to the other machines in flight for each name, which every request for the name waits on.
+    let lookups = NIOLockedValueBox<[String: Task<LiveLookup, Never>]>([:])
     /// The listener for other machines on each Tailscale IP, at the peer port or a fallback port.
     let listeners = NIOLockedValueBox<[String: PeerListener]>([:])
     /// A bind that fails is logged once per IP, as each refresh tries it again; the code stays for `GET /status`.
@@ -94,13 +98,15 @@ final class NodeCore: @unchecked Sendable {
             state.projects[other] = held
         }
         state.projects[name] = project
+        loggedOffline.withLockedValue { _ = $0.remove(name) }
         _ = removeUnused(&state)
         save()
     }
 
     /// A dev server that stopped with no stop request (Ctrl-C, a crash) is found here, at the first request that cannot reach it.
-    func markNotLive(_ name: String, port: Int) {
+    func markNotLive(_ name: String, port: Int, because reason: String) {
         guard var project = state.projects[name], project.live, project.port == port else { return }
+        logError("\(name) is not live: \(reason)")
         project.live = false
         state.projects[name] = project
         save()
@@ -182,32 +188,41 @@ final class NodeCore: @unchecked Sendable {
             // Stopped since the request started: not live. Started again on another port: still live there.
             return loop.makeSucceededFuture(state.projects[name]?.live ?? false)
         }
-        return probe(port).assumeIsolated().map { listens in
-            if !listens {
-                self.markNotLive(name, port: port)
-            }
-            return listens
-        }.nonisolated()
+        return markNotLiveIfGone(name, port: port).map { !$0 }
     }
 
-    /// Whether a dev server listens on the port: a connect with a short limit.
-    func probe(_ port: Int) -> EventLoopFuture<Bool> {
+    /// Whether the dev server on the port is gone: a connect with a short limit that is refused, as nothing holds the port. A full listen queue resets the connect, and a slow one times out: the dev server is busy, not gone (#267).
+    func isGone(_ port: Int) -> EventLoopFuture<Bool> {
         ClientBootstrap(group: loop)
             .connectTimeout(.milliseconds(300))
             .connect(host: "127.0.0.1", port: port)
-            .flatMap { channel in channel.close().map { true } }
-            .recover { _ in false }
+            .flatMap { channel in channel.close().map { false } }
+            .recover(isRefused)
     }
 
-    /// A live project whose dev server does not answer is no longer live.
-    func checkLive(_ name: String) -> EventLoopFuture<Void> {
-        guard let project = state.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
-        return probe(project.port).assumeIsolated().map { answers in
-            if !answers {
-                self.markNotLive(name, port: project.port)
+    /// The answer is whether the dev server on the port was gone.
+    private func markNotLiveIfGone(_ name: String, port: Int) -> EventLoopFuture<Bool> {
+        isGone(port).assumeIsolated().map { gone in
+            if gone {
+                self.markNotLive(name, port: port, because: "nothing listens on port \(port)")
             }
+            return gone
         }.nonisolated()
     }
+
+    /// A live project whose dev server is gone is no longer live.
+    func checkLive(_ name: String) -> EventLoopFuture<Void> {
+        guard let project = state.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
+        return markNotLiveIfGone(name, port: project.port).map { _ in }
+    }
+}
+
+/// Whether a connect failed because nothing listens on the port. A connect by host name wraps the socket's error in a `NIOConnectionError`.
+func isRefused(_ error: Error) -> Bool {
+    if let failure = error as? NIOConnectionError {
+        return failure.connectionErrors.contains { isRefused($0.error) }
+    }
+    return (error as? IOError)?.errnoCode == ECONNREFUSED
 }
 
 /// A JSON integer, never a boolean, which JSONSerialization also reads as a number.

@@ -219,36 +219,6 @@ private final class DevServerConnection: ChannelInboundHandler, @unchecked Senda
     }
 }
 
-/// A port no server listens on, held while the test runs: a socket bound with no listen refuses every connect, and no other test gets the port from the OS.
-final class ClosedPort {
-    private let socket: Int32
-    let port: Int
-
-    init() throws {
-        let opened = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        var address = sockaddr_in()
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
-                Darwin.bind(opened, address, length) == 0 && getsockname(opened, address, &length) == 0
-            }
-        }
-        guard bound else {
-            Darwin.close(opened)
-            throw IOError(errnoCode: errno, reason: "bind")
-        }
-        socket = opened
-        port = Int(UInt16(bigEndian: address.sin_port))
-    }
-
-    deinit {
-        Darwin.close(socket)
-    }
-}
-
 struct Answer {
     let status: Int
     let body: String

@@ -10,7 +10,7 @@ extension RequestHandler {
         }
         mode = .finding([])
         let core = core
-        let promise = core.loop.makePromise(of: (live: Peer?, records: [PeerRecord]).self)
+        let promise = core.loop.makePromise(of: LiveLookup.self)
         promise.completeWithTask { await core.findLive(name) }
         promise.futureResult.assumeIsolated().whenSuccess { found in
             guard context.channel.isActive else { return }
@@ -38,6 +38,7 @@ extension RequestHandler {
             case let .unreachable(error):
                 core.forgetLive(name)
                 let text = relay.explain(error as? RelayFailure ?? .unreachable, host: host, peer: peer)
+                logError("502 for \(head.uri) at \(host): \(text.trimmingCharacters(in: .newlines))")
                 respond(
                     context: context, head: head, status: .badGateway,
                     headers: ["content-type": "text/plain; charset=utf-8", "cache-control": "no-store"], body: text,

@@ -69,7 +69,7 @@ extension RequestHandler {
             }
             if head.method == .POST, parts.count == 3, parts[2] == "stop" {
                 if let port = jsonInt((json as? [String: Any])?["port"]) {
-                    core.markNotLive(name, port: port)
+                    core.markNotLive(name, port: port, because: "its dev server stopped")
                 }
                 return respondJson(context: context, head: head, status: .ok, core.state.projects[name])
             }
