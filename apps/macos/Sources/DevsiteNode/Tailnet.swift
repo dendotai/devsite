@@ -1,5 +1,6 @@
 // The node's part of the tailnet (#66): this machine's Tailscale IPs and user, the other machines' nodes, and the check on each call a node answers.
 import Foundation
+import NIOConcurrencyHelpers
 
 /// Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
 public let peerProtocol = 1
@@ -88,8 +89,22 @@ func readTailnet(env: [String: String]) async -> Tailnet? {
     )
 }
 
+/// How long the node keeps a `tailscale whois` answer for an IP: during a page's burst one run took 1.24 s, and the other node waits 1.5 s for its whole answer (#269). A Tailscale IP stays with its device.
+private let whoisSeconds = 60.0
+
+private let whoisKept = NIOLockedValueBox<[String: (who: (user: Int, ips: [String]), until: Date)]>([:])
+
 /// The Tailscale user who owns a tailnet IP, and every IP of that device; nil for an address outside the tailnet.
 func whois(_ ip: String, env: [String: String]) async -> (user: Int, ips: [String])? {
+    if let kept = whoisKept.withLockedValue({ $0[ip] }), kept.until > Date() {
+        return kept.who
+    }
+    guard let who = await runWhois(ip, env: env) else { return nil }
+    whoisKept.withLockedValue { $0[ip] = (who, Date().addingTimeInterval(whoisSeconds)) }
+    return who
+}
+
+private func runWhois(_ ip: String, env: [String: String]) async -> (user: Int, ips: [String])? {
     guard let out = await tailscale(["whois", "--json", ip], env: env),
           let answer = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any],
           let user = jsonInt((answer["UserProfile"] as? [String: Any])?["ID"])

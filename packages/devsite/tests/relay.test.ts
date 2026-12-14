@@ -2,8 +2,8 @@
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, get, type IncomingMessage, request, type Server } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
+import { Agent, createServer, get, type IncomingMessage, request, type Server } from "node:http";
+import { createSecureServer, type Http2SecureServer } from "node:http2";
 import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ import {
   useNodes,
   viaNode,
 } from "./node-helpers";
-import { freePort, THIS_MACHINE, twoMachines } from "./two-machines";
+import { freePort, OTHER_MACHINE, THIS_MACHINE, twoMachines } from "./two-machines";
 
 useNodes();
 
@@ -85,18 +85,23 @@ beforeAll(() => {
 });
 
 const servers: Server[] = [];
+const caddys: Http2SecureServer[] = [];
 const sockets = new Set<Socket>();
 
 afterEach(async () => {
   for (const s of sockets) s.destroy();
   sockets.clear();
-  await Promise.all(
-    servers.splice(0).map((s) => {
+  await Promise.all([
+    ...servers.splice(0).map((s) => {
       s.closeAllConnections();
       return new Promise((r) => s.close(r));
     }),
-  );
+    ...caddys.splice(0).map((s) => new Promise((r) => s.close(r))),
+  ]);
 });
+
+// Headers that name one connection: HTTP/2 refuses them in an answer.
+const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding"]);
 
 // This machine's Caddy admin API, as GET /pki/ca/local answers with the local CA's root.
 async function adminWithRoot(root: string): Promise<string> {
@@ -114,19 +119,41 @@ async function adminWithRoot(root: string): Promise<string> {
   return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 }
 
-// The other machine's Caddy at ::1: TLS with `ca`'s leaf, then every request and upgrade to that machine's node with its Host header, as devsite's route does.
+// The other machine's Caddy at ::1: TLS with `ca`'s leaf over HTTP/2 or HTTP/1.1, as Caddy offers both, with 10 streams on one connection where Caddy allows 250, so a test's burst passes the limit, then every request and upgrade to that machine's node with its Host header, as devsite's route does. `connections` counts the TLS connections it took.
 async function otherCaddy(port: number, ca: Ca, node: TestNode) {
-  const s = createHttpsServer({ cert: ca.leaf, key: ca.leafKey }, (req, res) => {
+  let connections = 0;
+  // Caddy keeps its connections to the node, so a burst stays inside the node's listen queue.
+  const toNode = new Agent({ keepAlive: true, maxSockets: 50 });
+  let itself = false;
+  const own = new Set<Socket>();
+  const options = {
+    cert: ca.leaf,
+    key: ca.leafKey,
+    allowHTTP1: true,
+    settings: { maxConcurrentStreams: 10 },
+  };
+  const s = createSecureServer(options, (req, res) => {
+    if (itself) {
+      res.end(`caddy ${req.url}`);
+      return;
+    }
+    const headers: Record<string, string | string[] | undefined> = {};
+    for (const [name, value] of Object.entries(req.headers)) {
+      if (!name.startsWith(":")) headers[name] = value;
+    }
+    headers.host = req.headers[":authority"] ?? req.headers.host;
     const up = request(
       {
         host: "127.0.0.1",
         port: node.port,
         method: req.method,
         path: req.url,
-        headers: req.headers,
+        headers,
+        agent: toNode,
       },
       (r) => {
-        res.writeHead(r.statusCode ?? 502, r.headers);
+        const back = Object.entries(r.headers).filter(([name]) => !HOP_BY_HOP.has(name));
+        res.writeHead(r.statusCode ?? 502, Object.fromEntries(back));
         r.pipe(res);
       },
     );
@@ -144,8 +171,26 @@ async function otherCaddy(port: number, ca: Ca, node: TestNode) {
     up.on("error", () => socket.destroy());
     socket.on("error", () => up.destroy());
   });
-  servers.push(s);
+  s.on("secureConnection", (socket: Socket) => {
+    connections += 1;
+    sockets.add(socket);
+    own.add(socket);
+  });
+  s.on("close", () => toNode.destroy());
+  caddys.push(s);
   await new Promise<void>((r) => s.listen(port, "::1", r));
+  // answerItself: from now on it answers each request itself, with no node behind it.
+  return {
+    connections: () => connections,
+    answerItself: () => {
+      itself = true;
+    },
+    // closeConnections: it closes each TLS connection it holds, as Caddy does after 5 idle minutes.
+    closeConnections: () => {
+      for (const socket of own) socket.destroy();
+      own.clear();
+    },
+  };
 }
 
 // Two machines whose Caddys share one port; the other machine's Caddy serves a leaf of `served` (null: no Caddy answers there), and this machine's Caddy holds the shared root.
@@ -157,8 +202,8 @@ async function relayMachines(served: Ca | null = cas.shared) {
     hereEnv: { ...env, DEVSITE_CADDY_ADMIN: admin },
     thereEnv: env,
   });
-  if (served !== null) await otherCaddy(caddyPort, served, machines.there);
-  return machines;
+  const caddy = served === null ? null : await otherCaddy(caddyPort, served, machines.there);
+  return { ...machines, caddy };
 }
 
 test("a request for a name live on the other machine returns that machine's dev server's answer @devsite-node", async () => {
@@ -167,6 +212,58 @@ test("a request for a name live on the other machine returns that machine's dev 
   await register(there, "web", { port: dev.port });
   const res = await viaNode(here, "web.internal", "/src/main.ts");
   expect(res).toMatchObject({ status: 200, body: "web /src/main.ts host=web.internal" });
+});
+
+test("a page's 300 requests, 50 at a time, for a name live on the other machine share one connection to its Caddy past its stream limit, and each gets its answer @devsite-node", async () => {
+  const { here, there, caddy } = await relayMachines();
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  const paths = Array.from({ length: 300 }, (_, i) => `/src/module-${i}.ts`);
+  const agent = new Agent({ keepAlive: true, maxSockets: 50 });
+  const answers = await Promise.all(
+    paths.map((path) => viaNode(here, "web.internal", path, { agent })),
+  ).finally(() => agent.destroy());
+  const wrong = answers.filter((a, i) => a.body !== `web ${paths[i]} host=web.internal`);
+  expect(wrong).toEqual([]);
+  expect(caddy?.connections()).toBe(1);
+}, 30_000);
+
+test("a page that loads for longer than 5 s through the other machine gets every answer while that machine's node answers no question @devsite-node", async () => {
+  const { here, there, caddy } = await relayMachines();
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  expect((await viaNode(here, "web.internal", "/first")).status).toBe(200);
+  // As when a page's burst keeps that node's loop too busy to answer in time.
+  caddy?.answerItself();
+  there.kill();
+  for (let i = 0; i < 7; i++) {
+    await Bun.sleep(1000);
+    expect((await viaNode(here, "web.internal", `/m${i}`)).body).toBe(`caddy /m${i}`);
+  }
+}, 30_000);
+
+test("6 answers of 4 MB at once for a name live on the other machine each come through whole @devsite-node", async () => {
+  const { here, there } = await relayMachines();
+  const big = "x".repeat(4 * 1024 * 1024);
+  const server = createServer((_req, res) => res.end(big));
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await register(there, "web", { port: (server.address() as AddressInfo).port });
+  const answers = await Promise.all(
+    Array.from({ length: 6 }, (_, i) => viaNode(here, "web.internal", `/deps/${i}.js`)),
+  );
+  expect(answers.map((a) => a.body.length)).toEqual(Array(6).fill(big.length));
+}, 30_000);
+
+test("after the other machine's Caddy closes the relay's connection, the next request opens one new connection @devsite-node", async () => {
+  const { here, there, caddy } = await relayMachines();
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  expect((await viaNode(here, "web.internal", "/a")).body).toBe("web /a host=web.internal");
+  caddy?.closeConnections();
+  await Bun.sleep(200);
+  expect((await viaNode(here, "web.internal", "/b")).body).toBe("web /b host=web.internal");
+  expect(caddy?.connections()).toBe(2);
 });
 
 test("HMR: a WebSocket upgrade for a name live on the other machine reaches its dev server @devsite-node", async () => {
@@ -220,6 +317,35 @@ test("a name live on no machine shows the offline page with where it last ran on
   expect(page.body).toContain("<dt>on</dt><dd>Mac mini</dd>");
   expect(page.body).toContain("<dt>live</dt><dd>no</dd>");
   expect(page.body).toContain("<span>@acme/web</span>");
+});
+
+test("the node's log line for the first offline page of a name says the other machine does not have it live @devsite-node", async () => {
+  const { here, there } = await relayMachines();
+  const dev = await startDevServer();
+  await register(there, "web", { port: dev.port });
+  await dev.close();
+  expect((await viaNode(here, "web.internal")).status).toBe(503);
+  expect(here.log()).toContain(
+    "503 offline page for / at web.internal (Mac mini does not have web live); the next ones are not logged until web is live",
+  );
+});
+
+test("the node's log line for the first offline page of a name says the other machine's node did not take the call @devsite-node", async () => {
+  const { here, there } = await relayMachines();
+  there.kill();
+  expect((await viaNode(here, "web.internal")).status).toBe(404);
+  expect(here.log()).toContain(
+    "404 offline page for / at web.internal (Mac mini refused the call); the next ones are not logged until web is live",
+  );
+});
+
+test("two questions from this machine within 60 s run tailscale whois once on the other machine @devsite-node", async () => {
+  const { here, there } = await relayMachines();
+  expect((await viaNode(here, "nope.internal")).status).toBe(404);
+  expect((await viaNode(here, "nope.internal")).status).toBe(404);
+  const calls = readFileSync(join(there.fakeTailscale, "whois-calls"), "utf8").trim().split("\n");
+  // On loopback a call comes from the address it goes to.
+  expect(calls).toEqual([OTHER_MACHINE.ip]);
 });
 
 test("Caddy may sign a certificate for a name the other machine knows, so the phone reaches it through this machine @devsite-node", async () => {

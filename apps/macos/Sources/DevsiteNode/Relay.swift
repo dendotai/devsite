@@ -3,7 +3,7 @@ import Foundation
 import Network
 import NIOConcurrencyHelpers
 import NIOCore
-import NIOHTTP1
+import NIOHTTP2
 import NIOTransportServices
 import Security
 
@@ -53,13 +53,65 @@ private func failure(ofTrust error: CFError?) -> RelayFailure {
     }
 }
 
+/// The bytes the other machine's Caddy may send before the relay reads them, as Chrome allows: 6 MB on one stream, 15 MB on the whole connection. With HTTP/2's default of 64 KiB on the connection, a page's large modules share 64 KiB for each round trip over the tailnet, and they stall for seconds (#269).
+private let streamWindowBytes = 6 * 1024 * 1024
+private let connectionWindowBytes = 15 * 1024 * 1024
+
+private let http2Connection = {
+    var config = NIOHTTP2Handler.ConnectionConfiguration()
+    let streamWindow = HTTP2Setting(parameter: .initialWindowSize, value: streamWindowBytes)
+    config.initialSettings = nioDefaultSettings + [streamWindow]
+    config.targetWindowSize = connectionWindowBytes
+    return config
+}()
+
+private let http2Stream = {
+    var config = NIOHTTP2Handler.StreamConfiguration()
+    config.targetWindowSize = streamWindowBytes
+    return config
+}()
+
+/// The HTTP/2 connection a page's requests for one name share (#269), so a page's burst costs one TLS handshake, not one for each request. A request past that Caddy's stream limit waits in NIOHTTP2 for a free stream.
+private final class Link: @unchecked Sendable {
+    let ip: String
+    /// Set once, under the lock of `links`, before any other thread reads it.
+    var connecting: Task<Result<(channel: Channel, streams: NIOHTTP2Handler.StreamMultiplexer), RelayFailure>, Never>!
+
+    init(ip: String) {
+        self.ip = ip
+    }
+}
+
+/// Completes once Caddy's first SETTINGS frame arrives. Before it, NIOHTTP2 does not know Caddy's stream limit, so a burst's streams past it go out, and Caddy refuses them.
+private final class FirstSettings: ChannelInboundHandler, @unchecked Sendable {
+    typealias InboundIn = HTTP2Frame
+
+    private let arrived: EventLoopPromise<Void>
+
+    init(_ arrived: EventLoopPromise<Void>) {
+        self.arrived = arrived
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        if case .settings(.settings) = unwrapInboundIn(data).payload {
+            arrived.succeed()
+        }
+        context.fireChannelRead(data)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        arrived.fail(ChannelError.ioOnClosedChannel)
+        context.fireChannelInactive()
+    }
+}
+
 final class Relay: Sendable {
     private let env: [String: String]
     private let group = NIOTSEventLoopGroup(loopCount: 1)
     /// Read once and kept until another root signs a certificate, as `init --ca -` can replace this machine's root.
     private let root = NIOLockedValueBox<Data?>(nil)
-    /// A page loads many modules, so the TLS connections to each Caddy stay open between requests, by IP and name.
-    private let idle = NIOLockedValueBox<[String: [Channel]]>([:])
+    /// The HTTP/2 connection to each Caddy, by IP and name, which every request for that name shares until that Caddy closes it.
+    private let links = NIOLockedValueBox<[String: Link]>([:])
     /// The exchanges sent to each machine that have no answer yet, by its IP.
     private let waiting = NIOLockedValueBox<[String: [ObjectIdentifier: Exchange]]>([:])
 
@@ -91,18 +143,101 @@ final class Relay: Sendable {
         return bytes
     }
 
-    /// A TLS connection to the peer's Caddy for the name the browser asked, checked against this machine's root alone. The failure, when it comes, names why.
-    func open(
-        to peer: Peer, host: String, http: Bool,
-    ) async -> Result<Channel, RelayFailure> {
-        let key = idleKey(peer, host)
-        if http, let kept = takeIdle(key) {
-            return .success(kept)
+    /// A stream for one request on the HTTP/2 connection to the peer's Caddy for the name the browser asked, carrying HTTP/1 parts as the exchange writes and reads them. The failure, when it comes, names why.
+    func openStream(to peer: Peer, host: String) async -> Result<Channel, RelayFailure> {
+        let key = linkKey(peer, host)
+        let link = links.withLockedValue { links in
+            if let link = links[key] {
+                return link
+            }
+            let link = Link(ip: peer.ip)
+            link.connecting = Task { await self.connectHttp2(to: peer, host: host, link: link, key: key) }
+            links[key] = link
+            return link
         }
+        switch await link.connecting.value {
+        case let .failure(failure):
+            drop(link, key)
+            return .failure(failure)
+        case let .success((_, multiplexer)):
+            do {
+                let stream = try await multiplexer.createStreamChannel { stream in
+                    stream.eventLoop.makeCompletedFuture {
+                        try stream.pipeline.syncOperations
+                            .addHandler(HTTP2FramePayloadToHTTP1ClientCodec(httpProtocol: .https))
+                    }
+                }.get()
+                return .success(stream)
+            } catch {
+                drop(link, key)
+                return .failure(.unreachable)
+            }
+        }
+    }
+
+    /// A TLS connection of its own to the peer's Caddy, over HTTP/1.1, for a WebSocket: Caddy would need extended CONNECT to carry one in an HTTP/2 stream.
+    func openTunnel(to peer: Peer, host: String) async -> Result<Channel, RelayFailure> {
+        await connect(to: peer, host: host, http2: false) { $0.eventLoop.makeSucceededVoidFuture() }
+    }
+
+    private func connectHttp2(
+        to peer: Peer, host: String, link: Link, key: String,
+    ) async -> Result<(channel: Channel, streams: NIOHTTP2Handler.StreamMultiplexer), RelayFailure> {
+        let made = NIOLockedValueBox<(NIOHTTP2Handler.StreamMultiplexer, EventLoopPromise<Void>)?>(nil)
+        let opened = await connect(to: peer, host: host, http2: true) { channel in
+            channel.eventLoop.makeCompletedFuture {
+                let streams = try channel.pipeline.syncOperations.configureHTTP2Pipeline(
+                    mode: .client, connectionConfiguration: http2Connection, streamConfiguration: http2Stream,
+                ) { $0.eventLoop.makeSucceededVoidFuture() }
+                let settings = channel.eventLoop.makePromise(of: Void.self)
+                try channel.pipeline.syncOperations.addHandler(FirstSettings(settings))
+                made.withLockedValue { $0 = (streams, settings) }
+            }
+        }
+        let channel: Channel
+        switch opened {
+        case let .success(opened):
+            channel = opened
+        case let .failure(failure):
+            // The pipeline is built before the handshake, so a failed handshake leaves its promise to fail here.
+            made.withLockedValue { $0 }?.1.fail(ChannelError.ioOnClosedChannel)
+            return .failure(failure)
+        }
+        // A Caddy that closes the connection, as it does after 5 idle minutes, leaves the next request to open a new one.
+        channel.closeFuture.whenComplete { _ in self.drop(link, key) }
+        guard let (streams, settings) = made.withLockedValue({ $0 }) else { return .failure(.unreachable) }
+        let limit = channel.eventLoop.scheduleTask(in: .milliseconds(connectMilliseconds)) {
+            channel.close(promise: nil)
+        }
+        defer { limit.cancel() }
+        do {
+            try await settings.futureResult.get()
+            return .success((channel, streams))
+        } catch {
+            return .failure(.unreachable)
+        }
+    }
+
+    private func drop(_ link: Link, _ key: String) {
+        links.withLockedValue { links in
+            if links[key] === link {
+                links[key] = nil
+            }
+        }
+    }
+
+    /// A TLS connection to the peer's Caddy for the name the browser asked, checked against this machine's root alone.
+    private func connect(
+        to peer: Peer, host: String, http2: Bool,
+        initializer: @escaping @Sendable (Channel) -> EventLoopFuture<Void>,
+    ) async -> Result<Channel, RelayFailure> {
         guard let rootDer = await readRoot(), let certificate = SecCertificateCreateWithData(nil, rootDer as CFData)
         else { return .failure(.noRoot) }
         let verdict = NIOLockedValueBox<RelayFailure?>(nil)
         let tls = tlsOptions(name: hostname(of: host), root: certificate, verdict: verdict)
+        if http2 {
+            sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "h2")
+        }
         let address: SocketAddress
         do {
             address = try SocketAddress(ipAddress: peer.ip, port: caddyPort)
@@ -114,16 +249,10 @@ final class Relay: Sendable {
             // A failed handshake ends the connect at once, where Network.framework would wait for a better network.
             .channelOption(NIOTSChannelOptions.waitForActivity, value: false)
             .tlsOptions(tls)
-            .channelInitializer { channel in
-                http ? channel.pipeline.addHTTPClientHandlers() : channel.eventLoop.makeSucceededVoidFuture()
-            }
+            .channelInitializer(initializer)
             .connect(to: address)
         do {
-            let channel = try await connecting.get()
-            channel.closeFuture.whenComplete { _ in
-                self.idle.withLockedValue { $0[key]?.removeAll { $0 === channel } }
-            }
-            return .success(channel)
+            return try await .success(connecting.get())
         } catch {
             if let found = verdict.withLockedValue({ $0 }) {
                 if case .root = found {
@@ -159,24 +288,8 @@ final class Relay: Sendable {
         return tls
     }
 
-    private func idleKey(_ peer: Peer, _ host: String) -> String {
+    private func linkKey(_ peer: Peer, _ host: String) -> String {
         "\(peer.ip) \(hostname(of: host))"
-    }
-
-    private func takeIdle(_ key: String) -> Channel? {
-        idle.withLockedValue { idle in
-            while let channel = idle[key]?.popLast() {
-                if channel.isActive {
-                    return channel
-                }
-            }
-            return nil
-        }
-    }
-
-    /// A connection whose answer ended, for the next request to the same machine and name; it leaves the list when that Caddy closes it.
-    func keep(_ channel: Channel, peer: Peer, host: String) {
-        idle.withLockedValue { $0[idleKey(peer, host), default: []].append(channel) }
     }
 
     func track(_ exchange: Exchange, ip: String) {
@@ -193,6 +306,21 @@ final class Relay: Sendable {
             .withLockedValue { waiting in ips.flatMap { waiting.removeValue(forKey: $0)?.values ?? [:].values } }
         for exchange in cut {
             exchange.onNodeLoop { exchange.abort(RelayFailure.gone) }
+        }
+        // A sleeping machine never closes its side, so a stream on the old connection would wait with no limit; the next request opens a new one.
+        let stale = links.withLockedValue { links in
+            let stale = links.filter { ips.contains($0.value.ip) }
+            for key in stale.keys {
+                links[key] = nil
+            }
+            return Array(stale.values)
+        }
+        for link in stale {
+            Task {
+                if case let .success((channel, _)) = await link.connecting.value {
+                    channel.close(promise: nil)
+                }
+            }
         }
     }
 

@@ -125,7 +125,7 @@ private func peerCheck(_ peer: PeerStatus, peerPort: Int, osFallbackPort: (machi
             on \(peer.machine)
             """
         } else {
-            "run `bunx devsite doctor` on \(peer.machine): it names the program"
+            "run `bunx devsite doctor` on \(peer.machine)"
         }
         return .red(answersLabel, "another program answers there", fix: fix)
     case .blocked:

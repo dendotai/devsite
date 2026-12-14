@@ -142,7 +142,7 @@ private func doctorWithOtherMachine(_ peer: [String: Any], status: [String: Any]
     #expect(result.stdout.contains(
         "✗ the devsite node on Mac mini answers on port 52000 — another program answers there",
     ))
-    #expect(result.stdout.contains("fix: run `bunx devsite doctor` on Mac mini: it names the program"))
+    #expect(result.stdout.contains("fix: run `bunx devsite doctor` on Mac mini\n"))
 }
 
 @Test func `a machine that is up while no call reaches its node is red, with the firewall and access rules as the fix`(
@@ -229,7 +229,7 @@ private func doctorWithOtherMachine(_ peer: [String: Any], status: [String: Any]
 @Test func `with a free peer port here, another program at an up machine's ports keeps the doctor run there as the fix`(
 ) throws {
     let result = try doctorWithOtherMachine(["state": "not-a-node", "programOnUpMachine": true])
-    #expect(result.stdout.contains("fix: run `bunx devsite doctor` on Mac mini: it names the program"))
+    #expect(result.stdout.contains("fix: run `bunx devsite doctor` on Mac mini\n"))
     #expect(!result.stdout.contains("--peer-port"))
 }
 
@@ -237,7 +237,7 @@ private func doctorWithOtherMachine(_ peer: [String: Any], status: [String: Any]
 ) throws {
     let listener: [String: Any] = ["address": "127.0.0.1:52000", "error": "EADDRINUSE", "fallback": "127.0.0.1:61234"]
     let result = try doctorWithOtherMachine(["state": "not-a-node"], status: ["tailnetListeners": [listener]])
-    #expect(result.stdout.contains("fix: run `bunx devsite doctor` on Mac mini: it names the program"))
+    #expect(result.stdout.contains("fix: run `bunx devsite doctor` on Mac mini\n"))
     #expect(!result.stdout.contains("--peer-port"))
 }
 

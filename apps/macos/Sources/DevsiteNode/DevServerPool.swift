@@ -1,4 +1,4 @@
-// The node's HTTP/1.1 connections to one dev server (#239), reused between requests as the relay reuses its connections to each Caddy, and capped under the dev server's listen queue (128 on macOS, #233).
+// The node's HTTP/1.1 connections to one dev server (#239), reused between requests, and capped under the dev server's listen queue (128 on macOS, #233).
 import NIOCore
 import NIOHTTP1
 import NIOPosix
