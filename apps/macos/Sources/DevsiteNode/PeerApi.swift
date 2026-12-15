@@ -159,7 +159,7 @@ extension NodeCore {
             guard let port = jsonInt(sent?["port"]), isPort(port), let ip = peerIp(of: who.ips) else {
                 return errorReply(.badRequest, "the body needs a port (1-65535)")
             }
-            try? await loop.submit { self.keepPeerPort(ip, port) }.get()
+            try? await loop.flatSubmit { self.keepPeerPort(ip, port) }.get()
             return .json(.ok, "{}")
         }
         if head.method == .GET, path == "/heartbeats" {

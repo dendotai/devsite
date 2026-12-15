@@ -74,6 +74,7 @@ extension RequestHandler {
                     if let port {
                         core.markNotLive(name, port: port, because: "its dev server stopped")
                     }
+                    return core.loop.makeSucceededVoidFuture()
                 } answer: {
                     self.respondJson(context: context, head: head, status: .ok, core.project(name))
                 }
@@ -101,9 +102,10 @@ extension RequestHandler {
 
     /// A change to the records runs on the node's loop, and the answer goes out on the connection's loop after it.
     private func afterChange(
-        context: ChannelHandlerContext, _ change: @escaping @Sendable () -> Void, answer: @escaping () -> Void,
+        context: ChannelHandlerContext, _ change: @escaping @Sendable () -> EventLoopFuture<Void>,
+        answer: @escaping () -> Void,
     ) {
-        core.loop.submit(change).hop(to: context.eventLoop).assumeIsolated().whenSuccess { answer() }
+        core.loop.flatSubmit(change).hop(to: context.eventLoop).assumeIsolated().whenSuccess { answer() }
     }
 
     /// An answer that waits on async work: the work runs in a task, and the answer goes out on the connection's loop.
@@ -190,8 +192,9 @@ extension RequestHandler {
             )
             let first = NIOLockedValueBox<Project?>(nil)
             self.afterChange(context: context) {
-                core.register(name, project)
+                let saved = core.register(name, project)
                 first.withLockedValue { $0 = core.state.earlier[name]?.last }
+                return saved
             } answer: {
                 let headers = self.headers(forStartOf: projectVersion, first: first.withLockedValue { $0 })
                 self.respondJson(context: context, head: head, status: .ok, core.project(name), headers: headers)
@@ -338,7 +341,7 @@ extension NodeCore {
         }
         let check = (fields?["check"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue }
         if check != true {
-            try await loop.submit { self.keepPeerPort(peer.ip, port) }.get()
+            try await loop.flatSubmit { self.keepPeerPort(peer.ip, port) }.get()
         }
         return (.ok, [String: String]())
     }

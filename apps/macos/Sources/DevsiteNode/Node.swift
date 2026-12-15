@@ -17,7 +17,7 @@ let maxBody = 64 * 1024
 /// How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP. DEVSITE_TAILNET_REFRESH_MS shortens it in tests.
 public let tailnetRefreshMilliseconds = 10000
 
-/// Everything the node knows. The browser connections run on one loop per core (#273); `state` changes and is read in full on `loop` alone, so it needs no lock, and a connection on another loop reads its projects from `projects`. What the async work of the tailnet also reads sits in a lock.
+/// Everything the node knows. The browser connections run on one loop per core (#273); `state` changes and is read in full on `loop` alone, which carries no connection (#278), so it needs no lock, and a connection on another loop reads its projects from `projects`. What the async work of the tailnet also reads sits in a lock.
 final class NodeCore: @unchecked Sendable {
     let loop: EventLoop
     let env: [String: String]
@@ -34,6 +34,7 @@ final class NodeCore: @unchecked Sendable {
     private let pools = NIOLockedValueBox<[Int: DevServerPool]>([:])
     /// The watch on each dev server's process. On the loop.
     var processWatches: [DevServerProcess: any DispatchSourceProcess] = [:]
+    private let writes = DispatchQueue(label: "devsite.state")
     private let boundPortBox = NIOLockedValueBox(0)
 
     /// The port the loopback listener binds; it differs from the port asked for only when that is 0.
@@ -86,7 +87,7 @@ final class NodeCore: @unchecked Sendable {
         let ports = PeerPorts(state.peerPorts)
         peerPorts = ports
         let saveLater = NIOLockedValueBox<(@Sendable () -> Void)?>(nil)
-        caller = PeerCaller(loop: loop, ports: ports) { saveLater.withLockedValue { $0 }?() }
+        caller = PeerCaller(ports: ports) { saveLater.withLockedValue { $0 }?() }
         let lastRead = tailnetBox
         mainMachine = MainMachine(env: env, tailnet: { lastRead.withLockedValue { $0 } }, caller: caller)
         relay = Relay(env: env)
@@ -106,10 +107,23 @@ final class NodeCore: @unchecked Sendable {
         }
     }
 
-    /// On the loop.
-    func save() {
+    /// On the loop. The disk write runs on a queue of its own, one after another, so the file ends with the last change. The answer completes once this change is on disk.
+    @discardableResult
+    func save() -> EventLoopFuture<Void> {
         state.peerPorts = peerPorts.withLockedValue { $0 }
-        do { try writeState(file, state) } catch { logError("cannot write \(file): \(error)") }
+        let written = loop.makePromise(of: Void.self)
+        let current = state
+        writes.async { [file] in
+            do { try writeState(file, current) } catch { logError("cannot write \(file): \(error)") }
+            written.succeed()
+        }
+        return written.futureResult
+    }
+
+    /// Completes once every change made so far is on disk.
+    func saved() async {
+        try? await loop.submit {}.get()
+        await withCheckedContinuation { done in writes.async { done.resume() } }
     }
 
     var home: String {
@@ -209,12 +223,12 @@ public final class RunningNode: Sendable {
     /// The port the OS gave when the node asked for 0.
     public let port: Int
     let channel: Channel
-    let mainMachine: MainMachine
+    private let core: NodeCore
 
-    init(port: Int, channel: Channel, mainMachine: MainMachine) {
+    init(port: Int, channel: Channel, core: NodeCore) {
         self.port = port
         self.channel = channel
-        self.mainMachine = mainMachine
+        self.core = core
     }
 
     /// Runs the main thread's run loop, where macOS posts sleep and wake, until SIGTERM or SIGINT: the node then tells the nodes that follow it that it is going, and the process ends.
@@ -240,10 +254,12 @@ public final class RunningNode: Sendable {
             return first
         }) else { return }
         stopSleepListener()
-        let routeKeeper = mainMachine
+        let stopped = core
         let done = DispatchSemaphore(value: 0)
         Task {
-            await routeKeeper.close()
+            async let told: Void = stopped.mainMachine.close()
+            async let saved: Void = stopped.saved()
+            _ = await (told, saved)
             done.signal()
         }
         // A going that hangs does not keep the process.
@@ -306,15 +322,16 @@ public func startNode(
     env: [String: String],
     updater: (any NodeUpdater)?,
 ) throws -> RunningNode {
-    // A page's burst parses and writes on every core; the node's records stay on the first loop.
+    // A page's burst parses and writes on every core; the node's records have a loop with no connection on it.
     let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
-    let core = NodeCore(loop: group.next(), env: env)
+    let core = NodeCore(loop: recordsGroup.next(), env: env)
     if let updater {
         core.checkForUpdate = { Task { @MainActor in updater.checkNow() } }
     }
     // Read before the first request: with no list of the other machines, a name live on one of them would get the offline page.
     let net = blocking { await readTailnet(env: env) }
     try core.loop.submit { core.endStoppedProcesses() }.wait()
+    blocking { await core.saved() }
     core.tailnetBox.withLockedValue { $0 = net }
     let channel: Channel
     do {
@@ -336,11 +353,14 @@ public func startNode(
     }
     listenForSleep(env: env, mainMachine: core.mainMachine)
     watchBrewUpgrades(env: env)
-    let node = RunningNode(port: bound, channel: channel, mainMachine: core.mainMachine)
+    let node = RunningNode(port: bound, channel: channel, core: core)
     // Sparkle relaunches nothing after an install (ADR 0008).
     updater?.start(installing: { writeUpdateMarker(env) }, restart: { node.stop(exitCode: updatedExitCode) })
     return node
 }
+
+/// The loop of the node's records, for as long as the process runs.
+private let recordsGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
 
 /// The signal sources live as long as the process.
 private let signalSources = NIOLockedValueBox<[DispatchSourceSignal]>([])
