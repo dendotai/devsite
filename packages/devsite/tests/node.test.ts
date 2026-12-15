@@ -15,11 +15,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json";
 import {
+  CLOSE_AFTER_ANSWER,
+  expectNoRequestInMemory,
+  expectOneRequestInMemory,
   nodeCommand,
+  openRequest,
   register,
   startDevServer,
   startDevServerProcess,
   startedByAgent,
+  startFailingDevServer,
   startTestNode,
   status,
   upgrade,
@@ -496,6 +501,24 @@ test("a dev server that resets mid-response leaves the node running @devsite-nod
     await new Promise((r) => dev.close(r));
   }
 });
+
+test("the node frees a request to a dev server after its answer, after its browser left, and after the dev server failed @devsite-node", async () => {
+  const node = await startTestNode();
+  const dev = await startFailingDevServer();
+  await register(node, "web", { port: dev.port });
+  const left = openRequest(node, "web.internal", "/wait");
+  await until(() => dev.waits() === 1, 5000);
+  await expectOneRequestInMemory(node);
+  left.leave();
+  await expectNoRequestInMemory(node);
+  for (let i = 0; i < 3; i++) {
+    expect((await viaNode(node, "web.internal", "/", CLOSE_AFTER_ANSWER)).body).toBe("ok");
+  }
+  await expectNoRequestInMemory(node);
+  expect((await viaNode(node, "web.internal", "/drop", CLOSE_AFTER_ANSWER)).status).toBe(502);
+  expect(await openRequest(node, "web.internal", "/cut").ended).toEndWith("partial");
+  await expectNoRequestInMemory(node);
+}, 60_000);
 
 test("a second node on a taken port exits 1 with a devsite message, not a stack @devsite-node", async () => {
   const node = await startTestNode();

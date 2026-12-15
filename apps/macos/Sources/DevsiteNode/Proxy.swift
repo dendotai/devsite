@@ -26,7 +26,7 @@ final class Exchange: @unchecked Sendable {
     private let keepAlive: Bool
     /// Called once the upstream takes bytes again, so the browser's connection reads on.
     var onUpstreamWritable: (() -> Void)?
-    /// Called once the answer's head arrives or the exchange ends, so the relay stops tracking it.
+    /// Called once, when the answer's head arrives or the exchange ends, so the relay stops tracking it. Dropped then, as it may hold this exchange.
     var onSettled: (() -> Void)?
     /// Takes the upstream's connection once its answer ends, for the next request; nil closes it.
     var reuse: (@Sendable (Channel) -> Void)?
@@ -43,7 +43,6 @@ final class Exchange: @unchecked Sendable {
     private var answered = false
     private var status = HTTPResponseStatus.ok
     private var over = false
-    private var left = false
     /// Why the relay cut the exchange, given before the close it causes.
     private var abortError: Error?
     /// Whether the upstream keeps its connection open after its answer.
@@ -90,12 +89,10 @@ final class Exchange: @unchecked Sendable {
         opening.hop(to: browser.eventLoop).assumeIsolated().whenComplete { result in
             switch result {
             case let .failure(error):
-                // A browser that left says nothing about the upstream.
-                if !self.left {
-                    self.end(.unreachable(error))
-                }
+                self.end(.unreachable(error))
             case let .success(channel):
-                if self.left {
+                // The browser left, or the relay cut the exchange, while the connection opened.
+                if self.over {
                     return channel.close(promise: nil)
                 }
                 self.upstream = channel
@@ -157,9 +154,8 @@ final class Exchange: @unchecked Sendable {
 
     /// A browser that leaves mid-answer: the upstream's request ends with it.
     func browserLeft() {
-        left = true
         over = true
-        onSettled?()
+        settle()
         upstream?.close(promise: nil)
     }
 
@@ -178,7 +174,7 @@ final class Exchange: @unchecked Sendable {
             answered = true
             status = head.status
             upstreamKeepsOpen = head.isKeepAlive
-            onSettled?()
+            settle()
             for name in hopByHop {
                 head.headers.remove(name: name)
             }
@@ -225,10 +221,16 @@ final class Exchange: @unchecked Sendable {
         end(answered ? .broken : .unreachable(abortError))
     }
 
+    private func settle() {
+        let settled = onSettled
+        onSettled = nil
+        settled?()
+    }
+
     private func end(_ outcome: Outcome) {
         guard !over else { return }
         over = true
-        onSettled?()
+        settle()
         onOutcome(outcome)
     }
 }
@@ -256,6 +258,11 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
             let target = exchange
             target.onBrowserLoop { target.upstreamClosed() }
         }
+    }
+
+    /// The context holds this handler, which holds the exchange.
+    func handlerRemoved(context _: ChannelHandlerContext) {
+        context = nil
     }
 
     func read(context: ChannelHandlerContext) {

@@ -15,7 +15,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         case proxy(Exchange)
         /// An answer went out before the request's end: the rest of the request is read and dropped.
         case draining(keepAlive: Bool)
-        /// An answer waits on a lookup, or the connection becomes a tunnel: no part read now changes it.
+        /// An answer waits on a lookup, or the connection becomes a tunnel or is closed: no part read now changes it.
         case waiting
         /// The machine where the name is live is looked for: the request's parts wait for the relay.
         case finding([HTTPServerRequestPart])
@@ -42,6 +42,12 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
     func handlerAdded(context: ChannelHandlerContext) {
         self.context = context
+    }
+
+    /// The context holds this handler, and so does the exchange of a browser that left.
+    func handlerRemoved(context _: ChannelHandlerContext) {
+        context = nil
+        mode = .waiting
     }
 
     func read(context: ChannelHandlerContext) {
@@ -254,6 +260,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
             case .unreachable:
                 mode = .waiting
                 core.stillListens(name, port: port).hop(to: context.eventLoop).assumeIsolated().whenSuccess { listens in
+                    guard context.channel.isActive else { return }
                     if listens {
                         self.respondDropped(context: context, head: head, port: port)
                     } else {
@@ -273,6 +280,14 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         start(exchange)
     }
 
+    func start(_ exchange: Exchange) {
+        exchange.onUpstreamWritable = { [weak self] in self?.resumeRead() }
+        mode = .proxy(exchange)
+        exchange.start()
+    }
+}
+
+extension RequestHandler {
     /// A 502 for this request alone: the dev server still listens, so the next request goes to it.
     private func respondDropped(context: ChannelHandlerContext, head: HTTPRequestHead, port: Int) {
         let host = head.headers.first(name: "host") ?? ""
@@ -285,14 +300,6 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         )
     }
 
-    func start(_ exchange: Exchange) {
-        exchange.onUpstreamWritable = { [weak self] in self?.resumeRead() }
-        mode = .proxy(exchange)
-        exchange.start()
-    }
-}
-
-extension RequestHandler {
     /// HMR: Vite's WebSocket goes through as raw bytes once the upgrade request reaches the dev server, here or on the machine where the name is live.
     private func upgrade(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
         guard let project = core.project(name), project.live else {
