@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import type { Plugin } from "vite";
 import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
@@ -58,15 +58,13 @@ export function writeApp(app: string, version: string, node = testNodeProgram())
   return app;
 }
 
-// A CliContext over in-memory io. The env holds only the scratch prefix and the home tests/setup.ts points at, so an ambient DEVSITE_UID can never leak in.
+// A CliContext over in-memory io. The env holds only what the CLI reads, so an ambient DEVSITE_UID can never leak in.
 export function makeIo(opts: IoOpts = {}) {
   const stdout = sink();
   const stderr = sink();
   const env: CliContext["env"] = {
-    DEVSITE_BREW_PREFIX: dirname(dirname(scratchCaddyfile())),
-    DEVSITE_USER_HOME: process.env.DEVSITE_USER_HOME,
     DEVSITE_RELEASE_URL: process.env.DEVSITE_RELEASE_URL,
-    // The root-owned paths (devsite's dnsmasq files, /Applications) point at a scratch dir, so no run reads this machine's real /Library or apps.
+    // /Applications points at a scratch directory, so no run reads this machine's real apps.
     DEVSITE_SYSTEM_ROOT: makeSystemRoot(),
     ...opts.env,
   };
@@ -245,13 +243,6 @@ export function makeRepo(name = "web", project = "web") {
 // A scratch / for the root-owned paths and /Applications; a scenario prints it as /.
 export function makeSystemRoot() {
   return mkdtempSync(join(tmpdir(), "devsite-system-"));
-}
-
-// A Caddyfile path at etc/Caddyfile of a fresh scratch Homebrew prefix. Starts nonexistent; suites that only dry-run share one, the round-trip suite writes and patches it.
-export function scratchCaddyfile() {
-  const etc = join(mkdtempSync(join(tmpdir(), "devsite-prefix-")), "etc");
-  mkdirSync(etc);
-  return join(etc, "Caddyfile");
 }
 
 // A throwaway Vite root; pkg (when given) becomes its package.json.

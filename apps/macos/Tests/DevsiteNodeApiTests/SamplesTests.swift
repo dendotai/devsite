@@ -23,7 +23,7 @@ private struct Samples: Decodable {
     let peers: [PeerState]
 }
 
-private func readFile() throws -> Data {
+private func readSamplesFile() throws -> Data {
     let repo = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -31,12 +31,12 @@ private func readFile() throws -> Data {
 }
 
 private func readSamples() throws -> Samples {
-    try JSONDecoder().decode(Samples.self, from: readFile())
+    try JSONDecoder().decode(Samples.self, from: readSamplesFile())
 }
 
 /// The value as JSON holds the fields of the sample: no more, no fewer, and null where the sample has null.
 private func expectSample(_ value: some Encodable, _ key: String) throws {
-    let file = try #require(JSONSerialization.jsonObject(with: readFile()) as? [String: Any])
+    let file = try #require(JSONSerialization.jsonObject(with: readSamplesFile()) as? [String: Any])
     let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
     #expect(try sent as? NSObject == #require(file[key] as? NSObject))
 }

@@ -4,19 +4,13 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { run } from "../src/run";
-import { makeIo, makeRepo, makeSystemRoot, scratchCaddyfile } from "./helpers";
+import { makeIo, makeRepo, makeSystemRoot } from "./helpers";
 
 const CLI = join(import.meta.dir, "..", "src", "cli.ts");
 
-// One scratch Homebrew prefix for the whole suite — nothing ever writes it.
-const SCRATCH = scratchCaddyfile();
-
 function devsite(args: string[], opts: { cwd?: string } = {}) {
   // An ambient DEVSITE_UID must never leak into a run.
-  const env: Record<string, string | undefined> = {
-    ...process.env,
-    DEVSITE_BREW_PREFIX: join(SCRATCH, "..", ".."),
-  };
+  const env: Record<string, string | undefined> = { ...process.env };
   delete env.DEVSITE_UID;
   const r = spawnSync("bun", [CLI, ...args], { cwd: opts.cwd, encoding: "utf8", env });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };

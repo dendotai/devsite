@@ -28,6 +28,19 @@ package struct Status: Codable, Equatable, Sendable {
         self.route = route
         self.tailnetName = tailnetName
     }
+
+    /// A route this devsite cannot read leaves the rest, so `doctor` still names the node's version and pid.
+    package init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        version = try fields.decode(String.self, forKey: .version)
+        pid = try fields.decode(Int.self, forKey: .pid)
+        projects = try fields.decode([String: Project].self, forKey: .projects)
+        runtime = try fields.decodeIfPresent(String.self, forKey: .runtime)
+        answersOnTailnet = try fields.decodeIfPresent(Bool.self, forKey: .answersOnTailnet)
+        tailnetListeners = try fields.decodeIfPresent([TailnetListener].self, forKey: .tailnetListeners)
+        route = try? fields.decodeIfPresent(RouteState.self, forKey: .route)
+        tailnetName = try fields.decodeIfPresent(String.self, forKey: .tailnetName)
+    }
 }
 
 /// A project as a client gets it. The node stores it as a type of its own, so a stored field reaches a client only once this type names it.
@@ -64,7 +77,7 @@ package struct Project: Codable, Equatable, Sendable {
         self.startCommand = startCommand
     }
 
-    /// A field an older node left out reads as empty.
+    /// A field an older node left out reads as empty, and a start command this devsite cannot read as none.
     package init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let older = try decoder.container(keyedBy: OlderKeys.self)
@@ -76,11 +89,11 @@ package struct Project: Codable, Equatable, Sendable {
         live = try fields.decodeIfPresent(Bool.self, forKey: .live) ?? false
         lastUsed = try fields.decodeIfPresent(String.self, forKey: .lastUsed) ?? ""
         devsiteVersion = try fields.decodeIfPresent(String.self, forKey: .devsiteVersion) ?? ""
-        startCommand = try fields.decodeIfPresent(StartCommand.self, forKey: .startCommand)
+        startCommand = try? fields.decodeIfPresent(StartCommand.self, forKey: .startCommand)
     }
 }
 
-/// The line that last started a project's dev server, in the folder it ran in.
+/// The line that last started a project's dev server, in the directory it ran in.
 package struct StartCommand: Codable, Equatable, Sendable {
     package let cwd: String
     package let command: String

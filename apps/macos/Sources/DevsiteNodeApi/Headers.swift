@@ -8,5 +8,5 @@ package let relayedHeader = "devsite-relayed"
 /// The node's version, on the answer to a start from a project with a newer devsite, so `bun dev` says the node updates now (ADR 0008).
 package let updateHeader = "devsite-update"
 
-/// The folder of an earlier dev server of the name that still runs, percent-encoded, as a header holds ASCII only.
+/// The directory of an earlier dev server of the name that still runs, percent-encoded, as a header holds ASCII only.
 package let alsoInHeader = "devsite-also-in"

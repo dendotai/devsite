@@ -7,6 +7,8 @@ package enum RouteState: Codable, Equatable, Sendable {
 
     private enum Keys: String, CodingKey {
         case role, ip, machine, why
+        /// devsite 2.0's node, which a machine can still run, names the machine `mac`.
+        case mac
     }
 
     private enum Role: String {
@@ -24,7 +26,9 @@ package enum RouteState: Codable, Equatable, Sendable {
             self = try .main(ip: fields.decode(String.self, forKey: .ip))
         case .follower:
             self = try .follower(
-                machine: fields.decode(String.self, forKey: .machine), ip: fields.decode(String.self, forKey: .ip),
+                machine: fields.decodeIfPresent(String.self, forKey: .machine)
+                    ?? fields.decode(String.self, forKey: .mac),
+                ip: fields.decode(String.self, forKey: .ip),
             )
         case .noSecret:
             self = .noSecret
