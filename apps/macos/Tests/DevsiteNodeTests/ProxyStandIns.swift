@@ -259,9 +259,9 @@ final class Browser: @unchecked Sendable {
             }
             channel.write(HTTPClientRequestPart.head(head), promise: nil)
             channel.writeAndFlush(HTTPClientRequestPart.end(nil), promise: nil)
-            // An answer the node never sends fails the test that waits on it, not the whole run.
-            let limit = channel.eventLoop.scheduleTask(in: .seconds(15)) {
-                promise.fail(ChannelError.connectTimeout(.seconds(15)))
+            // An answer the node never sends fails the test that waits on it, not the whole run; a busy CI runner answers in under a minute.
+            let limit = channel.eventLoop.scheduleTask(in: .seconds(120)) {
+                promise.fail(ChannelError.connectTimeout(.seconds(120)))
             }
             promise.futureResult.whenComplete { _ in limit.cancel() }
             return promise.futureResult

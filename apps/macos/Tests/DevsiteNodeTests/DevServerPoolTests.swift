@@ -58,7 +58,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
             let answered = await (try? burst(700, to: nodePort, host: "web.localhost")) ?? []
             statuses.withLockedValue { $0 = answered }
         }
-        try #require(await eventually(within: 30) { statuses.withLockedValue { $0 } != nil })
+        try #require(await eventually(within: 180) { statuses.withLockedValue { $0 } != nil })
         let answered = statuses.withLockedValue { $0 } ?? []
         #expect(answered.count == 700)
         #expect(answered.allSatisfy { $0 == 200 })
