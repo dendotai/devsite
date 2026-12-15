@@ -1,6 +1,5 @@
 // The devsite node's start after an update (ADR 0008): the node finds the marker it wrote before the install and has the app's launcher run `devsite after-update` in the user's login shell. It runs the checks and opens the setup in Terminal only for a red check whose setup step no earlier start showed, so a check that stays red (the CA trust that waits for the screen) opens no window at each update.
 import DevsiteMachine
-import DevsiteNode
 import Foundation
 
 /// The red checks whose setup step a start after an update showed, one label per line.

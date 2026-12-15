@@ -1,5 +1,4 @@
 // The Tailscale CLI, for the node and the setup.
-import Foundation
 
 /// The domain of the split DNS route devsite keeps.
 package let splitDnsDomain = "internal"

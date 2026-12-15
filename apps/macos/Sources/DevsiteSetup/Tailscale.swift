@@ -1,6 +1,5 @@
 // Tailscale as the setup and `doctor` read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; the setup and `doctor` only read it.
 import DevsiteMachine
-import DevsiteNode
 import Foundation
 
 private let splitDnsLabel = "the Tailscale split DNS route for .internal points to a machine whose node answers"

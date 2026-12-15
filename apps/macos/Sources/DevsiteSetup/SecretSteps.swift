@@ -1,6 +1,5 @@
 // The setup's Tailscale secret steps (#110, #180): the OAuth client secret (`dns` scope) that lets the devsite node write the split DNS route. devsite.app stores it in the login Keychain, so only devsite.app reads it with no prompt; the user keeps a copy in their secret store.
 import DevsiteMachine
-import DevsiteNode
 import Foundation
 
 /// Tailscale prints an OAuth client secret as `tskey-client-<client ID>-<secret>`.

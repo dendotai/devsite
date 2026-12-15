@@ -1,6 +1,7 @@
 // Whether this machine can serve `.internal` names (#110): a machine whose node answers but whose dnsmasq or Caddy does not would take every name down by taking the route.
+import Darwin
 import DevsiteMachine
-import Foundation
+import Dispatch
 import NIOCore
 
 /// The name dnsmasq answers with this machine's own IP, as `doctor` asks it (Sources/DevsiteSetup/Dnsmasq.swift).

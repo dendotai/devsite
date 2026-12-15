@@ -1,7 +1,5 @@
 // `devsite uninstall`'s questions about things the user or other machines also use: the split DNS route, the trust of Caddy's local CA, and Caddy's and dnsmasq's Homebrew installs.
 import DevsiteMachine
-import DevsiteNode
-import Foundation
 
 private let dnsAdminUrl = "https://login.tailscale.com/admin/dns"
 
