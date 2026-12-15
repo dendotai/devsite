@@ -185,7 +185,6 @@ private func waitForExit(_ process: Process, log: String, term: Bool) async thro
     }
     guard !process.isRunning else {
         kill(process.processIdentifier, SIGKILL)
-        process.waitUntilExit()
         Issue.record("the watcher did not exit within 10 s, log: \(readText(log) ?? "")")
         return false
     }

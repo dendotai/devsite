@@ -132,6 +132,11 @@ private final class WatcherRun {
     /// Ends notifyutil, so the watcher exits 1, and returns its exit code.
     func end() async throws -> Int32? {
         write("", to: quit)
+        return try await exitCode()
+    }
+
+    /// The watcher's exit code once it ends, or nil after 20 s. Never `waitUntilExit`: in an async test it can run on another thread than the start did, and then waits with no end for a program that is gone.
+    func exitCode() async throws -> Int32? {
         let deadline = Date().addingTimeInterval(20)
         while process?.isRunning == true, Date() < deadline {
             try await Task.sleep(for: .milliseconds(20))
@@ -220,8 +225,6 @@ private func lines(_ path: String) -> [String] {
     run.list([(real, "Allow")])
     try run.start()
     try await run.waitForChanges(1)
-    let process = try #require(run.process)
-    process.terminate()
-    process.waitUntilExit()
-    #expect(process.terminationStatus == 0)
+    try #require(run.process).terminate()
+    #expect(try await run.exitCode() == 0)
 }
