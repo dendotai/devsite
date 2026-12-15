@@ -1,4 +1,5 @@
 // devsite's root dnsmasq watcher (#75): the script runs under zsh with a stand-in scutil that plays a scripted notification sequence, a stand-in ifconfig that shows the machine's addresses at that moment, a stand-in dnsmasq that logs each start and stop, and a stand-in socketfilterfw that lists FAKE_FW_LIST and logs each change. Each test reads that log and the watcher's exit code.
+@testable import DevsiteDaemons
 import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation

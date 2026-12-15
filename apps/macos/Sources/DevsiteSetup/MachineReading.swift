@@ -1,4 +1,5 @@
 // The one reading of this machine: `doctor`, the setup, the launch from Finder, and the start after an update take its checks, so they never disagree. The checks of the other machines and of the repo stay in `doctor`.
+import DevsiteDaemons
 import DevsiteMachine
 import DevsiteNodeApi
 import DevsiteSteps
@@ -15,6 +16,13 @@ enum ChecksPrinter {
     case setup
 }
 
+/// With no Tailscale IP, devsite runs no dnsmasq: a machine with no Tailscale gets no checks, a stopped Tailscale one skipped check.
+struct DnsReading {
+    let tailscale: TailscaleIp
+    let dnsmasq: Dnsmasq?
+    let checks: [Check]
+}
+
 struct CheckSection {
     let heading: String
     let checks: [Check]
@@ -26,7 +34,7 @@ struct MachineReading {
     let caddy: FoundCaddy
     let peers: [PeerState]
     let secret: SecretState
-    let dns: DnsmasqProbe
+    let dns: DnsReading
     let nodeSection: CheckSection
     let sections: [CheckSection]
 
@@ -44,6 +52,33 @@ struct MachineReading {
 }
 
 extension Context {
+    /// peers: the other machines' nodes, as this machine's node reaches them.
+    private func readDns(_ settings: Settings, _ peers: [PeerState]) -> DnsReading {
+        let tailscale = tailscaleIp()
+        switch tailscale {
+        case .absent:
+            return DnsReading(tailscale: tailscale, dnsmasq: nil, checks: [])
+        case let .noIp(why, _):
+            let skipped = Check.skipped(.dnsmasqAnswer, "dnsmasq on the Tailscale IP answers .internal with it", why)
+            return DnsReading(tailscale: tailscale, dnsmasq: nil, checks: [skipped])
+        case let .ip(ip):
+            let (dnsmasq, checks) = readDnsmasq(
+                ip: ip, runManual: settings.dnsmasqRunManual, internalLookups(ip, peers),
+            )
+            return DnsReading(tailscale: tailscale, dnsmasq: dnsmasq, checks: checks)
+        }
+    }
+
+    func describe(_ dns: DnsReading) -> String {
+        if let dnsmasq = dns.dnsmasq {
+            return describe(dnsmasq)
+        }
+        if case let .noIp(why, _) = dns.tailscale {
+            return "none, \(why)"
+        }
+        return "none, Tailscale is not on this machine"
+    }
+
     func findCaddyAndStorage(_ settings: Settings) async -> FoundCaddy {
         switch findCaddy(settings) {
         case let .unknown(why): .unknown(why: why)
@@ -72,7 +107,7 @@ extension Context {
         nodeRead(nodeSection)
         let peers = node.isAnswered ? await readPeers() : []
         let secret = secretState()
-        let dns = probeDnsmasq(settings, peers)
+        let dns = readDns(settings, peers)
         var caddySection = await caddySectionChecks(caddy, node, settings, for: printer)
         let caddyUp = caddySection.contains { $0.id == .caddyAdmin && !$0.isRed }
         caddySection += tailnetHttpsChecks(node, dns.tailscale, caddyUp: caddyUp, for: printer)

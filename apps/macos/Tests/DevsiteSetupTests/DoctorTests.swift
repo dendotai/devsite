@@ -72,9 +72,11 @@ private let tick = "✓"
     #expect(none.stdout.contains("devsite.app: \(machine.systemRoot)/Applications/devsite.app\n"))
     #expect(none.stdout.contains(
         "devsite's root files: \(root)/dnsmasq.conf (not written), \(root)/dnsmasq-watcher.zsh (not written), "
-            + "\(root)/dnsmasq-firewall-added (not written)",
+            + "\(machine.caddyFirewallWatcher), \(root)/setup-firewall-added (not written), "
+            + "\(root)/dnsmasq-firewall-added (not written), \(root)/caddy-firewall-added (not written)\n",
     ))
     #expect(none.stdout.contains("devsite's dnsmasq LaunchDaemon: \(daemon) (not written)"))
+    #expect(none.stdout.contains("devsite's Caddy firewall LaunchDaemon: \(machine.caddyFirewallPlist)\n"))
     #expect(none.stdout.contains(
         "Tailscale secret: login Keychain, service devsite, account tailscale-oauth-client-secret (not stored)",
     ))
@@ -86,6 +88,8 @@ private let tick = "✓"
         "\(root)/dnsmasq.conf",
         "\(root)/dnsmasq-watcher.zsh",
         "\(root)/dnsmasq-firewall-added",
+        "\(root)/caddy-firewall-added",
+        "\(root)/setup-firewall-added",
         "\(machine.caddyfile).pre-devsite",
         "\(machine.caddyfile).bak",
     ] {
@@ -93,7 +97,8 @@ private let tick = "✓"
     }
     let all = machine.run()
     #expect(all.stdout.contains(
-        "devsite's root files: \(root)/dnsmasq.conf, \(root)/dnsmasq-watcher.zsh, \(root)/dnsmasq-firewall-added\n",
+        "devsite's root files: \(root)/dnsmasq.conf, \(root)/dnsmasq-watcher.zsh, \(machine.caddyFirewallWatcher), "
+            + "\(root)/setup-firewall-added, \(root)/dnsmasq-firewall-added, \(root)/caddy-firewall-added\n",
     ))
     #expect(all.stdout.contains("devsite's dnsmasq LaunchDaemon: \(daemon)\n"))
     #expect(all.stdout.contains("Caddyfile backups: \(machine.caddyfile).pre-devsite, \(machine.caddyfile).bak\n"))

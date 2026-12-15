@@ -1,4 +1,5 @@
 // The scratch machine's parts for the tests of the setup's dnsmasq, CA, and Tailscale secret steps: a sudo that runs its script, Tailscale and dig as the run changes them, devsite's dnsmasq files, and devsite.app's `store-secret`.
+@testable import DevsiteDaemons
 import DevsiteMachine
 @testable import DevsiteSetup
 import DevsiteSteps
@@ -74,10 +75,7 @@ extension Machine {
             write(renderDnsmasqWatcher(), to: dnsmasqWatcher)
         }
         write(
-            renderDnsmasqPlist(
-                binary: binary, conf: dnsmasqConf, watcher: dnsmasqWatcher,
-                socketfilterfw: socketfilterfw,
-            ),
+            dnsmasqDaemon.renderPlist(watcher: dnsmasqWatcher, args: [binary, dnsmasqConf, socketfilterfw]),
             to: dnsmasqPlist,
         )
     }
@@ -254,8 +252,47 @@ extension Machine {
     func caddyFirewallWatcherFiles() {
         write(renderCaddyFirewallWatcher(), to: caddyFirewallWatcher)
         write(
-            renderCaddyFirewallPlist(prefix: prefix, watcher: caddyFirewallWatcher, socketfilterfw: socketfilterfw),
+            caddyFirewallDaemon.renderPlist(watcher: caddyFirewallWatcher, args: [prefix, socketfilterfw]),
             to: caddyFirewallPlist,
         )
+    }
+}
+
+extension Machine {
+    /// The entries of the stand-in macOS firewall, one `<path>\t<Allow or Block>` per line.
+    var firewallList: String {
+        "\(dir)/firewall-list"
+    }
+
+    /// While this file is there, the stand-in firewall's `--remove` fails.
+    var firewallRemoveFails: String {
+        "\(dir)/firewall-remove-fails"
+    }
+
+    /// A macOS firewall that is on and lists `entries`, each a path and Allow or Block; `--add` lists a path as blocked, `--unblockapp` allows a listed one, and `--remove` drops one. `--getappblocked` names a program as blocked until the list allows it, as for a node no other machine reaches.
+    func firewall(_ entries: [(String, String)]) {
+        write(entries.map { "\($0.0)\t\($0.1)\n" }.joined(), to: firewallList)
+        fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
+        list='\(firewallList)'
+        edit() {
+          /usr/bin/awk -F '\\t' -v OFS='\\t' -v p="$2" "$1" "$list" > "$list.new" &&
+            /bin/mv "$list.new" "$list"
+        }
+        case "$1" in
+        --getglobalstate) echo 'Firewall is enabled. (State = 1)' ;;
+        --listapps)
+          i=0
+          while IFS="$(printf '\\t')" read -r path state; do
+            i=$((i + 1))
+            printf '%s : %s \\n\\t(%s incoming connections)\\n' "$i" "$path" "$state"
+          done < "$list" ;;
+        --getappblocked)
+          allowed=$(/usr/bin/awk -F '\\t' -v p="$2" '$1 == p && $2 == "Allow"' "$list")
+          [ -n "$allowed" ] || echo "Incoming connection to $2 is blocked " ;;
+        --add) printf '%s\\tBlock\\n' "$2" >> "$list" ;;
+        --unblockapp) edit '$1 == p { $2 = "Allow" } 1' "$2" ;;
+        --remove) [ -e '\(firewallRemoveFails)' ] && exit 1; edit '$1 != p' "$2" ;;
+        esac
+        """)
     }
 }

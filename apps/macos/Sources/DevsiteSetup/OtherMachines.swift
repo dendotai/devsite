@@ -1,78 +1,15 @@
-// The checks of the devsite node (ADR 0005), which `doctor` runs first, and of the other machines' nodes as this one reaches them.
+// The other machines' devsite nodes (ADR 0005): the checks that they reach this one and this one reaches them, and the port `--peer-port` saves for one.
 import DevsiteMachine
 import DevsiteNodeApi
 import DevsiteSteps
 import Foundation
 
 extension CheckId {
-    static let nodeAnswers = CheckId("node-answers")
-    static let nodeVersion = CheckId("node-version")
-    static let nodeApp = CheckId("node-app")
-    static let nodeFirewall = CheckId("node-firewall")
-    static let nodeProjects = CheckId("node-projects")
     static let nodeTailnetListener = CheckId("node-tailnet-listener")
     static let otherMachine = CheckId("other-machine")
 }
 
-extension Set<CheckId> {
-    /// What a start of the devsite node from devsite.app changes.
-    static let nodeStart: Set = [.nodeAnswers, .nodeVersion, .nodeApp]
-}
-
 extension Context {
-    /// A project whose devsite is newer than the node may need what the node lacks.
-    func nodeChecks(_ node: NodeAnswer) -> [Check] {
-        let label = "the devsite node answers on \(nodeAddress)"
-        guard case let .answered(status) = node else {
-            guard case let .failed(why) = node else { return [] }
-            let fix = "\(initFix); the devsite node's log is \(nodeLog)"
-            return [.red(.nodeAnswers, label, why, fix: fix, hasStep: true)]
-        }
-        let versionLabel = "the devsite node runs devsite \(devsiteVersion) or newer"
-        var checks: [Check] = [
-            .green(.nodeAnswers, label, "devsite \(status.version), pid \(status.pid)"),
-            isOlder(status.version, devsiteVersion)
-                ? .red(.nodeVersion, versionLabel, "it runs \(status.version)", fix: initFix, hasStep: true)
-                : .green(.nodeVersion, versionLabel),
-            appCheck(status.runtime),
-        ]
-        if let runtime = status.runtime, status.answersOnTailnet == false {
-            checks += firewallChecks(runtime)
-        }
-        let newer = status.projects.sorted { $0.key < $1.key }
-            .filter { !$0.value.devsiteVersion.isEmpty && isOlder(status.version, $0.value.devsiteVersion) }
-        let projectsLabel = "no project runs a devsite newer than the devsite node"
-        if let first = newer.first {
-            checks.append(.red(
-                .nodeProjects, projectsLabel,
-                newer.map { "\($0.key) runs \($0.value.devsiteVersion)" }.joined(separator: ", "),
-                fix: "the devsite node updates itself; \(initFix) in \(first.value.folder) to update it at once",
-            ))
-        } else {
-            checks.append(.green(.nodeProjects, projectsLabel))
-        }
-        return checks
-    }
-
-    /// The app holds the node's identity: macOS names devsite in Login Items, and only the signed app reads the Tailscale secret with no prompt (#180).
-    private func appCheck(_ runtime: String?) -> Check {
-        let label = "the devsite node runs from devsite.app, signed by devsite"
-        guard runsFromApp(runtime) else {
-            return .red(.nodeApp, label, "it runs from \(runtime ?? "an older devsite")", fix: initFix, hasStep: true)
-        }
-        return signedByDevsite(appPath)
-            ? .green(.nodeApp, label)
-            : .red(.nodeApp, label, "\(appPath) is not signed by devsite's Team ID", fix: initFix, hasStep: true)
-    }
-
-    /// The macOS firewall lists a program it blocks as "Block incoming connections", and a program nobody answered its prompt for stays listed that way, as under launchd (#126). The node then still answers on 127.0.0.1, and no other machine reaches it. A path the firewall does not list reads as permitted, and so does a signed program the firewall lets through while it lists it as blocked, which is why the check also needs the failed call.
-    private func firewallChecks(_ runtime: String) -> [Check] {
-        guard firewall.isOn else { return [] }
-        let label = "the macOS firewall lets other machines reach the devsite node"
-        let blocked = Check.red(.nodeFirewall, label, "it blocks \(runtime)", fix: initFix, hasStep: true)
-        return [firewall.blocks(runtime) ? blocked : .green(.nodeFirewall, label)]
-    }
-
     /// The program lsof names as listening on a port: its command, and its command with its pid for the detail line.
     private func holderOf(_ port: Int) -> (name: String, command: String)? {
         let lsof = exec("lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fpc"], seconds: TimeLimit.read)
@@ -105,6 +42,20 @@ extension Context {
                 fix: "stop \(holder.command); the devsite node takes the port within \(refresh) s",
             )
         }
+    }
+
+    /// The node saves the port in its state file, as for a port that machine's node tells (#171); nil once saved, else why it was not. check: the node only answers whether it would save it.
+    func savePeerPort(_ peer: PeerPort, check: Bool) async -> String? {
+        let body: [String: Any] = ["machine": peer.machine, "port": peer.port, "check": check]
+        // The node reads `tailscale status` for the machine's IP, which can take 3 s.
+        guard let answer = await httpPost("\(nodeUrl)/peer-ports", json: body, seconds: 6) else {
+            return "the devsite node does not answer on \(nodeAddress)"
+        }
+        if answer.succeeded {
+            return nil
+        }
+        let error = (answer.json() as? [String: Any])?["error"] as? String
+        return error ?? "the devsite node answered HTTP \(answer.status)"
     }
 }
 
@@ -184,4 +135,23 @@ func osFallbackPortOf(_ status: Status, peerPort: Int) -> (machine: String, port
           let machine = status.tailnetName else { return nil }
     let port = portOf(fallback)
     return peerPorts(peerPort).contains(port) ? nil : (machine, port)
+}
+
+/// `--peer-port <machine>=<port>`: the port that machine's node listens on.
+struct PeerPort {
+    let machine: String
+    let port: Int
+
+    /// The machine's name may hold any character, so the port follows the last =.
+    static func parse(_ value: String) -> Result<PeerPort, StopError> {
+        let usage = "--peer-port takes <machine>=<port>, as `--peer-port 'Mac mini=52011'`"
+        guard let equals = value.lastIndex(of: "=")
+        else { return .failure(StopError("\(usage); \(value) names no port")) }
+        guard equals != value.startIndex else { return .failure(StopError("\(usage); \(value) names no machine")) }
+        let portText = String(value[value.index(after: equals)...])
+        guard portText.wholeMatch(of: /\d+/) != nil, let number = Int(portText), isPort(number) else {
+            return .failure(StopError("\(usage); \(portText.isEmpty ? "nothing" : portText) is not a port (1-65535)"))
+        }
+        return .success(PeerPort(machine: String(value[..<equals]), port: number))
+    }
 }

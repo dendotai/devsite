@@ -1,4 +1,5 @@
 // The macOS firewall and Homebrew's Caddy (#250): the firewall keys an entry on the Cellar path, which a `brew upgrade` changes, and it drops every connection from another machine to a Caddy it does not list, with no prompt under launchd.
+@testable import DevsiteDaemons
 import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
@@ -13,28 +14,6 @@ private func homebrewCaddy(_ machine: Machine) throws -> String {
     try FileManager.default.removeItem(atPath: link)
     try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "\(cellar)/caddy")
     return resolvedPath("\(cellar)/caddy")
-}
-
-/// A macOS firewall that is on and lists `entries`, each a path and Allow or Block; `--add` lists a path as blocked, `--unblockapp` allows a listed one, and `--remove` drops one.
-private func firewall(_ machine: Machine, _ entries: [(String, String)]) {
-    let list = "\(machine.dir)/firewall-list"
-    write(entries.map { "\($0.0)\t\($0.1)\n" }.joined(), to: list)
-    machine.fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
-    list='\(list)'
-    edit() { /usr/bin/awk -F '\\t' -v OFS='\\t' -v p="$2" "$1" "$list" > "$list.new" && /bin/mv "$list.new" "$list"; }
-    case "$1" in
-    --getglobalstate) echo 'Firewall is enabled. (State = 1)' ;;
-    --listapps)
-      i=0
-      while IFS="$(printf '\\t')" read -r path state; do
-        i=$((i + 1))
-        printf '%s : %s \\n\\t(%s incoming connections)\\n' "$i" "$path" "$state"
-      done < "$list" ;;
-    --add) printf '%s\\tBlock\\n' "$2" >> "$list" ;;
-    --unblockapp) edit '$1 == p { $2 = "Allow" } 1' "$2" ;;
-    --remove) edit '$1 != p' "$2" ;;
-    esac
-    """)
 }
 
 private func machineWithCaddy() throws -> (Machine, String) {
@@ -52,7 +31,7 @@ private func oldCaddy(_ machine: Machine) -> String {
 
 @Test func `a firewall that allows only the Caddy Cellar path before an upgrade: doctor is red`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(oldCaddy(machine), "Allow")])
+    machine.firewall([(oldCaddy(machine), "Allow")])
     let result = machine.run()
     #expect(result.stdout.contains("✗ \(label) — it does not list \(real)"))
     #expect(result.status == 1)
@@ -60,22 +39,22 @@ private func oldCaddy(_ machine: Machine) -> String {
 
 @Test func `a firewall that lists Caddy's Cellar path as blocked: red, naming the block`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Block")])
+    machine.firewall([(real, "Block")])
     let result = machine.run()
     #expect(result.stdout.contains("✗ \(label) — it blocks \(real)"))
 }
 
 @Test func `a firewall that allows Caddy's Cellar path: green`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     let result = machine.run()
     #expect(result.stdout.contains("✓ \(label)"))
 }
 
 @Test func `setup adds and allows Caddy's Cellar path, and drops the entry of a Cellar path that is gone`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(oldCaddy(machine), "Allow")])
-    machine.fake("sudo", "shift 3\nexec /bin/sh \"$@\"")
+    machine.firewall([(oldCaddy(machine), "Allow")])
+    machine.sudoRunsScript()
     let result = machine.run(["setup"], typing: "y")
     #expect(result.stdout.contains("Step 1 of 1: let other machines reach Caddy through the macOS firewall  [sudo]"))
     #expect(result.stdout.contains("  sudo \(machine.socketfilterfw) --remove \(oldCaddy(machine))"))
@@ -83,7 +62,7 @@ private func oldCaddy(_ machine: Machine) -> String {
     #expect(result.stdout.contains("  sudo \(machine.socketfilterfw) --unblockapp \(real)"))
     let after = try #require(result.stdout.components(separatedBy: "Checks after this run").last)
     #expect(after.contains("✓ \(label)"))
-    #expect(readText("\(machine.dir)/firewall-list") == "\(real)\tAllow\n")
+    #expect(readText(machine.firewallList) == "\(real)\tAllow\n")
     #expect(result.status == 0)
 }
 
@@ -96,7 +75,7 @@ private let runningLabel = "the running Caddy is the installed one"
 
 @Test func `a Caddy that runs a program Homebrew deleted in an upgrade: doctor is red`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     let old = "\(machine.prefix)/Cellar/caddy/2.11.7/bin/caddy"
     caddyRunsProgram(machine, old)
     let result = machine.run()
@@ -109,7 +88,7 @@ private let runningLabel = "the running Caddy is the installed one"
 
 @Test func `a Caddy that runs the installed program: green`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     caddyRunsProgram(machine, real)
     let result = machine.run()
     #expect(result.stdout.contains("✓ \(runningLabel)"))
@@ -117,7 +96,7 @@ private let runningLabel = "the running Caddy is the installed one"
 
 @Test func `setup restarts a Caddy that runs a program Homebrew deleted`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     caddyRunsProgram(machine, "\(machine.prefix)/Cellar/caddy/2.11.7/bin/caddy")
     let result = machine.run(["setup"], typing: "y")
     #expect(result.stdout.contains("Step 1 of 1: restart Caddy, so it runs the installed program"))
@@ -128,7 +107,7 @@ private let watcherLabel = "devsite's Caddy firewall watcher and LaunchDaemon ar
 
 @Test func `a firewall that is on with no Caddy firewall watcher: doctor is red, with init as the fix`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     try FileManager.default.removeItem(atPath: machine.caddyFirewallWatcher)
     try FileManager.default.removeItem(atPath: machine.caddyFirewallPlist)
     let result = machine.run()
@@ -140,7 +119,7 @@ private let watcherLabel = "devsite's Caddy firewall watcher and LaunchDaemon ar
 
 @Test func `a Caddy firewall watcher from another devsite version: red`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     write("#!/bin/zsh -f\n# an older watcher\n", to: machine.caddyFirewallWatcher)
     let result = machine.run()
     #expect(result.stdout.contains(
@@ -150,7 +129,7 @@ private let watcherLabel = "devsite's Caddy firewall watcher and LaunchDaemon ar
 
 @Test func `a Caddy firewall watcher as this devsite writes it: green`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     let result = machine.run()
     #expect(result.stdout.contains("✓ \(watcherLabel)"))
     #expect(result.status == 0)
@@ -168,7 +147,7 @@ private let watcherLabel = "devsite's Caddy firewall watcher and LaunchDaemon ar
 @Test func `setup writes the Caddy firewall watcher root-owned and loads its LaunchDaemon in the one sudo call`(
 ) throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     try FileManager.default.removeItem(atPath: machine.caddyFirewallWatcher)
     try FileManager.default.removeItem(atPath: machine.caddyFirewallPlist)
     machine.sudoRunsScript()
@@ -189,7 +168,7 @@ private let watcherLabel = "devsite's Caddy firewall watcher and LaunchDaemon ar
 
 @Test func `setup restarts a loaded Caddy firewall watcher whose script changed, with no new LaunchDaemon`() throws {
     let (machine, real) = try machineWithCaddy()
-    firewall(machine, [(real, "Allow")])
+    machine.firewall([(real, "Allow")])
     write("#!/bin/zsh -f\n# an older watcher\n", to: machine.caddyFirewallWatcher)
     machine.sudoRunsScript()
     machine.fake("launchctl", "exit 0")

@@ -1,4 +1,5 @@
 // `devsite uninstall`: removes what the setup wrote on this machine (ADR 0007), then asks before it changes the Caddy config or a thing the user or other machines also use. `bunx devsite uninstall` runs it.
+import DevsiteDaemons
 import DevsiteMachine
 import DevsiteSteps
 import Foundation
@@ -163,17 +164,7 @@ extension Context {
 
     /// What the setup wrote that is devsite's alone; one y removes all of it.
     private func ownSteps() -> [Step] {
-        var steps: [Step] = []
-        if exists(appPath) || exists(launchAgentPlist) {
-            steps.append(Step(
-                text: "stop the devsite node, unregister it, and remove devsite.app",
-                details: [appPath, launchAgentPlist].filter(exists), fixes: [],
-                action: .run { [self] in
-                    try await stopNode(rerun: "`bunx devsite uninstall`")
-                    try? FileManager.default.removeItem(atPath: appPath)
-                },
-            ))
-        }
+        var steps = [removeNodeStep()].compactMap(\.self)
         let homeDirs = [supportDir, (nodeLog as NSString).deletingLastPathComponent].filter(exists)
         if !homeDirs.isEmpty {
             steps.append(Step(
@@ -187,41 +178,22 @@ extension Context {
             ))
         }
         steps += rootFileSteps()
-        if case .missing = secretState() {} else {
-            steps.append(Step(
-                text: "delete the Tailscale OAuth client secret from the login Keychain",
-                details: [secretItem], fixes: [],
-                action: .afterRoot { [self] in
-                    guard exec("security", ["delete-generic-password"] + secretArgs, seconds: TimeLimit.prompt)
-                        .status == 0
-                    else {
-                        throw StepFailure("`security` could not delete the secret from the login Keychain")
-                    }
-                },
-            ))
-        }
+        steps += [removeSecretStep()].compactMap(\.self)
         return sortSteps(steps)
     }
 
-    /// devsite's root LaunchDaemons and files, removed in the one sudo call.
+    /// devsite's root LaunchDaemons and files, then the firewall entries devsite added, removed in the one sudo call. The directory of the root files holds the records of those entries, so it goes last in the last step: a removal that fails ends that step's chain and keeps the records for the next run.
     private func rootFileSteps() -> [Step] {
-        var steps: [Step] = []
-        if let commands = removeCaddyFirewallCommands() {
-            let paths = caddyFirewallPaths
-            steps.append(Step(
-                text: "stop devsite's Caddy firewall watcher and remove its LaunchDaemon and root files",
-                details: [paths.plist, paths.watcher].filter(exists), fixes: [],
-                action: .root(commands),
-            ))
+        var removals = [removeCaddyFirewallWatcher(), removeDnsmasq(), removeFirewallEntries()].compactMap(\.self)
+        let dir = rootFilesDir(env)
+        if exists(dir) {
+            var last = removals.popLast() ?? RootRemoval(text: "remove devsite's root files", files: [], commands: [])
+            last.files.append(dir)
+            last.commands.append(RootCommand(["rm", "-rf", dir]))
+            removals.append(last)
         }
-        if let commands = removeDnsmasqCommands() {
-            let paths = dnsmasqPaths
-            steps.append(Step(
-                text: "stop devsite's dnsmasq and remove its LaunchDaemon and root files",
-                details: [paths.plist, paths.rootDir], fixes: [],
-                action: .root(commands),
-            ))
+        return removals.map { removal in
+            Step(text: removal.text, details: removal.files, fixes: [], action: .root(removal.commands))
         }
-        return steps
     }
 }

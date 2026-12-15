@@ -1,4 +1,5 @@
 // The setup's plan and run: the steps, one y for all of them, and one sudo password for every root step, with each root step run on its own so a failed one leaves the ones after it to run (#122).
+import DevsiteMachine
 import Foundation
 
 /// A command of the one sudo call: a program and its arguments; shown: the line the run prints in place of the command, for one too long to read.
@@ -77,6 +78,24 @@ package struct StepFailure: Error {
     package init(_ message: String) {
         self.message = message
     }
+}
+
+/// One root step of uninstall. files: what it removes, which the plan names.
+package struct RootRemoval {
+    package let text: String
+    package var files: [String]
+    package var commands: [RootCommand]
+
+    package init(text: String, files: [String], commands: [RootCommand]) {
+        self.text = text
+        self.files = files
+        self.commands = commands
+    }
+}
+
+/// The directory of devsite's root-owned files, which a root step makes before it writes there.
+package func makeRootFilesDir(_ env: [String: String]) -> RootCommand {
+    RootCommand(["install", "-d", "-m", "755", rootFilesDir(env)])
 }
 
 package func shellQuote(_ arg: String) -> String {

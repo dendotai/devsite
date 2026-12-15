@@ -1,42 +1,8 @@
 // Keeps Homebrew's Caddy and devsite's dnsmasq reachable from other machines through a `brew upgrade` (#250, ADR 0009). An upgrade leaves the old process running, and the macOS firewall drops other machines' connections to a program it does not list as allowed, or whose file is gone. The node watches `<brew prefix>/opt` with kqueue, because Homebrew deletes and recreates `opt/<formula>` on every upgrade (`Keg#optlink`), and it looks again at its own start. Changes to the firewall's list need root, so the node posts a notify(3) notification to devsite's root LaunchDaemons, which do them.
+import DevsiteDaemons
 import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
-
-/// devsite's Caddy firewall watcher lets the installed Caddy through the firewall on this notification.
-package let caddyFirewallNotification = "ai.den.devsite.caddy-firewall"
-/// devsite's dnsmasq watcher restarts dnsmasq on this notification; its start lets the installed program through the firewall.
-package let dnsmasqNotification = "ai.den.devsite.dnsmasq"
-
-/// A process `ps` lists, with its start, which `ps` gives to the second.
-struct ListedProcess {
-    let pid: Int
-    let user: String
-    let started: Date
-    let args: String
-
-    var program: String {
-        String(args.split(separator: " ").first ?? "")
-    }
-}
-
-/// The lines of `ps -axo pid=,user=,lstart=,args=`: lstart is five words, as `Mon Jan  6 10:00:00 2020`, in local time.
-func parseProcesses(_ text: String) -> [ListedProcess] {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "EEE MMM d HH:mm:ss yyyy"
-    return text.split(separator: "\n").compactMap { line in
-        let words = line.split(separator: " ", omittingEmptySubsequences: true)
-        guard words.count > 7, let pid = Int(words[0]),
-              let started = formatter.date(from: words[2 ... 6].joined(separator: " ")) else { return nil }
-        return ListedProcess(
-            pid: pid,
-            user: String(words[1]),
-            started: started,
-            args: words[7...].joined(separator: " "),
-        )
-    }
-}
 
 /// What the node reads and runs for the repair.
 struct BrewUpgrades {
@@ -50,20 +16,6 @@ struct BrewUpgrades {
     /// The program's stdout, or nil when it fails.
     private func output(_ program: String, _ args: [String], seconds: Double) -> String? {
         ProgramCall(program, args, env: env, seconds: seconds).runNow().succeeded
-    }
-
-    /// The installed program of a formula and when Homebrew installed it; a process that started before then runs a program the upgrade or a reinstall replaced. Its status-change time, because a pour keeps the bottle's creation and modification times, from the day the bottle was built; any later change of the file's status (a chmod, an extended attribute) also counts, at the cost of one restart. Whole seconds, as `ps` gives a start: a Caddy that setup started in the second of its install is not older.
-    private func installed(_ formula: String, _ program: String) -> (path: String, at: Date)? {
-        guard let keg = realpath("\(prefix)/opt/\(formula)") else { return nil }
-        let path = "\(keg)/\(program)"
-        var info = stat()
-        guard stat(path, &info) == 0 else { return nil }
-        let changed = info.st_ctimespec
-        return (path, Date(timeIntervalSince1970: Double(changed.tv_sec)))
-    }
-
-    private func post(_ notification: String) {
-        _ = output(systemPath(env, ["usr", "bin", "notifyutil"]), ["-p", notification], seconds: TimeLimit.read)
     }
 
     private func firewallAllows(_ program: String) -> Bool {
@@ -83,19 +35,18 @@ struct BrewUpgrades {
 
     /// Runs once after an upgrade, at the node's start, or after any other change in `opt`.
     func repair() {
-        let processes =
-            parseProcesses(output("ps", ["-axo", "pid=,user=,lstart=,args="], seconds: TimeLimit.read) ?? "")
+        let processes = listedProcesses(env)
         repairCaddy(processes)
-        repairDnsmasq(processes)
+        restartUpgradedDnsmasq(env, prefix: prefix, processes)
     }
 
     /// Only Homebrew's Caddy that `brew services` runs as this user gets the restart; a root one, or one of another installer, is the user's to restart (`devsite doctor` names it).
     private func repairCaddy(_ processes: [ListedProcess]) {
-        guard let installed = installed("caddy", "bin/caddy"), !caddyIsTheUsers else { return }
+        guard let installed = installedProgram(prefix: prefix, "caddy", "bin/caddy"), !caddyIsTheUsers else { return }
         let program = installed.path
         if firewall.isOn, !firewallAllows(program) {
             logError("the macOS firewall does not let \(program) through; devsite's Caddy firewall watcher adds it")
-            post(caddyFirewallNotification)
+            notifyCaddyFirewallWatcher(env)
             if !waitUntilAllowed(program) {
                 logError("the macOS firewall still does not let \(program) through; run `devsite doctor`")
             }
@@ -125,20 +76,6 @@ struct BrewUpgrades {
             Thread.sleep(forTimeInterval: 0.25)
         }
         return firewallAllows(program)
-    }
-
-    /// devsite's dnsmasq runs as root, so its restart is the dnsmasq watcher's.
-    private func repairDnsmasq(_ processes: [ListedProcess]) {
-        guard let installed = installed("dnsmasq", "sbin/dnsmasq"),
-              let dnsmasq = processes.first(where: {
-                  $0.program == "\(prefix)/opt/dnsmasq/sbin/dnsmasq" && $0.args
-                      .contains("--conf-file=\(dnsmasqConf(env))")
-              }),
-              dnsmasq.started < installed.at else { return }
-        logError(
-            "devsite's dnsmasq (pid \(dnsmasq.pid)) started before Homebrew installed \(installed.path); restarting it",
-        )
-        post(dnsmasqNotification)
     }
 }
 

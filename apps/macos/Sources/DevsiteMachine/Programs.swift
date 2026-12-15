@@ -1,4 +1,4 @@
-// The one way the node and the setup run a program and wait for its answer (`tailscale`, `brew`, `security`): where they look for it, its environment, and its time limit. A program the user sees and types into (`sudo`, `brew install`) runs in the terminal instead (Sources/DevsiteSetup/Context.swift).
+// The one way the node and the setup run a program and wait for its answer (`tailscale`, `brew`, `security`): where they look for it, its environment, and its time limit. A program the user sees and types into (`sudo`, `brew install`) runs in the terminal instead (Sources/DevsiteSteps/Context.swift).
 import Foundation
 
 /// How long a program may take, by what can hold it up.

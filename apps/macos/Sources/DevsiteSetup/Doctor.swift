@@ -1,4 +1,5 @@
 // `devsite doctor`: checks the devsite node first, prints how this machine is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
+import DevsiteDaemons
 import DevsiteMachine
 import DevsiteNodeApi
 import DevsiteSteps
@@ -32,12 +33,14 @@ extension Context {
         func line(_ text: String) {
             write("  \(text)\n")
         }
-        func dnsmasqLines() {
-            let paths = dnsmasqPaths
-            line("dnsmasq: \(describeDnsmasq(reading.dns))")
-            let rootFiles = [paths.conf, paths.watcher, paths.firewallAdded].map(pathOrNotWritten)
-            line("devsite's root files: \(rootFiles.joined(separator: ", "))")
-            line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(paths.plist))")
+        func rootLines() {
+            let (dnsmasq, caddyFirewall) = (dnsmasqPaths, caddyFirewallPaths)
+            line("dnsmasq: \(describe(reading.dns))")
+            let rootFiles = [dnsmasqConf(env), dnsmasq.watcher, caddyFirewall.watcher]
+                + FirewallRecord.allCases.map { $0.path(env) }
+            line("devsite's root files: \(rootFiles.map(pathOrNotWritten).joined(separator: ", "))")
+            line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(dnsmasq.plist))")
+            line("devsite's Caddy firewall LaunchDaemon: \(pathOrNotWritten(caddyFirewall.plist))")
         }
         write("\n\(paint(.bold, "Setup"))\n")
         line("devsite's files: \(supportDir)")
@@ -53,7 +56,7 @@ extension Context {
             if case let .unknown(why) = reading.caddy {
                 line("Caddy: an install devsite does not know (\(why))")
             }
-            dnsmasqLines()
+            rootLines()
             return
         }
         line("Caddy: \(describeKind(install))")
@@ -69,7 +72,7 @@ extension Context {
         line("Service manager: \(manager)")
         line("Runs as: \(install.user == .root ? "root" : "you") (\(install.userSource))")
         line("Caddy storage: \(storage.root ?? "not read by devsite") (\(storage.source))")
-        dnsmasqLines()
+        rootLines()
     }
 
     /// A name the node holds for a folder outside this repo belongs to another project: the two would take turns at one URL.

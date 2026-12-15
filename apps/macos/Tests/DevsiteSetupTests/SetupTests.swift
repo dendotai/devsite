@@ -1,4 +1,5 @@
 // `devsite setup` scenarios for the plan, the prompt, the sudo call, and the devsite node's steps: the built program run over a scratch machine (Tests/DevsiteSetupTests/Machine.swift).
+import DevsiteMachine
 @testable import DevsiteSetup
 import DevsiteSteps
 import Foundation
@@ -141,7 +142,7 @@ private func firewallBlocks(_ machine: Machine, listed: Bool = false) {
     let machine = try setUpMachine()
     try machine.nodeAnswers(status: ["answersOnTailnet": false])
     firewallBlocks(machine)
-    sudoRuns(machine)
+    machine.sudoRunsScript()
     let result = machine.run(["setup"], typing: "y")
     #expect(result.stdout.contains(
         "Step 1 of 1: let other machines reach the devsite node through the macOS firewall  [sudo]",
@@ -150,9 +151,18 @@ private func firewallBlocks(_ machine: Machine, listed: Bool = false) {
     // --unblockapp alone adds no entry, so a runtime the firewall does not list is added first (#252).
     #expect(result.stdout.contains("  sudo \(socketfilterfw) --add \(machine.nodeProgram)"))
     #expect(result.stdout.contains("  sudo \(socketfilterfw) --unblockapp \(machine.nodeProgram)"))
-    // The call log holds one line per line of the call, and sudo's prompt holds a newline.
-    #expect(result.calls.joined(separator: "\n").contains(
-        "sudo -p \n  Password for sudo (%u):  sh -c { \(socketfilterfw) --add \(machine.nodeProgram) && "
+    // An entry the setup adds goes to its record, for `uninstall` (#290).
+    let dir = "\(machine.systemRoot)/Library/Application Support/devsite"
+    #expect(result.stdout.contains(
+        "     record the entry in \(dir)/setup-firewall-added, so `devsite uninstall` removes it\n",
+    ))
+    #expect(readText("\(dir)/setup-firewall-added") == "\(machine.nodeProgram)\n")
+    let script = try #require(machine.sudoScripts(result).first)
+    #expect(script.hasPrefix(
+        "{ install -d -m 755 '\(dir)' && sh -c ",
+    ))
+    #expect(script.hasSuffix(
+        " && \(socketfilterfw) --add \(machine.nodeProgram) && "
             + "\(socketfilterfw) --unblockapp \(machine.nodeProgram); } || failed=1; exit ${failed:-0}",
     ))
     #expect(result.programs.count { $0 == "sudo" } == 1)

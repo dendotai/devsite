@@ -24,13 +24,13 @@ package func nodeLogFile(_ env: [String: String]) -> String {
     "\(userHome(env))/Library/Logs/devsite/node.log"
 }
 
-/// devsite's dnsmasq runs as root, so its files sit outside the home.
-package func dnsmasqDir(_ env: [String: String]) -> String {
+/// The directory of devsite's root-owned files: its two root watchers run as root, so their files sit outside the home.
+package func rootFilesDir(_ env: [String: String]) -> String {
     systemPath(env, ["Library", "Application Support", "devsite"])
 }
 
 package func dnsmasqConf(_ env: [String: String]) -> String {
-    "\(dnsmasqDir(env))/dnsmasq.conf"
+    "\(rootFilesDir(env))/dnsmasq.conf"
 }
 
 /// Caddy's admin API.
@@ -43,6 +43,11 @@ package func realpath(_ path: String) -> String? {
     guard let resolved = Darwin.realpath(path, nil) else { return nil }
     defer { free(resolved) }
     return String(cString: resolved)
+}
+
+/// As above; the path itself when it does not exist.
+package func resolvedPath(_ path: String) -> String {
+    realpath(path) ?? path
 }
 
 /// A file's text, or nil when it cannot be read.

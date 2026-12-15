@@ -1,4 +1,5 @@
 // `devsite doctor`'s checks of devsite's dnsmasq install (#252): the macOS firewall lets it through, and the installed watcher and LaunchDaemon are the ones this devsite writes.
+@testable import DevsiteDaemons
 @testable import DevsiteSetup
 import Foundation
 import Testing

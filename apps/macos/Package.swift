@@ -26,7 +26,7 @@ let package = Package(
         // The machine commands (ADR 0007): the setup, the checks `doctor` runs, `uninstall`, and `ca`.
         .target(
             name: "DevsiteSetup",
-            dependencies: ["DevsiteMachine", "DevsiteNodeApi", "DevsiteSteps"],
+            dependencies: ["DevsiteDaemons", "DevsiteMachine", "DevsiteNodeApi", "DevsiteSteps"],
             // A link to the npm package's page, as DevsiteNode's offline.html: the "node not running" page Caddy answers.
             resources: [.embedInCode("node-down.html")],
         ),
@@ -36,9 +36,12 @@ let package = Package(
         .target(name: "DevsiteNodeApi"),
         // What the machine commands share: a check, a step, the one sudo call, the questions, the diff, and how a command runs and prints.
         .target(name: "DevsiteSteps", dependencies: ["DevsiteMachine"]),
+        // The two root LaunchDaemons, for the setup and for the node's repair after a Homebrew upgrade.
+        .target(name: "DevsiteDaemons", dependencies: ["DevsiteMachine", "DevsiteSteps"]),
         .target(
             name: "DevsiteNode",
             dependencies: [
+                "DevsiteDaemons",
                 "DevsiteMachine",
                 "DevsiteNodeApi",
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
@@ -73,6 +76,7 @@ let package = Package(
             name: "DevsiteSetupTests",
             dependencies: [
                 "devsite",
+                "DevsiteDaemons",
                 "DevsiteMachine",
                 // For the sudo script of the root steps, which a test runs without sudo.
                 "DevsiteSetup",
