@@ -1,5 +1,6 @@
 // The install seam: where this machine's Caddy lives and how it runs, so the setup and `doctor` never assume one install. This file knows the Homebrew kind; another kind with no config file it can find (no caddy.config setting, no running Caddy's --config) stops the setup with a message that names the caddy.config setting.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 struct CaddyProcess {

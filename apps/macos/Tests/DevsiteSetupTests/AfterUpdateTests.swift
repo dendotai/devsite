@@ -21,8 +21,6 @@ private func openCalls(_ result: Run) -> [String] {
     result.calls.filter { $0.hasPrefix("open ") }
 }
 
-private let nodeStep = "the devsite node answers on 127.0.0.1:"
-
 @Test func `the marker and every check green: no Terminal, and the marker is gone`() throws {
     let machine = Machine()
     try machine.caddyRuns(routes: [nodeRoute()])
@@ -44,7 +42,7 @@ private let nodeStep = "the devsite node answers on 127.0.0.1:"
     let app = "\(machine.systemRoot)/Applications/devsite.app"
     #expect(openCalls(result) == ["open -a Terminal \(app)/Contents/Resources/devsite setup.command"])
     let shown = try String(contentsOfFile: machine.shownSteps, encoding: .utf8)
-    #expect(shown.hasPrefix(nodeStep))
+    #expect(shown == "node-answers\n")
     #expect(!FileManager.default.fileExists(atPath: machine.marker))
     #expect(result.status == 0)
 }

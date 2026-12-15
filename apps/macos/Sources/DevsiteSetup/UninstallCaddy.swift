@@ -1,5 +1,6 @@
 // `devsite uninstall`'s part for the user's Caddy config: the diff and the steps that delete devsite's part of it (CaddyRemoval.swift), asked about after devsite's own files.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 /// The user's config file as it is and without devsite's part. details: the objects a JSON file loses, for the plan. firstBackup: Caddyfile.pre-devsite, when the setup saved one.
@@ -38,7 +39,7 @@ extension Context {
         if dirGoes, let devsiteDir {
             steps.append(Step(
                 text: "delete devsite.d: devsite's route to the devsite node and its LAN guard snippet",
-                details: [devsiteDir], repair: nil,
+                details: [devsiteDir], fixes: [],
                 action: asRoot
                     ? .root([RootCommand(["rm", "-rf", devsiteDir])])
                     : .run { try? FileManager.default.removeItem(atPath: devsiteDir) },
@@ -76,7 +77,7 @@ extension Context {
         let last = backups(userFile).last
         let next = file.next
         return Step(
-            text: "delete devsite's part of \(userFile), as the diff below shows", details: file.details, repair: nil,
+            text: "delete devsite's part of \(userFile), as the diff below shows", details: file.details, fixes: [],
             action: asRoot
                 ? .root([RootCommand(["cp", userFile, last]), RootCommand(["cp", temps.write(next), userFile])])
                 : .run {
@@ -95,14 +96,14 @@ extension Context {
         if manual {
             return Step(
                 text: "reload Caddy yourself, so it stops serving devsite's route",
-                details: ["\(manualNote("caddy.run")), so uninstall does not reload it"], repair: nil,
+                details: ["\(manualNote("caddy.run")), so uninstall does not reload it"], fixes: [],
                 action: .handed(shellLine(reload)),
             )
         }
         if asRoot {
-            return Step(text: text, repair: nil, action: .root([RootCommand(reload)]))
+            return Step(text: text, fixes: [], action: .root([RootCommand(reload)]))
         }
-        return Step(text: text, repair: nil, action: .run(inTerminal(reload)))
+        return Step(text: text, fixes: [], action: .run(inTerminal(reload)))
     }
 
     /// A Caddy with no config file holds devsite's objects only in its live config.
@@ -119,14 +120,14 @@ extension Context {
             return .plan(CaddyRemoval(steps: ops.map { request in
                 Step(
                     text: "\(request.planLine.replacing(/^deletes/, with: "delete")) yourself",
-                    details: ["\(manualNote("caddy.run")), so uninstall does not do it"], repair: nil,
+                    details: ["\(manualNote("caddy.run")), so uninstall does not do it"], fixes: [],
                     action: .handed(shellLine(["curl", "-X", "DELETE", "\(adminBase)\(request.path)"])),
                 )
             }, changes: [], firstBackup: nil))
         }
         let step = Step(
             text: "delete devsite's objects from Caddy through its admin API",
-            details: ops.map(\.planLine), repair: nil,
+            details: ops.map(\.planLine), fixes: [],
             action: .run { [self] in try await sendOps(ops) },
         )
         return .plan(CaddyRemoval(steps: [step], changes: [], firstBackup: nil))

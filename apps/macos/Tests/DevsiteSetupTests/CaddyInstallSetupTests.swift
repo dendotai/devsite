@@ -1,6 +1,7 @@
 // `devsite setup`'s install, start, and load of Caddy: Homebrew's Caddy or another install, a root Caddy under sudo, and caddy.run manual. The built program run over a scratch machine (Tests/DevsiteSetupTests/Machine.swift).
 import DevsiteMachine
 @testable import DevsiteSetup
+import DevsiteSteps
 import Foundation
 import Testing
 

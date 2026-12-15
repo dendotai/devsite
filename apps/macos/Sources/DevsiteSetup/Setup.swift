@@ -1,6 +1,7 @@
 // `devsite setup`: runs the checks `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteSteps
 
 struct SetupOptions {
     var dryRun = false
@@ -94,7 +95,12 @@ extension Context {
                 if readAgain, let before {
                     caddy = await (before.install, findStorage(before.install))
                 } else {
-                    checks.append(.red("devsite knows this machine's Caddy install", why, fix: unknownFix()))
+                    checks.append(.red(
+                        .caddyKnown,
+                        "devsite knows this machine's Caddy install",
+                        why,
+                        fix: unknownFix(),
+                    ))
                 }
             case let .known(install):
                 caddy = await (install, findStorage(install))
@@ -157,7 +163,7 @@ extension Context {
         let plan = await planSteps(input, temps)
         let changes = (caddy?.plan.changes ?? []) + plan.rootFileChanges
         // Printed until Caddy has the route, so a set-up machine prints nothing.
-        let routeMissing = read.checks.contains { $0.isRed && $0.repair == .load }
+        let routeMissing = read.checks.contains { $0.isRed && $0.hasStep && Set.caddyLoad.contains($0.id) }
         let jsonHelp = try caddy.map { $0.plan.printsJson && (!$0.plan.changes.isEmpty || routeMissing) } == true
             ? adaptedJson() : ""
         if options.dryRun {
@@ -174,7 +180,7 @@ extension Context {
         try await saveAndReport(peer)
         let afterRun = stepsAfterRun(plan)
         // A trust macOS refused waits for the screen; the phone steps come with the run where it succeeds.
-        let phoneSteps = afterRun.contains { $0.repair == .trust && $0.isRoot } || caImport?.replaces != nil
+        let phoneSteps = afterRun.contains { $0.fixes.contains(.caddyTrust) && $0.isRoot } || caImport?.replaces != nil
         let waitsOnUser = await printChecksAfter(
             afterRun, settings, before: caddy, phoneSteps: phoneSteps ? caddy?.install : nil,
         )
@@ -215,19 +221,6 @@ extension Context {
         } catch let failure as StepFailure {
             throw StopError("\ndevsite setup failed: \(failure.message)")
         }
-    }
-
-    /// The diff names a file by its path under the Caddyfile's directory, so its heading says which directory that is.
-    func relativeNote(_ changes: [FileChange]) -> String {
-        guard let change = changes.first(where: { $0.rel != $0.abs }),
-              change.abs.hasSuffix("/\(change.rel)") else { return "" }
-        return " (relative paths are in \(change.abs.dropLast(change.rel.count + 1)))"
-    }
-
-    /// Each piece ends with its own newline, so the pieces make one multi-file unified diff, whose relative labels patch(1) applies with -p0 from the Caddyfile's directory.
-    func printDiff(_ changes: [FileChange], _ temps: TempFiles) throws {
-        let diff = try changes.map { try unifiedDiff($0, temps) }.joined()
-        write("\n\(paint(.bold, "The diff\(relativeNote(changes))"))\n\n\(paintDiff(diff))\n")
     }
 
     /// changes: Caddy's files and devsite's dnsmasq files.
@@ -313,23 +306,23 @@ extension Context {
         _ steps: [Step], _ settings: Settings, before: PlannedCaddy?, phoneSteps: KnownInstall?,
     ) async -> Bool {
         let after = await readChecks(settings, before: before, readAgain: true).checks
-        let ran = Dictionary(steps.compactMap { step in
-            step.handedLine == nil && !step.isManual ? step.repair.map { ($0, step.text) } : nil
-        }) { first, _ in first }
-        let handedStep = Dictionary(steps.enumerated().compactMap { index, step in
-            step.handedLine == nil ? nil : step.repair.map { ($0, index + 1) }
-        }) { first, _ in first }
+        func step(for check: Check, where matches: (Step) -> Bool) -> Int? {
+            check.hasStep ? steps.firstIndex { matches($0) && $0.fixes.contains(check.id) } : nil
+        }
+        func handedStep(_ check: Check) -> Int? {
+            step(for: check) { $0.handedLine != nil }
+        }
         let checksAfter = after.map { check -> Check in
-            guard let repair = check.repair else { return check }
             var changed = check
-            if let step = handedStep[repair] {
+            if let index = handedStep(check) {
                 if check.isRed {
-                    changed.state = .red(fix: "do step \(step) below")
+                    changed.state = .red(fix: "do step \(index + 1) below")
                 } else {
                     changed.state = .skipped
-                    changed.detail = "waits on step \(step) below"
+                    changed.detail = "waits on step \(index + 1) below"
                 }
-            } else if check.isRed, let text = ran[repair] {
+            } else if check.isRed, let index = step(for: check, where: { $0.handedLine == nil && !$0.isManual }) {
+                let text = steps[index].text
                 changed.state = .red(fix: "read the output of the step \"\(text)\" above: it ran and this is still red")
             }
             return changed
@@ -339,9 +332,10 @@ extension Context {
         if let install = phoneSteps {
             await printPhoneSteps(findStorage(install))
         }
-        if handedStep.isEmpty, !checksAfter.contains(where: \.isRed) {
+        let waits = steps.contains { $0.handedLine != nil && !$0.fixes.isEmpty }
+        if !waits, !checksAfter.contains(where: \.isRed) {
             write("\nFrom now on, run `bun dev` in any project; it needs no sudo.\n")
         }
-        return checksAfter.contains { $0.isRed && $0.repair.map { handedStep[$0] != nil } == true }
+        return checksAfter.contains { $0.isRed && handedStep($0) != nil }
     }
 }

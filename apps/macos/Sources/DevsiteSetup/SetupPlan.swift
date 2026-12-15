@@ -1,5 +1,6 @@
 // The setup's plan: what `--ca -` and `--tailscale-secret -` read from stdin, and the steps for the checks that are not green, in the order they run.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 /// What `--ca -` or `--tailscale-secret -` read from stdin.
@@ -44,7 +45,7 @@ extension Context {
     /// The steps as the checks after the run name them: a trust macOS refused for no one at the screen is a step handed to the user.
     func stepsAfterRun(_ plan: SetupPlan) -> [Step] {
         guard plan.trustRefusedMarker.flatMap(readText)?.hasPrefix("refused") == true else { return plan.steps }
-        return plan.steps.map { $0.repair == .trust && $0.isRoot ? trustHanded($0) : $0 }
+        return plan.steps.map { $0.fixes.contains(.caddyTrust) && $0.isRoot ? trustHanded($0) : $0 }
     }
 
     /// Reads stdin for `--ca -` or `--tailscale-secret -`; a keyboard there has nothing to pipe, so the setup stops rather than wait.
@@ -93,71 +94,66 @@ extension Context {
     }
 
     /// A step for each check the setup can fix that is not green: a trust check with no CA yet counts, since the trust step has Caddy make it. A piped secret replaces the one in the Keychain, as for a secret made anew. The trust check read the old root, so an imported root decides the trust step.
-    private func repairs(_ input: PlanInput, _ temps: TempFiles) -> Set<Repair> {
-        var repairs = Set(input.read.checks.filter { check in
-            if case .green = check.state {
-                return false
-            }
-            return true
-        }.compactMap(\.repair))
+    private func checksNeedingStep(_ input: PlanInput, _ temps: TempFiles) -> Set<CheckId> {
+        var needed = Set(input.read.checks.filter { $0.hasStep && !$0.isGreen }.map(\.id))
         if input.piped.secret != nil {
-            repairs.insert(.tailscaleSecret)
+            needed.insert(.tailscaleSecret)
         }
         if let caImport = input.caImport {
             let cert = temps.write(caImport.root.certPem)
             if exec("security", ["verify-cert", "-c", cert, "-p", "ssl"], seconds: TimeLimit.slow).status == 0 {
-                repairs.remove(.trust)
+                needed.remove(.caddyTrust)
             } else {
-                repairs.insert(.trust)
+                needed.insert(.caddyTrust)
             }
         }
-        return repairs
+        return needed
     }
 
     /// A start would run Homebrew's Caddyfile, so a Caddy with no Caddyfile gets none; one the setup prints the JSON for gets no load either. `--ca -` restarts a running Caddy after an import, and again on a rerun while Caddy still serves another root. A start handed to the user leaves Caddy down, so the trust waits for the next run.
     private func caddyPart(
-        _ caddy: PlannedCaddy, _ input: PlanInput, _ repairs: inout Set<Repair>, _ temps: TempFiles,
+        _ caddy: PlannedCaddy, _ input: PlanInput, _ needed: inout Set<CheckId>, _ temps: TempFiles,
     ) async -> (steps: [Step], trust: TrustStep?) {
         if caddy.install.config.caddyfilePath == nil {
-            repairs.remove(.start)
+            needed.remove(.caddyAdmin)
         }
         if caddy.plan.printsJson {
-            repairs.remove(.load)
+            needed.subtract(.caddyLoad)
         }
         var plan = caddy.plan
-        if loadsConfig(plan, repairs) {
+        if loadsConfig(plan, needed) {
             plan.dropped = await droppedRoutes(plan)
         }
         let manual = input.settings.caddyRunManual
-        let chainRed = input.read.checks.contains { $0.label == chainLabel && $0.isRed }
-        var steps = caddyWriteSteps(plan, caddy.install, repairs, temps: temps)
+        let chainRed = input.read.checks.contains { $0.id == .caddyChain && $0.isRed }
+        var steps = caddyWriteSteps(plan, caddy.install, needed, temps: temps)
             + (input.caImport.map { [importStep($0)] } ?? [])
-            + caddyLoadSteps(plan, caddy.install, repairs, manual: manual)
+            + caddyLoadSteps(plan, caddy.install, needed, manual: manual)
         if input.piped.caRoot != nil, input.caImport != nil || chainRed, caddy.install.running != nil,
-           !repairs.contains(.start)
+           !needed.contains(.caddyAdmin)
         {
             steps.append(restartStep(caddy.install, manual: manual))
-        } else if repairs.contains(.restartCaddy), !repairs.contains(.start) {
+        } else if needed.contains(.caddyProgram), !needed.contains(.caddyAdmin) {
             steps.append(upgradeRestartStep(caddy.install, manual: manual))
         }
-        guard repairs.contains(.trust), !(manual && repairs.contains(.start)) else { return (steps, nil) }
+        guard needed.contains(.caddyTrust), !(manual && needed.contains(.caddyAdmin)) else { return (steps, nil) }
         let inStorage = caddy.storage.root.map(rootCrt(in:)).flatMap { exists($0) ? $0 : nil }
         return (steps, trustStep(rootFile: input.caImport.map { rootCrt(in: $0.storageRoot) } ?? inStorage, temps))
     }
 
     func planSteps(_ input: PlanInput, _ temps: TempFiles) async -> SetupPlan {
-        var repairs = repairs(input, temps)
+        var needed = checksNeedingStep(input, temps)
         var caddy: (steps: [Step], trust: TrustStep?) = ([], nil)
         if let found = input.caddy {
-            caddy = await caddyPart(found, input, &repairs, temps)
+            caddy = await caddyPart(found, input, &needed, temps)
         }
         let dnsmasq = input.read.dnsmasq
-        let dnsmasqPlan = repairs.contains(.runDnsmasq) ? dnsmasq.map { planDnsmasq($0, temps) } : nil
-        let node = nodeSteps(repairs, runtime: input.read.runtime)
-        let watcher = caddyFirewallWatcherSteps(repairs, input.caddy?.install, temps)
+        let dnsmasqPlan = needed.contains(anyOf: .dnsmasqRun) ? dnsmasq.map { planDnsmasq($0, temps) } : nil
+        let node = nodeSteps(needed, runtime: input.read.runtime)
+        let watcher = caddyFirewallWatcherSteps(needed, input.caddy?.install, temps)
         let steps = node.filter { !$0.isRoot } + caddy.steps + (caddy.trust.map { [$0.step] } ?? [])
-            + node.filter(\.isRoot) + caddyFirewallSteps(repairs, input.caddy?.install) + watcher.steps
-            + (dnsmasqPlan?.steps ?? []) + secretSteps(repairs, piped: input.piped.secret, terminal: input.terminal)
+            + node.filter(\.isRoot) + caddyFirewallSteps(needed, input.caddy?.install) + watcher.steps
+            + (dnsmasqPlan?.steps ?? []) + secretSteps(needed, piped: input.piped.secret, terminal: input.terminal)
         return SetupPlan(
             steps: sortSteps(steps), rootFileChanges: watcher.changes + (dnsmasqPlan?.changes ?? []),
             dnsmasqIp: dnsmasqPlan == nil ? nil : dnsmasq?.ip, trustRefusedMarker: caddy.trust?.refusedMarker,

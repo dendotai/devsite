@@ -16,7 +16,7 @@ private let pressYOrN = "Press y or n."
 private let switchLayout = "Press y or n. A non-Latin layout types another letter, so switch to a Latin layout."
 
 /// Reads keys from `terminal`; the default shows as `[Y/n]` or `[y/N]`.
-func confirm(_ question: String, defaultYes: Bool, terminal: Int32) -> Bool {
+package func confirm(_ question: String, defaultYes: Bool, terminal: Int32) -> Bool {
     let prompt = "\(question) \(defaultYes ? "[Y/n]" : "[y/N]") "
     var saved = termios()
     tcgetattr(terminal, &saved)
@@ -91,12 +91,12 @@ private func isOtherLayoutLetter(_ key: String) -> Bool {
 }
 
 /// The question needs a terminal on stdin: a pipe has no key to press.
-func stdinIsTerminal() -> Bool {
+package func stdinIsTerminal() -> Bool {
     isatty(STDIN_FILENO) == 1
 }
 
 /// A line typed with nothing shown, as a password prompt reads it; nil for Ctrl-C or the end of the input.
-func readHidden(_ question: String, terminal: Int32) -> String? {
+package func readHidden(_ question: String, terminal: Int32) -> String? {
     var saved = termios()
     tcgetattr(terminal, &saved)
     var raw = saved
@@ -123,7 +123,7 @@ func readHidden(_ question: String, terminal: Int32) -> String? {
     }
 }
 
-extension Context {
+package extension Context {
     /// The terminal the setup asks on: stdin, or, when stdin was a pipe a flag read (`--ca -`), the process's controlling terminal. nil when there is none.
     func askTerminal(stdinPiped: Bool) -> Int32? {
         guard stdinPiped else { return stdinIsTerminal() ? STDIN_FILENO : nil }
@@ -139,7 +139,7 @@ extension Context {
 }
 
 /// Closes a terminal askTerminal opened; stdin stays open.
-func closeAskTerminal(_ terminal: Int32?) {
+package func closeAskTerminal(_ terminal: Int32?) {
     if let terminal, terminal != STDIN_FILENO {
         close(terminal)
     }

@@ -1,5 +1,6 @@
 // The setup's Tailscale secret steps (#110, #180): the OAuth client secret (`dns` scope) that lets the devsite node write the split DNS route. devsite.app stores it in the login Keychain, so only devsite.app reads it with no prompt; the user keeps a copy in their secret store.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 /// Tailscale prints an OAuth client secret as `tskey-client-<client ID>-<secret>`.
@@ -105,11 +106,12 @@ extension Context {
     }
 
     /// piped: the secret from `--tailscale-secret -`, stored before the root steps and reported after them, since the node takes the route only once dnsmasq answers. With none, a manual step asks for it at a prompt that shows nothing typed. terminal: where that prompt reads.
-    func secretSteps(_ repairs: Set<Repair>, piped: String?, terminal: Int32?) -> [Step] {
+    func secretSteps(_ needed: Set<CheckId>, piped: String?, terminal: Int32?) -> [Step] {
         if let piped {
-            return [Step(text: secretStep, repair: .tailscaleSecret, action: .run { try storeOrFail(piped) })]
+            return [Step(text: secretStep, fixes: [.tailscaleSecret], action: .run { try storeOrFail(piped) })]
         }
-        if repairs.contains(.tailscaleSecret) {
+        guard needed.contains(.tailscaleSecret) else { return [] }
+        if case .missing = secretState() {
             let ask = Step(
                 text: secretStep,
                 details: [
@@ -117,30 +119,27 @@ extension Context {
                     "Choose Credential, then OAuth, then tick Write next to DNS.",
                     "Don't forget to back up the secret. Tailscale won't show it again.",
                 ],
-                repair: .tailscaleSecret,
+                fixes: [.tailscaleSecret],
                 action: .manual { try await askForSecret(terminal) },
             )
             return [ask]
         }
-        if repairs.contains(.limitSecret) {
-            let move = Step(
-                text: "store the Tailscale OAuth client secret again, so only devsite.app reads it with no prompt",
-                repair: .limitSecret,
-                action: .run {
-                    // `security` reads the old item with no prompt, because the item trusts it.
-                    let old = exec(
-                        "security",
-                        ["find-generic-password"] + secretArgs + ["-w"],
-                        seconds: TimeLimit.prompt,
-                    )
-                    guard old.status == 0, !old.out.isEmpty else { throw StepFailure(storeFailed) }
-                    try storeOrFail(old.out)
-                    await reportRoute()
-                },
-            )
-            return [move]
-        }
-        return []
+        let move = Step(
+            text: "store the Tailscale OAuth client secret again, so only devsite.app reads it with no prompt",
+            fixes: [.tailscaleSecret],
+            action: .run {
+                // `security` reads the old item with no prompt, because the item trusts it.
+                let old = exec(
+                    "security",
+                    ["find-generic-password"] + secretArgs + ["-w"],
+                    seconds: TimeLimit.prompt,
+                )
+                guard old.status == 0, !old.out.isEmpty else { throw StepFailure(storeFailed) }
+                try storeOrFail(old.out)
+                await reportRoute()
+            },
+        )
+        return [move]
     }
 
     private func askForSecret(_ terminal: Int32?) async throws {

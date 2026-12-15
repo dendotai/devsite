@@ -1,93 +1,24 @@
-// The checks `doctor` prints, and the setup plans a step for each red one that carries a repair: the devsite node's, Caddy's, and the other machines'.
+// Caddy's checks: its install, its firewall entry, devsite's route, and its certificates. `doctor` prints them, and the setup plans a step for each red one that has a step.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
-let initFix = "run `bunx devsite init`"
-
-/// What the setup does about a check that is not green. A check with no repair is one the setup only reports.
-enum Repair {
-    case install
-    case start
-    case load
-    case trust
-    case runDnsmasq
-    case tailscaleSecret
-    case limitSecret
-    case node
-    case unblockNode
-    case unblockCaddy
-    case restartCaddy
-    case caddyFirewallWatcher
+extension CheckId {
+    static let caddyKnown = CheckId("caddy-known")
+    static let caddyInstalled = CheckId("caddy-installed")
+    static let caddyFirewall = CheckId("caddy-firewall")
+    static let caddyProgram = CheckId("caddy-program")
+    static let caddyAdmin = CheckId("caddy-admin")
+    static let caddyRoute = CheckId("caddy-route")
+    static let caddyGuard = CheckId("caddy-guard")
+    static let caddyShadow = CheckId("caddy-shadow")
+    static let caddyChain = CheckId("caddy-chain")
+    static let caddyTrust = CheckId("caddy-trust")
 }
 
-enum CheckState {
-    case green
-    case red(fix: String)
-    case skipped
-}
-
-struct Check {
-    var state: CheckState
-    let label: String
-    var detail: String?
-    var repair: Repair?
-
-    static func green(_ label: String) -> Check {
-        green(label, nil, repair: nil)
-    }
-
-    static func green(_ label: String, _ detail: String?) -> Check {
-        green(label, detail, repair: nil)
-    }
-
-    static func green(_ label: String, repair: Repair?) -> Check {
-        green(label, nil, repair: repair)
-    }
-
-    static func green(_ label: String, _ detail: String?, repair: Repair?) -> Check {
-        Check(state: .green, label: label, detail: detail, repair: repair)
-    }
-
-    static func red(_ label: String, _ detail: String?, fix: String) -> Check {
-        red(label, detail, fix: fix, repair: nil)
-    }
-
-    static func red(_ label: String, _ detail: String?, fix: String, repair: Repair?) -> Check {
-        Check(state: .red(fix: fix), label: label, detail: detail, repair: repair)
-    }
-
-    static func skipped(_ label: String, _ detail: String) -> Check {
-        skipped(label, detail, repair: nil)
-    }
-
-    static func skipped(_ label: String, _ detail: String, repair: Repair?) -> Check {
-        Check(state: .skipped, label: label, detail: detail, repair: repair)
-    }
-
-    var isRed: Bool {
-        if case .red = state {
-            return true
-        }
-        return false
-    }
-}
-
-extension Context {
-    func printSection(_ heading: String, _ checks: [Check]) {
-        write("\n\(paint(.bold, heading))\n")
-        for check in checks {
-            let mark = switch check.state {
-            case .green: paint(.green, "✓")
-            case .red: paint(.red, "✗")
-            case .skipped: "–"
-            }
-            let detail = check.detail.map { paint(.dim, " — \($0)") } ?? ""
-            write("  \(mark) \(check.label)\(detail)\n")
-            if case let .red(fix) = check.state {
-                write("      fix: \(fix)\n")
-            }
-        }
-    }
+extension Set<CheckId> {
+    /// What a load of devsite's config into Caddy changes.
+    static let caddyLoad: Set = [.caddyRoute, .caddyGuard, .caddyShadow, .caddyChain]
 }
 
 // MARK: - Caddy's route
@@ -158,22 +89,28 @@ private func sourcesGuardLetsIn(_ route: [String: Any]) -> [String]? {
 private func routeChecks(_ servers: [String: Any]) -> [Check] {
     let routeLabel = "Caddy has devsite's route for *.internal and *.localhost"
     guard let found = findNodeRoute(servers) else {
-        return [.red(routeLabel, "no route names *.internal and *.localhost", fix: initFix, repair: .load)]
+        return [.red(.caddyRoute, routeLabel, "no route names *.internal and *.localhost", fix: initFix, hasStep: true)]
     }
     let guardLabel = "devsite's route starts with the LAN guard"
     let letsIn = sourcesGuardLetsIn(found.routes[found.index])
     let guardFault = letsIn.map { "the guard lets \($0.joined(separator: ", ")) in" } ?? "the guard is missing"
     var checks: [Check] = [
-        .green(routeLabel, repair: .load),
+        .green(.caddyRoute, routeLabel, hasStep: true),
         letsIn?.isEmpty == true
-            ? .green(guardLabel, repair: .load)
-            : .red(guardLabel, "\(guardFault), so the LAN reaches the dev servers", fix: initFix, repair: .load),
+            ? .green(.caddyGuard, guardLabel, hasStep: true)
+            : .red(
+                .caddyGuard,
+                guardLabel,
+                "\(guardFault), so the LAN reaches the dev servers",
+                fix: initFix,
+                hasStep: true,
+            ),
     ]
     let shadowLabel = "no route before devsite's takes its names"
     let before = found.routes[..<found.index].firstIndex { route in probeHosts.contains { matchesHost(route, $0) } }
     if let before {
         checks.append(.red(
-            shadowLabel,
+            .caddyShadow, shadowLabel,
             "route \(before) of server \(found.server) (\(describeRoute(found.routes[before]))) comes first",
             fix: """
             delete that route from Caddy's config: a site block in your Caddyfile, \
@@ -181,16 +118,16 @@ private func routeChecks(_ servers: [String: Any]) -> [Check] {
             """,
         ))
     } else {
-        checks.append(.green(shadowLabel, repair: .load))
+        checks.append(.green(.caddyShadow, shadowLabel, hasStep: true))
     }
     return checks
 }
 
 // MARK: - The certificate checks
 
-let chainLabel = "the served certificate chains to the CA in Caddy's storage"
+private let chainLabel = "the served certificate chains to the CA in Caddy's storage"
 private let trustLabel = "that CA is trusted in the keychain"
-let adminLabel = "Caddy's admin API answers"
+private let adminLabel = "Caddy's admin API answers"
 
 /// The name the certificate checks open: Caddy signs a certificate at a name's first TLS handshake, only for a project the node knows, and makes its CA for the first one.
 enum CertTarget {
@@ -213,7 +150,7 @@ extension Context {
         switch target {
         case let .skip(why):
             // The trust of the root needs no served certificate, so it is checked with none.
-            return [.skipped(chainLabel, why), trustCheck(rootFile, storage, noRoot: why)]
+            return [.skipped(.caddyChain, chainLabel, why), trustCheck(rootFile, storage, noRoot: why)]
         case let .host(host):
             return certChecks(of: host, rootFile, storage, adminUp: adminUp)
         }
@@ -221,24 +158,24 @@ extension Context {
 
     /// A machine with no CA yet still needs the trust step: `caddy trust` makes the CA.
     private func trustCheck(_ rootFile: String?, _ storage: Storage, noRoot: String) -> Check {
-        guard let rootFile, exists(rootFile) else { return .skipped(trustLabel, noRoot, repair: .trust) }
+        guard let rootFile, exists(rootFile) else { return .skipped(.caddyTrust, trustLabel, noRoot, hasStep: true) }
         // verify-cert reads the keychain's trust settings and needs no sudo: exit 0 means trusted.
         let trusted = exec("security", ["verify-cert", "-c", rootFile, "-p", "ssl"], seconds: TimeLimit.slow)
         let place = storage.root == nil ? "the CA Caddy's admin API gives" : rootFile
         return trusted.status == 0
-            ? .green(trustLabel, place)
-            : .red(trustLabel, place, fix: initFix, repair: .trust)
+            ? .green(.caddyTrust, trustLabel, place)
+            : .red(.caddyTrust, trustLabel, place, fix: initFix, hasStep: true)
     }
 
     private func certChecks(of host: String, _ rootFile: String?, _ storage: Storage, adminUp: Bool) -> [Check] {
         guard let rootFile else {
             let detail = "devsite cannot read \(storage.source), and Caddy's admin API gives no CA"
-            return [.skipped(chainLabel, detail), .skipped(trustLabel, detail)]
+            return [.skipped(.caddyChain, chainLabel, detail), .skipped(.caddyTrust, trustLabel, detail)]
         }
         guard exists(rootFile) else {
             return [
-                .red(chainLabel, "no CA at \(rootFile)", fix: initFix, repair: .load),
-                .skipped(trustLabel, "no CA to check", repair: .trust),
+                .red(.caddyChain, chainLabel, "no CA at \(rootFile)", fix: initFix, hasStep: true),
+                .skipped(.caddyTrust, trustLabel, "no CA to check", hasStep: true),
             ]
         }
         // The three red chain results below mean the running Caddy does not use this storage; a load of the Caddyfile switches it there.
@@ -253,16 +190,17 @@ extension Context {
         var checks: [Check] = []
         if chain.isEmpty, !adminUp {
             // With the admin API down, an empty 443 says only what the admin API check already said, and a load cannot fix it.
-            checks.append(.skipped(chainLabel, "Caddy's admin API does not answer"))
+            checks.append(.skipped(.caddyChain, chainLabel, "Caddy's admin API does not answer"))
         } else if chain.isEmpty {
             checks.append(.red(
-                chainLabel, "no certificate served for \(host) on 127.0.0.1:443", fix: initFix, repair: .load,
+                .caddyChain, chainLabel, "no certificate served for \(host) on 127.0.0.1:443", fix: initFix,
+                hasStep: true,
             ))
         } else if let root, chains(chain, to: root) {
-            checks.append(.green(chainLabel, host, repair: .load))
+            checks.append(.green(.caddyChain, chainLabel, host, hasStep: true))
         } else {
             checks.append(.red(
-                chainLabel, "\(host) is served a certificate from another CA", fix: initFix, repair: .load,
+                .caddyChain, chainLabel, "\(host) is served a certificate from another CA", fix: initFix, hasStep: true,
             ))
         }
         checks.append(trustCheck(rootFile, storage, noRoot: "no CA to check"))
@@ -275,26 +213,31 @@ extension Context {
         if let running = install.running {
             let config = install.config.path ?? "Caddy's config"
             return .red(
-                label,
+                .caddyAdmin, label,
                 "\(why) at \(adminBase), but Caddy runs (pid \(running.pid))",
                 fix: "make Caddy's admin API listen on \(adminBase): the admin option in \(config)",
             )
         }
-        guard case .homebrew = install.kind else { return .red(label, why, fix: "start Caddy the way you run it") }
+        guard case .homebrew = install.kind else { return .red(
+            .caddyAdmin,
+            label,
+            why,
+            fix: "start Caddy the way you run it",
+        ) }
         let fix = runManual
             ? """
             start Caddy the way you run it, with its admin API on \(adminBase); \(manualNote("caddy.run")), \
             so init does not start Caddy
             """
             : initFix
-        return .red(label, why, fix: fix, repair: .start)
+        return .red(.caddyAdmin, label, why, fix: fix, hasStep: true)
     }
 
     /// The firewall lets loopback through, so a block shows only to other machines: their `.internal` requests close during the TLS handshake. None when the firewall is off or no Caddy runs.
     private func caddyFirewallChecks(_ install: KnownInstall) -> [Check] {
         guard let running = install.running, exists(running.binary), firewall.isOn else { return [] }
         let label = "the macOS firewall lets other machines reach Caddy"
-        let listed = firewallListCheck(label, resolvedPath(running.binary), repair: .unblockCaddy)
+        let listed = firewallListCheck(.caddyFirewall, label, resolvedPath(running.binary))
         return [listed] + (runningProgramCheck(running).map { [$0] } ?? [])
     }
 
@@ -307,9 +250,9 @@ extension Context {
         guard exists(program) else {
             let why = "pid \(running.pid) runs \(program), which no longer exists, "
                 + "so the macOS firewall drops other machines' connections to it"
-            return .red(label, why, fix: initFix, repair: .restartCaddy)
+            return .red(.caddyProgram, label, why, fix: initFix, hasStep: true)
         }
-        return .green(label)
+        return .green(.caddyProgram, label)
     }
 
     /// cert: the name the certificate checks open, or why they are skipped. runManual: as for adminDown. loadFix: the fix of a check a load would fix, for a Caddy that the setup prints devsite's JSON for in place of a load.
@@ -317,27 +260,31 @@ extension Context {
         _ install: KnownInstall, _ storage: Storage, cert: CertTarget, runManual: Bool, loadFix: String?,
     ) async -> [Check] {
         let installLabel = "Caddy is installed"
-        var checks: [Check] = if case let .homebrew(prefix) = install.kind, !install.installed {
-            [.red(installLabel, "Homebrew has no caddy formula at \(prefix)", fix: initFix, repair: .install)]
+        let installCheck: Check = if case let .homebrew(prefix) = install.kind, !install.installed {
+            .red(
+                .caddyInstalled, installLabel, "Homebrew has no caddy formula at \(prefix)", fix: initFix,
+                hasStep: true,
+            )
         } else {
-            [.green(installLabel, describeKind(install))]
+            .green(.caddyInstalled, installLabel, describeKind(install))
         }
+        var checks = [installCheck]
         checks += caddyFirewallChecks(install)
         checks += caddyFirewallWatcherCheck(install).map { [$0] } ?? []
         let admin = await caddy("/config/apps/http/servers")
         let adminUp = admin?.succeeded == true
         if let admin, admin.succeeded {
-            checks.append(.green(adminLabel))
+            checks.append(.green(.caddyAdmin, adminLabel))
             checks += routeChecks(admin.json() as? [String: Any] ?? [:])
         } else {
             let why = admin.map { "HTTP \($0.status) for its HTTP servers" } ?? "no answer"
             checks.append(adminDown(install, why: why, runManual: runManual))
-            checks.append(.skipped("devsite's route", "it needs the admin API"))
+            checks.append(.skipped(.caddyRoute, "devsite's route", "it needs the admin API"))
         }
         checks += await certChecks(cert, storage, adminUp: adminUp)
         guard let loadFix else { return checks }
         return checks.map { check in
-            guard check.isRed, check.repair == .load else { return check }
+            guard check.isRed, check.hasStep, Set.caddyLoad.contains(check.id) else { return check }
             var changed = check
             changed.state = .red(fix: loadFix)
             return changed

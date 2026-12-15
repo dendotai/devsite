@@ -1,5 +1,6 @@
 // `devsite setup` scenarios for the plan, the prompt, the sudo call, and the devsite node's steps: the built program run over a scratch machine (Tests/DevsiteSetupTests/Machine.swift).
 @testable import DevsiteSetup
+import DevsiteSteps
 import Foundation
 import Testing
 

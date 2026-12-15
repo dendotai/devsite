@@ -1,5 +1,6 @@
 // The setup's CA steps: the root import of `--ca -`, the Caddy restart that serves it, the trust of the root in the System keychain, and the per-phone steps after the trust or a replaced root.
 import DevsiteMachine
+import DevsiteSteps
 
 /// A root from `--ca -` that differs from the one in Caddy's storage; replaces: the old root's description, nil for a storage with none.
 struct CaImport {
@@ -51,7 +52,7 @@ extension Context {
         guard let replaces = change.replaces else {
             return Step(
                 text: "put the imported CA root into Caddy's storage", details: ["\(name), in \(change.storageRoot)"],
-                repair: nil, action: run,
+                fixes: [], action: run,
             )
         }
         return Step(
@@ -62,7 +63,7 @@ extension Context {
                     + "Caddy signs new ones at the next visit",
                 "a phone or browser that trusts only the old root needs the new one: init prints the phone's steps",
             ],
-            repair: nil, action: run,
+            fixes: [], action: run,
         )
     }
 
@@ -71,11 +72,11 @@ extension Context {
         if manual {
             return Step(
                 text: "restart Caddy yourself, so it serves certificates from the imported root",
-                details: ["\(manualNote("caddy.run")), so init does not restart it"], repair: nil,
+                details: ["\(manualNote("caddy.run")), so init does not restart it"], fixes: [],
                 action: .handed("restart Caddy: a reload keeps serving the certificates Caddy holds in memory"),
             )
         }
-        return Step(text: "restart Caddy, so it serves certificates from the imported root", repair: nil, action: .run {
+        return Step(text: "restart Caddy, so it serves certificates from the imported root", fixes: [], action: .run {
             try await restartCaddy(failure: """
             Caddy did not answer within \(formatSeconds(adminWait)) s of its restart. See \
             \(install.log ?? "Caddy's log"), then pipe the root into `bunx devsite init --ca -` again: it \
@@ -111,7 +112,7 @@ extension Context {
             + (rootFile ?? "<the CA root Caddy's admin API gives>")
         let command = RootCommand(["sh", "-c", script, "sh", rootFile ?? "", fetched, marker], shown: shown)
         return TrustStep(
-            step: Step(text: "trust Caddy's local CA", repair: .trust, action: .root([command])),
+            step: Step(text: "trust Caddy's local CA", fixes: [.caddyTrust], action: .root([command])),
             refusedMarker: marker,
         )
     }
@@ -120,7 +121,7 @@ extension Context {
     func trustHanded(_ step: Step) -> Step {
         Step(
             text: step.text, details: ["macOS changes certificate trust only for someone at this machine's screen"],
-            repair: .trust, action: .handed(atTheScreen),
+            fixes: [.caddyTrust], action: .handed(atTheScreen),
         )
     }
 

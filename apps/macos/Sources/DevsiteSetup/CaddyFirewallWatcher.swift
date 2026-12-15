@@ -1,5 +1,6 @@
 // devsite's Caddy firewall watcher (ADR 0009): a root LaunchDaemon that lets Homebrew's Caddy through the macOS firewall at its start and on each notification the node posts after a `brew upgrade`, as the firewall keys an entry on the Cellar path the upgrade changes (#250). The setup writes and loads it in its one sudo call, `doctor` checks its files, and `uninstall` removes it.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 let caddyFirewallLabel = "ai.den.devsite.caddy-firewall"
@@ -90,6 +91,10 @@ func renderCaddyFirewallPlist(prefix: String, watcher: String, socketfilterfw: S
     """
 }
 
+extension CheckId {
+    static let caddyFirewallWatcher = CheckId("caddy-firewall-watcher")
+}
+
 private let watcherLabel = "devsite's Caddy firewall watcher and LaunchDaemon are up to date"
 
 extension Context {
@@ -124,23 +129,23 @@ extension Context {
         let written = [paths.watcher, paths.plist].filter(exists)
         guard !written.isEmpty else {
             let why = "it is not installed, so a `brew upgrade` of Caddy cuts other machines off until init runs"
-            return .red(watcherLabel, why, fix: initFix, repair: .caddyFirewallWatcher)
+            return .red(.caddyFirewallWatcher, watcherLabel, why, fix: initFix, hasStep: true)
         }
         let old = caddyFirewallChanges(prefix: prefix).map(\.abs)
-        guard !old.isEmpty else { return .green(watcherLabel) }
+        guard !old.isEmpty else { return .green(.caddyFirewallWatcher, watcherLabel) }
         let detail = "\(old.joined(separator: " and ")) \(old.count == 1 ? "is" : "are") "
             +
             (old
                 .allSatisfy(written.contains) ? "from another devsite version" :
                 "missing or from another devsite version")
-        return .red(watcherLabel, detail, fix: initFix, repair: .caddyFirewallWatcher)
+        return .red(.caddyFirewallWatcher, watcherLabel, detail, fix: initFix, hasStep: true)
     }
 
     /// One root step: write the files that differ, then load the LaunchDaemon, or restart the watcher so it reads a new script; a changed LaunchDaemon is unloaded first.
-    func caddyFirewallWatcherSteps(_ repairs: Set<Repair>, _ install: KnownInstall?, _ temps: TempFiles)
+    func caddyFirewallWatcherSteps(_ needed: Set<CheckId>, _ install: KnownInstall?, _ temps: TempFiles)
         -> (steps: [Step], changes: [FileChange])
     {
-        guard repairs.contains(.caddyFirewallWatcher), let install, case let .homebrew(prefix) = install.kind else {
+        guard needed.contains(.caddyFirewallWatcher), let install, case let .homebrew(prefix) = install.kind else {
             return ([], [])
         }
         let paths = caddyFirewallPaths
@@ -162,7 +167,7 @@ extension Context {
                 at its start and each time the devsite node sees a `brew upgrade`
                 """,
             ],
-            repair: .caddyFirewallWatcher, action: .root(writes + launchd),
+            fixes: [.caddyFirewallWatcher], action: .root(writes + launchd),
         )
         return ([step], changes)
     }

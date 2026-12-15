@@ -1,5 +1,6 @@
 // The setup's dnsmasq steps (ADR 0003): Homebrew's dnsmasq, devsite's config, watcher, and LaunchDaemon, written root-owned and loaded in the one sudo call. A dnsmasq the user runs is never changed.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 let dnsmasqLabel = "ai.den.devsite.dnsmasq"
@@ -215,7 +216,7 @@ extension Context {
         }
         var steps: [Step] = []
         if let formula = dnsmasq.binary, !exists(formula) {
-            steps.append(Step(text: "install dnsmasq with Homebrew", repair: nil, action: .run {
+            steps.append(Step(text: "install dnsmasq with Homebrew", fixes: [], action: .run {
                 guard runInTerminal("brew", ["install", "dnsmasq"]) == 0 else {
                     throw StepFailure("`brew install dnsmasq` failed")
                 }
@@ -223,7 +224,7 @@ extension Context {
         }
         steps.append(Step(
             text: "\(changes.isEmpty ? "restart" : "run") devsite's dnsmasq on \(dnsmasq.ip)", details: details,
-            repair: .runDnsmasq, action: .root(writes + launchd),
+            fixes: .dnsmasqRun, action: .root(writes + launchd),
         ))
         return DnsmasqPlan(steps: steps, changes: changes)
     }

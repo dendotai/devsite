@@ -26,7 +26,7 @@ let package = Package(
         // The machine commands (ADR 0007): the setup, the checks `doctor` runs, `uninstall`, and `ca`.
         .target(
             name: "DevsiteSetup",
-            dependencies: ["DevsiteMachine", "DevsiteNodeApi"],
+            dependencies: ["DevsiteMachine", "DevsiteNodeApi", "DevsiteSteps"],
             // A link to the npm package's page, as DevsiteNode's offline.html: the "node not running" page Caddy answers.
             resources: [.embedInCode("node-down.html")],
         ),
@@ -34,6 +34,8 @@ let package = Package(
         .target(name: "DevsiteMachine"),
         // What the node and its clients agree on: the answers, the ports, the headers, the name rule, the version comparison.
         .target(name: "DevsiteNodeApi"),
+        // What the machine commands share: a check, a step, the one sudo call, the questions, the diff.
+        .target(name: "DevsiteSteps", dependencies: ["DevsiteMachine"]),
         .target(
             name: "DevsiteNode",
             dependencies: [
@@ -74,6 +76,7 @@ let package = Package(
                 "DevsiteMachine",
                 // For the sudo script of the root steps, which a test runs without sudo.
                 "DevsiteSetup",
+                "DevsiteSteps",
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),

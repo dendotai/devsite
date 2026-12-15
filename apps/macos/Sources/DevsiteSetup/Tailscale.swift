@@ -1,6 +1,7 @@
 // Tailscale as the setup and `doctor` read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; the setup and `doctor` only read it.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteSteps
 import Foundation
 
 private let splitDnsLabel = "the Tailscale split DNS route for .internal points to a machine whose node answers"
@@ -30,6 +31,12 @@ enum SplitDns {
     case noRoute
     case unreadable
     case elsewhere(ips: [String], others: [String])
+}
+
+extension CheckId {
+    static let tailscaleUp = CheckId("tailscale-up")
+    static let tailscaleSecret = CheckId("tailscale-secret")
+    static let splitDnsRoute = CheckId("split-dns-route")
 }
 
 extension Context {
@@ -135,46 +142,47 @@ extension Context {
     private func secretCheck() -> Check {
         switch secretState() {
         case .devsiteApp:
-            .green(secretLabel)
+            .green(.tailscaleSecret, secretLabel)
         case .anyProgram:
             .red(
-                secretLabel,
+                .tailscaleSecret, secretLabel,
                 "stored the old way: the node cannot read it, and any program can",
                 fix: """
                 run `bunx devsite init`. It stores the secret again, \
                 so only devsite.app reads it with no prompt.
                 """,
-                repair: .limitSecret,
+                hasStep: true,
             )
         case .missing:
             .red(
-                secretLabel,
+                .tailscaleSecret, secretLabel,
                 "no secret",
                 fix: """
                 run `bunx devsite init`. \
                 It asks for a Tailscale OAuth client secret and tells you where to create one.
                 """,
-                repair: .tailscaleSecret,
+                hasStep: true,
             )
         }
     }
 
     private func splitDnsCheck(_ ip: String, _ split: SplitDns, _ peers: [PeerState], secretHeld: Bool) -> Check {
         if case .thisMachine = split {
-            return .green("\(splitDnsLabel) (this machine, \(ip))")
+            return .green(.splitDnsRoute, "\(splitDnsLabel) (this machine, \(ip))")
         }
         if let main = mainMachine(split, peers) {
-            return .green("\(splitDnsLabel) (\(main.machine), \(main.ip ?? ""))")
+            return .green(.splitDnsRoute, "\(splitDnsLabel) (\(main.machine), \(main.ip ?? ""))")
         }
         let detail = splitDnsDetail(split)
         if case .unreadable = split {
             return .red(
-                splitDnsLabel, detail, fix: "update Tailscale, so `tailscale dns status` lists the split DNS routes",
+                .splitDnsRoute, splitDnsLabel, detail,
+                fix: "update Tailscale, so `tailscale dns status` lists the split DNS routes",
             )
         }
         guard secretHeld else {
             return .red(
-                splitDnsLabel,
+                .splitDnsRoute, splitDnsLabel,
                 detail,
                 fix: """
                 the devsite node writes the route once the login Keychain holds the OAuth client secret: \
@@ -184,12 +192,12 @@ extension Context {
         }
         if case .noRoute = split {
             return .red(
-                splitDnsLabel, detail,
+                .splitDnsRoute, splitDnsLabel, detail,
                 fix: "the devsite node writes the route within 10 s; its log says why it has not: \(nodeLog)",
             )
         }
         return .red(
-            splitDnsLabel, detail,
+            .splitDnsRoute, splitDnsLabel, detail,
             fix: """
             the devsite node takes the route over about 6 s after the machine it names stops answering; \
             its log says why it has not: \(nodeLog)
@@ -204,7 +212,7 @@ extension Context {
         case .absent:
             return []
         case let .noIp(why, fix):
-            return [.red(upLabel, why, fix: fix), .skipped(splitDnsLabel, why)]
+            return [.red(.tailscaleUp, upLabel, why, fix: fix), .skipped(.splitDnsRoute, splitDnsLabel, why)]
         case let .ip(ip):
             let split = readSplitDns(ip)
             let secret = secretCheck()
@@ -213,7 +221,11 @@ extension Context {
             } else {
                 false
             }
-            return [.green("\(upLabel), with IP \(ip)"), secret, splitDnsCheck(ip, split, peers, secretHeld: held)]
+            return [
+                .green(.tailscaleUp, "\(upLabel), with IP \(ip)"),
+                secret,
+                splitDnsCheck(ip, split, peers, secretHeld: held),
+            ]
         }
     }
 }

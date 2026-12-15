@@ -1,46 +1,7 @@
 // The setup's Caddy steps: the files it writes (the user's Caddyfile or JSON config, and devsite.d), each shown as a diff first, with one backup of the user's file per write; the admin API requests for a Caddy with no config file; and the install, start, and load of Caddy. A root Caddy's writes, start, and load join the one sudo call (ADR 0002); the caddy.run setting hands the start and the load to the user (ADR 0004).
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
-
-/// One planned file write. rel: the diff's label, the path relative to the Caddyfile's directory. generated: what a file devsite writes whole is; the plan names such a file in one line, and --dry-run prints its diff.
-struct FileChange {
-    let rel: String
-    let abs: String
-    let next: String
-    let generated: String?
-}
-
-/// The files the setup writes to show a diff or to copy into place under sudo, as `devsite.next.<pid>.<n>` in the temp directory, so a later run deletes them when this one no longer runs.
-final class TempFiles {
-    private let dir: String
-    private var paths: [String] = []
-
-    init(dir: String) {
-        self.dir = dir
-    }
-
-    /// One count for every instance in the process, so two sets of temp files never take one name.
-    private nonisolated(unsafe) static var written = 0
-    private static let lock = NSLock()
-
-    func write(_ text: String) -> String {
-        let number = Self.lock.withLock {
-            defer { Self.written += 1 }
-            return Self.written
-        }
-        let path = (dir as NSString).appendingPathComponent("devsite.next.\(getpid()).\(number)")
-        paths.append(path)
-        FileManager.default.createFile(atPath: path, contents: Data(text.utf8))
-        return path
-    }
-
-    func removeAll() {
-        for path in paths {
-            try? FileManager.default.removeItem(atPath: path)
-        }
-        paths = []
-    }
-}
 
 private let adminWaitSeconds = 5.0
 
@@ -49,11 +10,6 @@ func backups(_ userFile: String) -> (first: String, last: String) {
 }
 
 extension Context {
-    var tempDir: String {
-        // TMPDIR, as `init`'s Node read it for the directory it wrote its temp files to.
-        env["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory()
-    }
-
     var adminWait: Double {
         env.devsite.caddyWait ?? adminWaitSeconds
     }
@@ -70,37 +26,6 @@ extension Context {
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
-    }
-
-    // MARK: - The diff
-
-    /// diff's contract: exit 0 identical, exit 1 different; any other exit must never read as a change and lead to a write over a diff nobody saw. By its full path, as tests put only stand-ins on PATH.
-    func unifiedDiff(_ change: FileChange, _ temps: TempFiles) throws -> String {
-        let current = exists(change.abs) ? change.abs : "/dev/null"
-        let label = current == "/dev/null" ? "/dev/null" : change.rel
-        let diff = exec(
-            "/usr/bin/diff",
-            ["-u", "-L", label, "-L", change.rel, current, temps.write(change.next)],
-            seconds: TimeLimit.read,
-        )
-        guard !diff.missing,
-              diff.status <= 1 else { throw StopError("could not diff \(change.rel): diff exited \(diff.status)") }
-        return diff.raw
-    }
-
-    func paintDiff(_ diff: String) -> String {
-        diff.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            if line.hasPrefix("+++ ") || line.hasPrefix("--- ") {
-                return paint(.bold, String(line))
-            }
-            if line.hasPrefix("@@") {
-                return paint(.cyan, String(line))
-            }
-            if line.hasPrefix("+") {
-                return paint(.green, String(line))
-            }
-            return line.hasPrefix("-") ? paint(.red, String(line)) : String(line)
-        }.joined(separator: "\n")
     }
 
     // MARK: - The writes
@@ -168,8 +93,9 @@ extension Context {
     }
 
     /// A start reads the files written before it, so a run that starts Caddy needs no load.
-    func loadsConfig(_ plan: CaddyPlan, _ repairs: Set<Repair>) -> Bool {
-        plan.userFile != nil && !repairs.contains(.start) && (!plan.changes.isEmpty || repairs.contains(.load))
+    func loadsConfig(_ plan: CaddyPlan, _ needed: Set<CheckId>) -> Bool {
+        plan.userFile != nil && !needed
+            .contains(.caddyAdmin) && (!plan.changes.isEmpty || needed.contains(anyOf: .caddyLoad))
     }
 
     func sendOps(_ requests: [AdminOp]) async throws(StepFailure) {
@@ -203,11 +129,11 @@ extension Context {
 
     /// The steps before the config reaches Caddy: the install, and the write of devsite's files. The setup's other steps for Caddy (the import of `--ca -`'s root) go between these and the load.
     func caddyWriteSteps(
-        _ plan: CaddyPlan, _ install: KnownInstall, _ repairs: Set<Repair>, temps: TempFiles,
+        _ plan: CaddyPlan, _ install: KnownInstall, _ needed: Set<CheckId>, temps: TempFiles,
     ) -> [Step] {
         var steps: [Step] = []
-        if repairs.contains(.install) {
-            steps.append(Step(text: "install Caddy with Homebrew", repair: .install, action: .run {
+        if needed.contains(.caddyInstalled) {
+            steps.append(Step(text: "install Caddy with Homebrew", fixes: [.caddyInstalled], action: .run {
                 try runOrFail("brew", ["install", "caddy"])
             }))
         }
@@ -218,13 +144,13 @@ extension Context {
     }
 
     /// Allows the running Caddy's resolved path, and drops the entries of Caddy Cellar paths a `brew upgrade` deleted, so the list does not grow with each upgrade.
-    func caddyFirewallSteps(_ repairs: Set<Repair>, _ install: KnownInstall?) -> [Step] {
-        guard repairs.contains(.unblockCaddy), let binary = install?.running?.binary else { return [] }
+    func caddyFirewallSteps(_ needed: Set<CheckId>, _ install: KnownInstall?) -> [Step] {
+        guard needed.contains(.caddyFirewall), let binary = install?.running?.binary else { return [] }
         let gone = firewall.list.map(\.path).filter { $0.contains("/Cellar/caddy/") && !exists($0) }
         let removes = gone.map { RootCommand([firewall.program, "--remove", $0]) }
         let step = Step(
             text: "let other machines reach Caddy through the macOS firewall",
-            repair: .unblockCaddy,
+            fixes: [.caddyFirewall],
             action: .root(removes + firewallAllowCommands(resolvedPath(binary))),
         )
         return [step]
@@ -234,9 +160,9 @@ extension Context {
     func upgradeRestartStep(_ install: KnownInstall, manual: Bool) -> Step {
         let text = "restart Caddy, so it runs the installed program"
         guard case .homebrew = install.kind, !manual else {
-            return Step(text: "\(text), yourself", repair: .restartCaddy, action: .handed("restart Caddy"))
+            return Step(text: "\(text), yourself", fixes: [.caddyProgram], action: .handed("restart Caddy"))
         }
-        return Step(text: text, repair: .restartCaddy, action: .run {
+        return Step(text: text, fixes: [.caddyProgram], action: .run {
             try await restartCaddy(failure: """
             Caddy did not answer within \(formatSeconds(adminWait)) s of its restart. See \
             \(install.log ?? "Caddy's log"), then run `bunx devsite init` again.
@@ -245,18 +171,18 @@ extension Context {
     }
 
     /// The steps that bring the config into Caddy: the start, or the load, and the admin API requests. manual: the caddy.run setting hands the start and the load to the user.
-    func caddyLoadSteps(_ plan: CaddyPlan, _ install: KnownInstall, _ repairs: Set<Repair>, manual: Bool) -> [Step] {
+    func caddyLoadSteps(_ plan: CaddyPlan, _ install: KnownInstall, _ needed: Set<CheckId>, manual: Bool) -> [Step] {
         var steps: [Step] = []
-        if repairs.contains(.start) {
+        if needed.contains(.caddyAdmin) {
             steps.append(startStep(install, manual: manual))
-        } else if let userFile = plan.userFile, loadsConfig(plan, repairs) {
+        } else if let userFile = plan.userFile, loadsConfig(plan, needed) {
             steps.append(loadStep(plan, reloadCommand(install, userFile), install, manual: manual))
         }
         if !plan.adminOps.isEmpty {
             steps.append(Step(
                 text: "add devsite's route to Caddy through its admin API",
                 details: plan.adminOps.map(\.planLine) + (plan.restartNote.map { [$0] } ?? []),
-                repair: .load, action: .run { try await sendOps(plan.adminOps) },
+                fixes: .caddyLoad, action: .run { try await sendOps(plan.adminOps) },
             ))
         }
         return steps
@@ -276,10 +202,12 @@ extension Context {
         }
         let action: StepAction = install.user == .root
             ? .root(rootWriteCommands(plan, temps)) : .run { try applyChanges(plan) }
-        return Step(
+        var step = Step(
             text: "write \(plural(plan.changes.count, "file", "files")) in \(dir)",
-            planNote: ", as the diff below shows", details: details, repair: nil, action: action,
+            details: details, fixes: [], action: action,
         )
+        step.planNote = ", as the diff below shows"
+        return step
     }
 
     /// Caddy serves nothing while its admin API is down, so the start drops no live route; the new process reads the files written above.
@@ -287,16 +215,16 @@ extension Context {
         if manual {
             return Step(
                 text: "start Caddy yourself, so it reads devsite's files", details: [handedDetail("start")],
-                repair: .start, action: .handed("make Caddy's admin API answer on \(adminBase)"),
+                fixes: [.caddyAdmin], action: .handed("make Caddy's admin API answer on \(adminBase)"),
             )
         }
         if install.user == .root {
-            return Step(text: "start Caddy as root", repair: .start, action: .root([
+            return Step(text: "start Caddy as root", fixes: [.caddyAdmin], action: .root([
                 RootCommand(["brew", "services", "start", "caddy"]), waitForAdminCommand(),
             ]))
         }
         let log = install.log ?? "Caddy's log"
-        return Step(text: "start Caddy as you", repair: .start, action: .run {
+        return Step(text: "start Caddy as you", fixes: [.caddyAdmin], action: .run {
             try runOrFail("brew", ["services", "start", "caddy"])
             guard await waitForCaddyAdmin() else {
                 // `brew services start` does nothing for a service launchd still has loaded after Caddy crashed.
@@ -317,13 +245,13 @@ extension Context {
         if manual {
             return Step(
                 text: "reload Caddy yourself, so it reads the files written above",
-                details: [handedDetail("reload")] + plan.dropped, repair: .load, action: .handed(shellLine(reload)),
+                details: [handedDetail("reload")] + plan.dropped, fixes: .caddyLoad, action: .handed(shellLine(reload)),
             )
         }
         if install.user == .root {
-            return Step(text: text, details: plan.dropped, repair: .load, action: .root([RootCommand(reload)]))
+            return Step(text: text, details: plan.dropped, fixes: .caddyLoad, action: .root([RootCommand(reload)]))
         }
-        return Step(text: text, details: plan.dropped, repair: .load, action: .run {
+        return Step(text: text, details: plan.dropped, fixes: .caddyLoad, action: .run {
             try runOrFail("caddy", Array(reload.dropFirst()))
         })
     }

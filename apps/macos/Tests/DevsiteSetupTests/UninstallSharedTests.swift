@@ -1,6 +1,7 @@
 // `devsite uninstall` scenarios for what the user or other machines also use: the split DNS route, the trust in Caddy's local CA, and Caddy and dnsmasq from Homebrew. The built program runs over the scratch machine of Tests/DevsiteSetupTests/UninstallMachine.swift.
 import DevsiteMachine
 @testable import DevsiteSetup
+import DevsiteSteps
 import Foundation
 import Testing
 

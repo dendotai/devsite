@@ -1,5 +1,6 @@
 // The storage Caddy already uses, so devsite never moves Caddy to a new CA the user's devices do not trust: the user's own `storage` line, else the running Caddy's data dir, else the data dir Caddy starts with.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 /// root is nil when devsite cannot read the storage: a kind other than file_system, or a running Caddy whose environment ps does not show (one of another user). fromConfig is true when the config names the storage, so the setup writes no pin.

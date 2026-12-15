@@ -1,6 +1,12 @@
 // `devsite doctor`: checks the devsite node first, prints how this machine is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteSteps
+
+extension CheckId {
+    static let repoNames = CheckId("repo-names")
+    static let repoNameHolder = CheckId("repo-name-holder")
+}
 
 /// Prints to the process's stdout and stderr; returns 1 on any red check.
 package func doctorCommand(env: [String: String], cwd: String) async -> Int32 {
@@ -75,15 +81,15 @@ extension Context {
     /// A name the node holds for a folder outside this repo belongs to another project: the two would take turns at one URL.
     private func repoChecks(_ projects: [RepoProject], _ node: NodeAnswer) -> [Check] {
         guard case let .answered(status) = node else {
-            return [.skipped("this repo's names on the devsite node", "the node does not answer")]
+            return [.skipped(.repoNameHolder, "this repo's names on the devsite node", "the node does not answer")]
         }
         return projects.map { repo in
             let label = "\(repo.name) is used by this repo only"
             guard let held = status.projects[repo.name], held.folder != cwd, !held.folder.hasPrefix("\(cwd)/") else {
-                return .green(label)
+                return .green(.repoNameHolder, label)
             }
             return .red(
-                label, "the project in \(held.folder) uses it too",
+                .repoNameHolder, label, "the project in \(held.folder) uses it too",
                 fix: "pick another devSite.name for \(repo.project)",
             )
         }
@@ -95,7 +101,7 @@ extension Context {
         do {
             projects = try discoverProjects(cwd)
         } catch {
-            let bad = Check.red(namesLabel, error.message, fix: "edit that devSite.name")
+            let bad = Check.red(.repoNames, namesLabel, error.message, fix: "edit that devSite.name")
             printSection("This repo (\(cwd))", [bad])
             return [bad]
         }
@@ -103,7 +109,7 @@ extension Context {
             write("\nSkipped the checks of this repo: no package.json#devSite in \(cwd).\n")
             return []
         }
-        let checks = [Check.green(namesLabel)] + repoChecks(projects, node)
+        let checks = [Check.green(.repoNames, namesLabel)] + repoChecks(projects, node)
         printSection("This repo (\(cwd))", checks)
         return checks
     }
@@ -139,7 +145,7 @@ extension Context {
         printSetup(caddy, dns)
 
         var caddyChecks = await caddySectionChecks(caddy, node, settings)
-        let caddyUp = caddyChecks.contains { $0.label == adminLabel && !$0.isRed }
+        let caddyUp = caddyChecks.contains { $0.id == .caddyAdmin && !$0.isRed }
         caddyChecks += tailnetHttpsChecks(node, dns.tailscale, caddyUp: caddyUp)
         printSection("Caddy", caddyChecks)
         checks += caddyChecks
@@ -170,7 +176,7 @@ extension Context {
     private func caddySectionChecks(_ caddy: FoundCaddy, _ node: NodeAnswer, _ settings: Settings) async -> [Check] {
         switch caddy {
         case let .unknown(why):
-            [.red("devsite knows this machine's Caddy install", why, fix: unknownFix())]
+            [.red(.caddyKnown, "devsite knows this machine's Caddy install", why, fix: unknownFix())]
         case let .known(install, storage):
             await caddyChecks(
                 install, storage,
