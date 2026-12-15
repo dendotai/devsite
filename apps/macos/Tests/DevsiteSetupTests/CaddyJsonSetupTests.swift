@@ -164,3 +164,45 @@ private let apiPaths: [String: (Int, String)] = [
     #expect(machine.adminRequests.allSatisfy { $0.hasPrefix("GET") })
     #expect(result.status == 0)
 }
+
+@Test func `a JSON config and a stopped Caddy: the fix is a start of your own, not another run of the setup`() throws {
+    let (machine, path) = try jsonMachine()
+    machine.settings(["caddy": ["config": path]])
+    machine.fake("ps", "exit 0")
+    machine.env["DEVSITE_CADDY_ADMIN"] = closedUrl
+    let result = machine.run(["setup", "--dry-run"])
+    #expect(result.stdout.contains(
+        "✗ Caddy's admin API answers — no answer\n      fix: start Caddy the way you run it\n",
+    ))
+}
+
+@Test func `a Caddy with no config file that holds devsite's route but serves no certificate: the fix is not a rerun`(
+) throws {
+    let machine = Machine(caddyfile: "")
+    try machine.adminAnswers(routes: [nodeRoute()])
+    machine.caddyProcess("\(machine.prefix)/opt/caddy/bin/caddy run --resume")
+    try machine.nodeAnswers()
+    machine.caddyAnswers(routes: [])
+    machine.fake("openssl", "exit 1")
+    let result = machine.run(["setup"])
+    #expect(result.stdout.contains("""
+    — no certificate served for web.internal on 127.0.0.1:443
+          fix: Caddy must hold port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that does
+    """))
+    #expect(result.stdout.contains("The setup changed nothing: no step fixes the red check above."))
+    machine.fake("open", "exit 0")
+    write("", to: "\(machine.home)/Library/Application Support/devsite/update-installed")
+    #expect(!machine.run(["after-update"]).programs.contains("open"))
+}
+
+@Test func `a JSON config, a stopped Caddy, and caddy.run manual: the fix names the admin address and the setting`(
+) throws {
+    let (machine, path) = try jsonMachine()
+    machine.settings(["caddy": ["config": path, "run": "manual"]])
+    machine.fake("ps", "exit 0")
+    machine.env["DEVSITE_CADDY_ADMIN"] = closedUrl
+    #expect(machine.run(["setup", "--dry-run"]).stdout.contains("""
+          fix: start Caddy the way you run it, with its admin API on \(closedUrl); caddy.run is manual in your devsite \
+    settings, so init does not start Caddy
+    """))
+}

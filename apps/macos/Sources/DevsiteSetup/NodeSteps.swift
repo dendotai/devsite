@@ -1,6 +1,7 @@
 // The setup's steps for the devsite node (ADR 0005, ADR 0007): devsite.app registers the node as its own login item, the macOS firewall lets other machines reach it, and the node as devsite 2.0 installed it goes.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteSteps
 import Foundation
 
 /// devsite 2.0 ran a copy of the CLI in Application Support, started by this LaunchAgent.
@@ -69,17 +70,17 @@ extension Context {
     }
 
     /// The steps for the node's red checks. runtime: the program the node runs on, which the firewall step lets through.
-    func nodeSteps(_ repairs: Set<Repair>, runtime: String?) -> [Step] {
+    func nodeSteps(_ needed: Set<CheckId>, runtime: String?) -> [Step] {
         var steps: [Step] = []
-        if repairs.contains(.node) {
+        if needed.contains(anyOf: .nodeStart) {
             steps.append(Step(
-                text: "start the devsite node at login, as you", repair: .node, action: .run(startNodeAtLogin),
+                text: "start the devsite node at login, as you", fixes: .nodeStart, action: .run(startNodeAtLogin),
             ))
         }
-        if repairs.contains(.unblockNode), let runtime {
+        if needed.contains(.nodeFirewall), let runtime {
             steps.append(Step(
                 text: "let other machines reach the devsite node through the macOS firewall",
-                repair: .unblockNode,
+                fixes: [.nodeFirewall],
                 action: .root(firewallAllowCommands(runtime)),
             ))
         }
@@ -98,21 +99,6 @@ extension Context {
         }
         let error = (answer.json() as? [String: Any])?["error"] as? String
         return error ?? "the devsite node answered HTTP \(answer.status)"
-    }
-
-    /// Earlier runs of `init` left their temp files behind, and a crash still can. A running pid is another run, which deletes its own.
-    func removeDeadRunsTempFiles() {
-        let dir = tempDir
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
-        for name in names {
-            guard let match = name.wholeMatch(of: /devsite\.next\.(\d+)\.\d+/), let pid = Int32(match.1) else {
-                continue
-            }
-            // Signal 0 tests a pid without signalling it: ESRCH means no process holds it; EPERM means one does, as another user.
-            if kill(pid, 0) != 0, errno == ESRCH {
-                try? FileManager.default.removeItem(atPath: (dir as NSString).appendingPathComponent(name))
-            }
-        }
     }
 }
 

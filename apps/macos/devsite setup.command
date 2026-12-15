@@ -3,7 +3,7 @@
 "$(dirname "$0")/../MacOS/devsite" setup
 status=$?
 if [ "$status" -eq 0 ]; then
-  printf '\ndevsite is set up. Close this window with Cmd-W.\n'
+  printf '\nThe setup is done. Close this window with Cmd-W.\n'
 else
   printf '\nThe setup did not finish. Read the lines above, then close this window with Cmd-W.\n'
 fi

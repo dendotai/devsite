@@ -1,5 +1,6 @@
 // `devsite uninstall`: removes what the setup wrote on this machine (ADR 0007), then asks before it changes the Caddy config or a thing the user or other machines also use. `bunx devsite uninstall` runs it.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 /// Prints to the process's stdout and stderr; 1 when it stopped, a change failed, or it could not read the Caddy config.
@@ -166,7 +167,7 @@ extension Context {
         if exists(appPath) || exists(launchAgentPlist) {
             steps.append(Step(
                 text: "stop the devsite node, unregister it, and remove devsite.app",
-                details: [appPath, launchAgentPlist].filter(exists), repair: nil,
+                details: [appPath, launchAgentPlist].filter(exists), fixes: [],
                 action: .run { [self] in
                     try await stopNode(rerun: "`bunx devsite uninstall`")
                     try? FileManager.default.removeItem(atPath: appPath)
@@ -177,7 +178,7 @@ extension Context {
         if !homeDirs.isEmpty {
             steps.append(Step(
                 text: "remove devsite's files in your home folder: its state, settings and log",
-                details: homeDirs, repair: nil,
+                details: homeDirs, fixes: [],
                 action: .run {
                     for dir in homeDirs {
                         try? FileManager.default.removeItem(atPath: dir)
@@ -189,7 +190,7 @@ extension Context {
         if case .missing = secretState() {} else {
             steps.append(Step(
                 text: "delete the Tailscale OAuth client secret from the login Keychain",
-                details: [secretItem], repair: nil,
+                details: [secretItem], fixes: [],
                 action: .afterRoot { [self] in
                     guard exec("security", ["delete-generic-password"] + secretArgs, seconds: TimeLimit.prompt)
                         .status == 0
@@ -209,7 +210,7 @@ extension Context {
             let paths = caddyFirewallPaths
             steps.append(Step(
                 text: "stop devsite's Caddy firewall watcher and remove its LaunchDaemon and root files",
-                details: [paths.plist, paths.watcher].filter(exists), repair: nil,
+                details: [paths.plist, paths.watcher].filter(exists), fixes: [],
                 action: .root(commands),
             ))
         }
@@ -217,7 +218,7 @@ extension Context {
             let paths = dnsmasqPaths
             steps.append(Step(
                 text: "stop devsite's dnsmasq and remove its LaunchDaemon and root files",
-                details: [paths.plist, paths.rootDir], repair: nil,
+                details: [paths.plist, paths.rootDir], fixes: [],
                 action: .root(commands),
             ))
         }

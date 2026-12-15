@@ -1,6 +1,7 @@
 // devsite's own dnsmasq (ADR 0003), as `doctor` reads it: one root dnsmasq under devsite's LaunchDaemon, listening on this machine's Tailscale IP only and answering `.internal` with that IP, so the phone resolves dev URLs through Tailscale split DNS. A dnsmasq the user runs is never changed, and no /etc/resolver file is written.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteSteps
 import Foundation
 
 /// devsite's root-owned dnsmasq files.
@@ -34,6 +35,18 @@ struct DnsmasqProbe {
     let tailscale: TailscaleIp
     let dnsmasq: Dnsmasq?
     let checks: [Check]
+}
+
+extension CheckId {
+    static let dnsmasqAnswer = CheckId("dnsmasq-answer")
+    static let dnsmasqFirewall = CheckId("dnsmasq-firewall")
+    static let dnsmasqFiles = CheckId("dnsmasq-files")
+    static let dnsmasqResolver = CheckId("dnsmasq-resolver")
+}
+
+extension Set<CheckId> {
+    /// What the step that writes and starts devsite's dnsmasq changes.
+    static let dnsmasqRun: Set = [.dnsmasqAnswer, .dnsmasqFirewall, .dnsmasqFiles]
 }
 
 extension Context {
@@ -80,14 +93,14 @@ extension Context {
         let ip = dnsmasq.ip
         let label = "dnsmasq on the Tailscale IP (\(ip)) answers .internal with it"
         if answer == ip {
-            return .green(label)
+            return .green(.dnsmasqAnswer, label)
         }
         let heard = answer
             .map { "answers \($0)" } ?? (firewallBlocks ? "no answer: the macOS firewall blocks it" : "no answer")
         // No reply: devsite's dnsmasq is missing or stopped. An old IP in devsite's config: dnsmasq rereads its listen address only on a restart. Any other reply comes from a server that is not devsite's, which the setup leaves alone.
         if answer != nil, dnsmasq.staleIp == nil {
             return .red(
-                label,
+                .dnsmasqAnswer, label,
                 "\(heard), from a DNS server that is not devsite's",
                 fix: """
                 if it is your own dnsmasq, make it answer `address=/internal/\(ip)`, \
@@ -97,7 +110,7 @@ extension Context {
         }
         if manual {
             return .red(
-                label, heard,
+                .dnsmasqAnswer, label, heard,
                 fix: """
                 make a DNS server on \(ip):53 answer .internal with \(ip); \(manualNote("dnsmasq.run")), \
                 so init runs no dnsmasq
@@ -106,20 +119,20 @@ extension Context {
         }
         guard dnsmasq.binary != nil else {
             return .red(
-                label,
+                .dnsmasqAnswer, label,
                 "\(heard), and devsite finds dnsmasq through Homebrew, which is not on this machine",
                 fix: "install Homebrew, then \(initFix)",
             )
         }
         let stale = dnsmasq.staleIp.map { ": devsite's config names \($0), the Tailscale IP before it changed" } ?? ""
-        return .red(label, heard + stale, fix: initFix, repair: .runDnsmasq)
+        return .red(.dnsmasqAnswer, label, heard + stale, fix: initFix, hasStep: true)
     }
 
     /// nil when the firewall is off or Homebrew's dnsmasq is not installed.
     private func firewallCheck(_ dnsmasq: Dnsmasq) -> Check? {
         guard let binary = dnsmasq.binary, exists(binary), firewall.isOn else { return nil }
         let label = "the macOS firewall lets other machines reach devsite's dnsmasq"
-        return firewallListCheck(label, resolvedPath(binary), repair: .runDnsmasq)
+        return firewallListCheck(.dnsmasqFirewall, label, resolvedPath(binary))
     }
 
     /// A devsite update can change the watcher or the LaunchDaemon, and the installed copies change only when the setup's dnsmasq step runs, as a red check here makes an update start it. nil when neither is written yet; the answer check covers that.
@@ -128,9 +141,9 @@ extension Context {
         guard !written.isEmpty else { return nil }
         let label = "devsite's dnsmasq watcher and LaunchDaemon are up to date"
         let old = dnsmasqChanges(dnsmasq).map(\.abs).filter(written.contains)
-        guard !old.isEmpty else { return .green(label) }
+        guard !old.isEmpty else { return .green(.dnsmasqFiles, label) }
         let detail = "\(old.joined(separator: " and ")) \(old.count == 1 ? "is" : "are") from another devsite version"
-        return .red(label, detail, fix: initFix, repair: .runDnsmasq)
+        return .red(.dnsmasqFiles, label, detail, fix: initFix, hasStep: true)
     }
 
     /// devsite's dnsmasq runs with devsite's config; pgrep reads root's processes with no root.
@@ -147,13 +160,13 @@ extension Context {
             dnsmasq.ip
         }
         let label = "this machine resolves .internal to \(main)"
-        guard answer != nil else { return .skipped(label, "nothing answers on \(dnsmasq.ip) yet") }
+        guard answer != nil else { return .skipped(.dnsmasqResolver, label, "nothing answers on \(dnsmasq.ip) yet") }
         let resolved = resolverAnswer()
         if resolved == main {
-            return .green(label)
+            return .green(.dnsmasqResolver, label)
         }
         return .red(
-            label,
+            .dnsmasqResolver, label,
             resolved.map { "resolves to \($0)" } ?? "no answer",
             fix: resolverFix(dnsmasqAnswers: answer == dnsmasq.ip, routed: routeAnswers(split, peers)),
         )
@@ -186,7 +199,7 @@ extension Context {
         case .absent:
             return DnsmasqProbe(tailscale: tailscale, dnsmasq: nil, checks: [])
         case let .noIp(why, _):
-            let skipped = Check.skipped("dnsmasq on the Tailscale IP answers .internal with it", why)
+            let skipped = Check.skipped(.dnsmasqAnswer, "dnsmasq on the Tailscale IP answers .internal with it", why)
             return DnsmasqProbe(tailscale: tailscale, dnsmasq: nil, checks: [skipped])
         case let .ip(ip):
             let dnsmasq = findDnsmasq(ip)

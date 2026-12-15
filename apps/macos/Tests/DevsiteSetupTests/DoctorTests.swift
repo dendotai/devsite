@@ -43,7 +43,7 @@ private let tick = "✓"
     #expect(!result.stdout.contains("✗"))
     #expect(result.status == 0)
     #expect(machine.snapshot() == before)
-    #expect(result.programs == ["codesign", "ps", "brew", "security", "openssl", "security"])
+    #expect(result.programs == ["ps", "brew", "codesign", "security", "openssl", "security"])
     // The Setup section's Tailscale secret line reads the item's attributes, never the secret.
     #expect(result.calls.contains("security find-generic-password -s devsite -a tailscale-oauth-client-secret"))
     // The certificate check connects to this machine with the host as SNI, so it needs no DNS.
@@ -238,7 +238,7 @@ private let tick = "✓"
     let result = machine.run()
     #expect(result.stdout.contains("✗ the served certificate chains to the CA in Caddy's storage — no CA at"))
     #expect(result.stdout.contains("– that CA is trusted in the keychain — no CA to check"))
-    #expect(result.programs == ["codesign", "ps", "brew", "security"])
+    #expect(result.programs == ["ps", "brew", "codesign", "security"])
     #expect(result.status == 1)
 }
 
@@ -291,7 +291,7 @@ private let tick = "✓"
         line, storage redis, and Caddy's admin API gives no CA
         """,
     ))
-    #expect(result.programs == ["codesign", "ps", "brew", "security"])
+    #expect(result.programs == ["ps", "brew", "codesign", "security"])
     #expect(result.status == 0)
 }
 

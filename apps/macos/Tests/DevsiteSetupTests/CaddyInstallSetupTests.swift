@@ -1,6 +1,7 @@
 // `devsite setup`'s install, start, and load of Caddy: Homebrew's Caddy or another install, a root Caddy under sudo, and caddy.run manual. The built program run over a scratch machine (Tests/DevsiteSetupTests/Machine.swift).
 import DevsiteMachine
 @testable import DevsiteSetup
+import DevsiteSteps
 import Foundation
 import Testing
 
@@ -92,7 +93,7 @@ import Testing
     """))
     let settings = "\(machine.home)/Library/Application Support/devsite/config.json"
     #expect(result.stdout.contains("set caddy.config to the path of your main Caddy config in \(settings)"))
-    #expect(result.stdout.contains("Nothing to do"))
+    #expect(result.stdout.contains("The setup changed nothing: no step fixes the red check above."))
 }
 
 @Test func `caddy.config gets an unknown install past the red check: the setup writes beside that config`() throws {

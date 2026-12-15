@@ -1,5 +1,6 @@
 // The Caddyfile edit, devsite's files, and the JSON edit, as functions: each Caddyfile case also checks that a second edit changes nothing, as a second run of the setup.
 @testable import DevsiteSetup
+import DevsiteSteps
 import Foundation
 import Testing
 

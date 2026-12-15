@@ -1,7 +1,23 @@
 // The checks of the devsite node (ADR 0005), which `doctor` runs first, and of the other machines' nodes as this one reaches them.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteSteps
 import Foundation
+
+extension CheckId {
+    static let nodeAnswers = CheckId("node-answers")
+    static let nodeVersion = CheckId("node-version")
+    static let nodeApp = CheckId("node-app")
+    static let nodeFirewall = CheckId("node-firewall")
+    static let nodeProjects = CheckId("node-projects")
+    static let nodeTailnetListener = CheckId("node-tailnet-listener")
+    static let otherMachine = CheckId("other-machine")
+}
+
+extension Set<CheckId> {
+    /// What a start of the devsite node from devsite.app changes.
+    static let nodeStart: Set = [.nodeAnswers, .nodeVersion, .nodeApp]
+}
 
 extension Context {
     /// A project whose devsite is newer than the node may need what the node lacks.
@@ -9,14 +25,15 @@ extension Context {
         let label = "the devsite node answers on \(nodeAddress)"
         guard case let .answered(status) = node else {
             guard case let .failed(why) = node else { return [] }
-            return [.red(label, why, fix: "\(initFix); the devsite node's log is \(nodeLog)", repair: .node)]
+            let fix = "\(initFix); the devsite node's log is \(nodeLog)"
+            return [.red(.nodeAnswers, label, why, fix: fix, hasStep: true)]
         }
         let versionLabel = "the devsite node runs devsite \(devsiteVersion) or newer"
         var checks: [Check] = [
-            .green(label, "devsite \(status.version), pid \(status.pid)"),
+            .green(.nodeAnswers, label, "devsite \(status.version), pid \(status.pid)"),
             isOlder(status.version, devsiteVersion)
-                ? .red(versionLabel, "it runs \(status.version)", fix: initFix, repair: .node)
-                : .green(versionLabel),
+                ? .red(.nodeVersion, versionLabel, "it runs \(status.version)", fix: initFix, hasStep: true)
+                : .green(.nodeVersion, versionLabel),
             appCheck(status.runtime),
         ]
         if let runtime = status.runtime, status.answersOnTailnet == false {
@@ -27,12 +44,12 @@ extension Context {
         let projectsLabel = "no project runs a devsite newer than the devsite node"
         if let first = newer.first {
             checks.append(.red(
-                projectsLabel,
+                .nodeProjects, projectsLabel,
                 newer.map { "\($0.key) runs \($0.value.devsiteVersion)" }.joined(separator: ", "),
                 fix: "the devsite node updates itself; \(initFix) in \(first.value.folder) to update it at once",
             ))
         } else {
-            checks.append(.green(projectsLabel))
+            checks.append(.green(.nodeProjects, projectsLabel))
         }
         return checks
     }
@@ -41,19 +58,19 @@ extension Context {
     private func appCheck(_ runtime: String?) -> Check {
         let label = "the devsite node runs from devsite.app, signed by devsite"
         guard runsFromApp(runtime) else {
-            return .red(label, "it runs from \(runtime ?? "an older devsite")", fix: initFix, repair: .node)
+            return .red(.nodeApp, label, "it runs from \(runtime ?? "an older devsite")", fix: initFix, hasStep: true)
         }
         return signedByDevsite(appPath)
-            ? .green(label)
-            : .red(label, "\(appPath) is not signed by devsite's Team ID", fix: initFix, repair: .node)
+            ? .green(.nodeApp, label)
+            : .red(.nodeApp, label, "\(appPath) is not signed by devsite's Team ID", fix: initFix, hasStep: true)
     }
 
     /// The macOS firewall lists a program it blocks as "Block incoming connections", and a program nobody answered its prompt for stays listed that way, as under launchd (#126). The node then still answers on 127.0.0.1, and no other machine reaches it. A path the firewall does not list reads as permitted, and so does a signed program the firewall lets through while it lists it as blocked, which is why the check also needs the failed call.
     private func firewallChecks(_ runtime: String) -> [Check] {
         guard firewall.isOn else { return [] }
         let label = "the macOS firewall lets other machines reach the devsite node"
-        let blocked = firewall.blocks(runtime)
-        return [blocked ? .red(label, "it blocks \(runtime)", fix: initFix, repair: .unblockNode) : .green(label)]
+        let blocked = Check.red(.nodeFirewall, label, "it blocks \(runtime)", fix: initFix, hasStep: true)
+        return [firewall.blocks(runtime) ? blocked : .green(.nodeFirewall, label)]
     }
 
     /// The program lsof names as listening on a port: its command, and its command with its pid for the detail line.
@@ -69,12 +86,12 @@ extension Context {
         let refresh = tailnetRefreshMilliseconds / 1000
         return listeners.map { listener in
             let label = "the devsite node listens for other machines on \(listener.address)"
-            guard let error = listener.error else { return .green(label) }
+            guard let error = listener.error else { return .green(.nodeTailnetListener, label) }
             let port = portOf(listener.address)
             let meanwhile = listener.fallback.map { "; the other machines reach the node on \($0) meanwhile" } ?? ""
             guard error == "EADDRINUSE", let holder = holderOf(port) else {
                 return .red(
-                    label,
+                    .nodeTailnetListener, label,
                     "the listen failed (\(error))\(meanwhile)",
                     fix: """
                     `lsof -nP -iTCP:\(port) -sTCP:LISTEN` names the program that holds the port; stop it, \
@@ -83,7 +100,7 @@ extension Context {
                 )
             }
             return .red(
-                label,
+                .nodeTailnetListener, label,
                 "\(holder.name) holds the port\(meanwhile)",
                 fix: "stop \(holder.command); the devsite node takes the port within \(refresh) s",
             )
@@ -116,7 +133,7 @@ private func peerCheck(_ peer: PeerState, peerPort: Int, osFallbackPort: (machin
     case .refused, .timeout:
         return nil
     case .sameProtocol:
-        return .green(label, "reached on port \(port)")
+        return .green(.otherMachine, label, "reached on port \(port)")
     case let .notANode(programOnUpMachine):
         let fix = if let osFallbackPort, programOnUpMachine {
             """
@@ -128,11 +145,11 @@ private func peerCheck(_ peer: PeerState, peerPort: Int, osFallbackPort: (machin
         } else {
             "run `bunx devsite doctor` on \(peer.machine)"
         }
-        return .red(answersLabel, "another program answers there", fix: fix)
+        return .red(.otherMachine, answersLabel, "another program answers there", fix: fix)
     case .blocked:
         let extra = ports.contains(port) ? "" : " and \(port)"
         return .red(
-            answersLabel,
+            .otherMachine, answersLabel,
             "\(peer.machine) is up, but no call reaches its node",
             fix: """
             a firewall or a Tailscale access rule blocks the port: run `bunx devsite doctor` on \(peer.machine), \
@@ -142,7 +159,7 @@ private func peerCheck(_ peer: PeerState, peerPort: Int, osFallbackPort: (machin
         )
     case .denied:
         return .red(
-            "the devsite node on \(peer.machine) accepts this machine's calls",
+            .otherMachine, "the devsite node on \(peer.machine) accepts this machine's calls",
             "its Tailscale names another user for this machine",
             fix: "log in both machines to one Tailscale user",
         )
@@ -151,7 +168,7 @@ private func peerCheck(_ peer: PeerState, peerPort: Int, osFallbackPort: (machin
         let fix = (number ?? 0) > peerProtocol
             ? "update devsite on this machine: \(initFix)"
             : "update devsite on \(peer.machine)"
-        return .red(label, "it speaks protocol \(theirs), this node \(peerProtocol)", fix: fix)
+        return .red(.otherMachine, label, "it speaks protocol \(theirs), this node \(peerProtocol)", fix: fix)
     }
 }
 

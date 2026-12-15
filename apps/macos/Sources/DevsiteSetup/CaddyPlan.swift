@@ -1,5 +1,6 @@
 // The setup's plan for Caddy's config: the files it writes (the user's Caddyfile or JSON config, and devsite.d), and the admin API requests for a Caddy with no config file. A Caddyfile with a default_bind the guard cannot replace stops the setup before it prints anything.
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 
 /// What the setup does to Caddy's config. userFile: the config file of the user's that the setup edits and loads, a Caddyfile or a JSON file; nil for a Caddy with no file.

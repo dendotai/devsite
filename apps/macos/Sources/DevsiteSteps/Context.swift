@@ -2,62 +2,62 @@
 import DevsiteMachine
 import Foundation
 
-struct Context {
-    let env: [String: String]
-    let cwd: String
+package struct Context {
+    package let env: [String: String]
+    package let cwd: String
 
     /// A path outside the home: root-owned files, /Applications, and the programs devsite runs by their full path.
-    func systemPath(_ parts: String...) -> String {
+    package func systemPath(_ parts: String...) -> String {
         DevsiteMachine.systemPath(env, parts)
     }
 
-    var home: String {
+    package var home: String {
         userHome(env)
     }
 
-    var supportDir: String {
+    package var supportDir: String {
         DevsiteMachine.supportDir(env)
     }
 
-    var settingsFile: String {
+    package var settingsFile: String {
         DevsiteMachine.settingsFile(env)
     }
 
-    var nodeLog: String {
+    package var nodeLog: String {
         nodeLogFile(env)
     }
 
-    var appPath: String {
+    package var appPath: String {
         systemPath("Applications", "devsite.app")
     }
 
-    var appNode: String {
+    package var appNode: String {
         "\(appPath)/Contents/MacOS/devsite"
     }
 
-    var userId: Int {
+    package var userId: Int {
         env.devsite.userId ?? Int(getuid())
     }
 
     /// NO_COLOR: https://no-color.org. The basic 8 colours take the terminal theme's palette.
-    let paint: Paint
+    package let paint: Paint
 
-    init(env: [String: String], cwd: String) {
+    package init(env: [String: String], cwd: String) {
         self.env = env
         self.cwd = cwd
         paint = Paint(enabled: isatty(STDOUT_FILENO) == 1 && (env["NO_COLOR"] ?? "").isEmpty)
     }
 
-    func write(_ text: String) {
+    package func write(_ text: String) {
         FileHandle.standardOutput.write(Data(text.utf8))
     }
 
-    func writeError(_ text: String) {
+    package func writeError(_ text: String) {
         FileHandle.standardError.write(Data(text.utf8))
     }
 
     /// A command run as root refuses, naming why it needs no sudo and the command to run as yourself; true when it refused.
-    func refuseRoot(_ command: String, sudoNote: String, rerun: String) -> Bool {
+    package func refuseRoot(_ command: String, sudoNote: String, rerun: String) -> Bool {
         guard userId == 0 else { return false }
         writeError("""
         devsite \(command) is running as root.
@@ -68,16 +68,16 @@ struct Context {
     }
 }
 
-struct Paint {
-    let enabled: Bool
+package struct Paint {
+    package let enabled: Bool
 
-    func callAsFunction(_ style: Style, _ text: String) -> String {
+    package func callAsFunction(_ style: Style, _ text: String) -> String {
         enabled ? "\u{1B}[\(style.rawValue)m\(text)\u{1B}[0m" : text
     }
 }
 
 /// SGR codes.
-enum Style: Int {
+package enum Style: Int {
     case bold = 1
     case dim = 2
     case red = 31
@@ -87,24 +87,24 @@ enum Style: Int {
 }
 
 /// The message a command prints when it stops: a repo or a settings file it cannot use.
-struct StopError: Error {
-    let message: String
+package struct StopError: Error {
+    package let message: String
 
-    init(_ message: String) {
+    package init(_ message: String) {
         self.message = message
     }
 }
 
 /// The plan, the steps handed to the user, and the fix lines name a manual setting in these words, so the user looks for it once.
-func manualNote(_ key: String) -> String {
+package func manualNote(_ key: String) -> String {
     "\(key) is manual in your devsite settings"
 }
 
-func plural(_ count: Int, _ one: String, _ many: String) -> String {
+package func plural(_ count: Int, _ one: String, _ many: String) -> String {
     "\(count) \(count == 1 ? one : many)"
 }
 
-extension Context {
+package extension Context {
     /// sudo keeps the caller's PATH, so a root step that names `caddy` needs Homebrew's directories on it.
     private var childEnv: [String: String] {
         withHomebrewPath(env)
@@ -129,7 +129,7 @@ extension Context {
     }
 }
 
-extension Context {
+package extension Context {
     /// Runs a program where the user sees it, sharing the terminal (a sudo password prompt needs it); its exit status, 1 when it cannot start. The child stays in this process's group, the one the terminal hands its input to: Foundation's Process starts it in a group of its own, where its first read of the terminal stops it.
     func runInTerminal(_ program: String, _ args: [String]) -> Int32 {
         guard let path = programPath(program, env: env) else { return 1 }
@@ -163,54 +163,4 @@ extension Context {
         let killedBySignal = status & 0x7F != 0
         return killedBySignal ? 1 : (status >> 8) & 0xFF
     }
-}
-
-/// One HTTP answer: its status and body.
-struct HttpAnswer {
-    let status: Int
-    let body: Data
-
-    var succeeded: Bool {
-        (200 ..< 300).contains(status)
-    }
-
-    func json() -> Any? {
-        try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])
-    }
-}
-
-/// A local call with no proxy, so the system's proxy settings never route a call to 127.0.0.1 elsewhere; nil when nothing answers in time.
-func httpGet(_ url: String, seconds: Double) async -> HttpAnswer? {
-    await httpGet(url, headers: [:], seconds: seconds)
-}
-
-func httpGet(_ url: String, headers: [String: String], seconds: Double) async -> HttpAnswer? {
-    await httpSend(url, method: "GET", body: nil, headers: headers, seconds: seconds)
-}
-
-func httpPost(_ url: String, json body: Any, seconds: Double) async -> HttpAnswer? {
-    let data = try? JSONSerialization.data(withJSONObject: body)
-    return await httpSend(
-        url, method: "POST", body: data, headers: ["content-type": "application/json"], seconds: seconds,
-    )
-}
-
-func httpSend(
-    _ url: String, method: String, body: Data?, headers: [String: String], seconds: Double,
-) async -> HttpAnswer? {
-    guard let target = URL(string: url) else { return nil }
-    var request = URLRequest(url: target, timeoutInterval: seconds)
-    request.httpMethod = method
-    request.httpBody = body
-    for (name, value) in headers {
-        request.setValue(value, forHTTPHeaderField: name)
-    }
-    let config = URLSessionConfiguration.ephemeral
-    config.connectionProxyDictionary = [:]
-    config.timeoutIntervalForResource = seconds
-    let session = URLSession(configuration: config)
-    defer { session.finishTasksAndInvalidate() }
-    guard let (data, response) = try? await session.data(for: request),
-          let http = response as? HTTPURLResponse else { return nil }
-    return HttpAnswer(status: http.statusCode, body: data)
 }

@@ -2,21 +2,21 @@
 import Foundation
 
 /// A command of the one sudo call: a program and its arguments; shown: the line the run prints in place of the command, for one too long to read.
-struct RootCommand {
-    let args: [String]
-    let shown: String?
+package struct RootCommand {
+    package let args: [String]
+    package let shown: String?
 
-    init(_ args: [String]) {
+    package init(_ args: [String]) {
         self.init(args, shown: nil)
     }
 
-    init(_ args: [String], shown: String?) {
+    package init(_ args: [String], shown: String?) {
         self.args = args
         self.shown = shown
     }
 }
 
-enum StepAction {
+package enum StepAction {
     /// Runs as the user before the root steps; a failure stops the run, because a later step can need what it does.
     case run(() async throws -> Void)
     /// Joins the run's one sudo call: each command run in a chain.
@@ -29,29 +29,40 @@ enum StepAction {
     case handed(String)
 }
 
-/// repair: the red check this step fixes, so a check still red after the run names the step. planNote: printed after the text in the plan only, where it points at what the plan prints below it.
-struct Step {
-    let text: String
-    var planNote: String?
-    var details: [String] = []
-    let repair: Repair?
-    let action: StepAction
+/// fixes: the checks this step turns green, so one still red after the run names the step. planNote: printed after the text in the plan only, where it points at what the plan prints below it.
+package struct Step {
+    package let text: String
+    package var planNote: String?
+    package let details: [String]
+    package let fixes: Set<CheckId>
+    package let action: StepAction
 
-    var isRoot: Bool {
+    package init(text: String, fixes: Set<CheckId>, action: StepAction) {
+        self.init(text: text, details: [], fixes: fixes, action: action)
+    }
+
+    package init(text: String, details: [String], fixes: Set<CheckId>, action: StepAction) {
+        self.text = text
+        self.details = details
+        self.fixes = fixes
+        self.action = action
+    }
+
+    package var isRoot: Bool {
         if case .root = action {
             return true
         }
         return false
     }
 
-    var isManual: Bool {
+    package var isManual: Bool {
         if case .manual = action {
             return true
         }
         return false
     }
 
-    var handedLine: String? {
+    package var handedLine: String? {
         if case let .handed(line) = action {
             return line
         }
@@ -60,25 +71,25 @@ struct Step {
 }
 
 /// The message a step that stops the run prints.
-struct StepFailure: Error {
-    let message: String
+package struct StepFailure: Error {
+    package let message: String
 
-    init(_ message: String) {
+    package init(_ message: String) {
         self.message = message
     }
 }
 
-func shellQuote(_ arg: String) -> String {
+package func shellQuote(_ arg: String) -> String {
     arg.wholeMatch(of: /[\w@%+=:,.\/-]+/) == nil ? "'\(arg.replacingOccurrences(of: "'", with: "'\\''"))'" : arg
 }
 
 /// A command as the shell runs it and as the plan prints it.
-func shellLine(_ command: [String]) -> String {
+package func shellLine(_ command: [String]) -> String {
     command.map(shellQuote).joined(separator: " ")
 }
 
 /// The order the steps run in, so the plan numbers them the same way: the user's steps, the root steps, the manual steps, then the steps handed to the user.
-func sortSteps(_ steps: [Step]) -> [Step] {
+package func sortSteps(_ steps: [Step]) -> [Step] {
     func rank(_ step: Step) -> Int {
         switch step.action {
         case .run: 0
@@ -91,18 +102,18 @@ func sortSteps(_ steps: [Step]) -> [Step] {
     return steps.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
 }
 
-/// The script of the one sudo call: each step's commands in a chain, and each step after a failed one still runs; the script fails when any step failed.
 /// A step heading sits two spaces in, and what the step shows under it five.
-let stepIndent = "  "
-let detailIndent = "     "
+private let stepIndent = "  "
+private let detailIndent = "     "
 
-func rootScript(_ steps: [[[String]]]) -> String {
+/// The script of the one sudo call: each step's commands in a chain, and each step after a failed one still runs; the script fails when any step failed.
+package func rootScript(_ steps: [[[String]]]) -> String {
     let parts = steps.map { commands in "{ \(commands.map(shellLine).joined(separator: " && ")); } || failed=1" }
     return (parts + ["exit ${failed:-0}"]).joined(separator: "; ")
 }
 
-extension Context {
-    func stepLine(_ step: Step, _ index: Int, _ total: Int, inPlan: Bool) -> String {
+package extension Context {
+    private func stepLine(_ step: Step, _ index: Int, _ total: Int, inPlan: Bool) -> String {
         let tag = switch step.action {
         case .root: "  \(paint(.yellow, "[sudo]"))"
         case .manual: "  \(paint(.cyan, "[manual]"))"

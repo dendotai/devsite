@@ -1,6 +1,7 @@
 // `devsite setup`'s dnsmasq steps (ADR 0003): devsite's dnsmasq on the Tailscale IP, per Tailscale and dnsmasq scenario. Each test reads what the setup printed, which programs it ran, and its exit code; the stand-in sudo runs its script.
 import DevsiteMachine
 @testable import DevsiteSetup
+import DevsiteSteps
 import Foundation
 import Testing
 
@@ -45,7 +46,7 @@ private func dnsmasqSnapshot(_ machine: Machine) -> [String: String] {
 @Test func `a Tailscale that gives no IP: the setup runs no dnsmasq step`() throws {
     let machine = try dnsmasqMachine(DnsNet()) { $0.fake("tailscale", "exit 1") }
     let result = machine.run(["setup"])
-    #expect(result.stdout.contains("Nothing to do: the setup changed nothing."))
+    #expect(result.stdout.contains("The setup changed nothing: no step fixes the red check above."))
     #expect(machine.sudoScripts(result).isEmpty)
 }
 
@@ -177,7 +178,10 @@ func `a dnsmasq of the user's own on the Tailscale IP: the setup adds none and l
         $0.dnsmasqInstalled()
     }
     let result = machine.run(["setup"])
-    #expect(result.stdout.contains("Nothing to do: the setup changed nothing."))
+    // An answer that is not the Tailscale IP leaves its own check and the resolver check red.
+    #expect(result.stdout.contains(answer == tailscaleIp
+            ? "Nothing to do: the setup changed nothing."
+            : "The setup changed nothing: no step fixes the 2 red checks above. Follow the fix shown under each."))
     #expect(machine.sudoScripts(result).isEmpty)
     #expect(dnsmasqSnapshot(machine).values.allSatisfy { $0 == nil })
 }
@@ -187,7 +191,7 @@ func `a dnsmasq of the user's own on the Tailscale IP: the setup adds none and l
         $0.settings(["dnsmasq": ["run": "manual"]])
     }
     let result = machine.run(["setup"])
-    #expect(result.stdout.contains("Nothing to do: the setup changed nothing."))
+    #expect(result.stdout.contains("The setup changed nothing: no step fixes the red check above."))
     #expect(!result.calls.contains { $0.hasPrefix("brew install") })
     #expect(machine.sudoScripts(result).isEmpty)
     #expect(result.status == 0)
@@ -199,6 +203,6 @@ func `a dnsmasq of the user's own on the Tailscale IP: the setup adds none and l
         $0.dnsmasqFiles(tailscaleIp)
     }
     let result = machine.run(["setup"])
-    #expect(result.stdout.contains("Nothing to do: the setup changed nothing."))
+    #expect(result.stdout.contains("The setup changed nothing: no step fixes the red check above."))
     #expect(machine.sudoScripts(result).isEmpty)
 }

@@ -75,7 +75,7 @@ private func runSetupScript(devsiteExit: Int) throws -> String {
 /// The Terminal window of a launch from Finder ends with what to do next, because Terminal keeps it open after the script exits.
 @Test func `the setup script tells the user to close the window when the setup finished`() throws {
     let text = try runSetupScript(devsiteExit: 0)
-    #expect(text.hasSuffix("setup output\n\ndevsite is set up. Close this window with Cmd-W.\n"))
+    #expect(text.hasSuffix("setup output\n\nThe setup is done. Close this window with Cmd-W.\n"))
 }
 
 @Test func `the setup script tells the user to read the lines above when the setup did not finish`() throws {

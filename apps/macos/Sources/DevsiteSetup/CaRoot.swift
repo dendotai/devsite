@@ -1,6 +1,7 @@
 // One CA root for every machine (#104): the working copy is Caddy's own local CA in its storage, a copy is in the user's secret store, and the root moves between them only through a pipe: `devsite ca export` prints it, `devsite setup --ca -` reads it.
 import CryptoKit
 import DevsiteMachine
+import DevsiteSteps
 import Foundation
 import Security
 

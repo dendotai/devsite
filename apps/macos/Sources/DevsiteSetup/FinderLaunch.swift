@@ -1,5 +1,6 @@
 // A launch of devsite.app from Finder (ADR 0007): the app's launcher runs `devsite opened-from-finder`, which runs the setup's checks. With every check green it only registers the devsite node; with a red check it opens a Terminal window that runs the app's `devsite setup`, so the plan, the diff, and the prompts have one front end, and the steps that need this machine's screen (the trust) run there.
 import DevsiteMachine
+import DevsiteSteps
 
 /// The script in the app's Resources that Terminal runs (build.sh copies it there).
 let setupScriptName = "devsite setup.command"
@@ -14,7 +15,7 @@ extension Context {
     func openedFromFinder() async -> Int32 {
         let red = switch readSettings() {
         case let .success(settings):
-            await readChecks(settings, before: nil, readAgain: false).checks.contains(where: \.isRed)
+            await readMachine(settings, for: .setup).checks.contains(where: \.isRed)
         case .failure:
             true
         }

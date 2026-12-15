@@ -1,6 +1,7 @@
 // The devsite node's API as `doctor` reads it: `GET /status` and `GET /peers`.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteSteps
 import Foundation
 
 /// One array entry, nil when it does not decode, so one entry the client cannot read drops only itself.
