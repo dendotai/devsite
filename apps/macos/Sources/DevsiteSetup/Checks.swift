@@ -1,4 +1,5 @@
 // The checks `doctor` prints, and the setup plans a step for each red one that carries a repair: the devsite node's, Caddy's, and the other machines'.
+import DevsiteMachine
 import Foundation
 
 let initFix = "run `bunx devsite init`"
@@ -222,7 +223,7 @@ extension Context {
     private func trustCheck(_ rootFile: String?, _ storage: Storage, noRoot: String) -> Check {
         guard let rootFile, exists(rootFile) else { return .skipped(trustLabel, noRoot, repair: .trust) }
         // verify-cert reads the keychain's trust settings and needs no sudo: exit 0 means trusted.
-        let trusted = exec("security", ["verify-cert", "-c", rootFile, "-p", "ssl"])
+        let trusted = exec("security", ["verify-cert", "-c", rootFile, "-p", "ssl"], seconds: TimeLimit.slow)
         let place = storage.root == nil ? "the CA Caddy's admin API gives" : rootFile
         return trusted.status == 0
             ? .green(trustLabel, place)
@@ -243,7 +244,11 @@ extension Context {
         // The three red chain results below mean the running Caddy does not use this storage; a load of the Caddyfile switches it there.
         let root = readText(rootFile).flatMap(pemCertificates)?.first
         // To 127.0.0.1 with the host as SNI, so the check needs no DNS. stdin is closed, so s_client ends after the handshake.
-        let served = exec("openssl", ["s_client", "-connect", "127.0.0.1:443", "-servername", host, "-showcerts"])
+        let served = exec(
+            "openssl",
+            ["s_client", "-connect", "127.0.0.1:443", "-servername", host, "-showcerts"],
+            seconds: TimeLimit.read,
+        )
         let chain = pemCertificates(served.raw) ?? []
         var checks: [Check] = []
         if chain.isEmpty, !adminUp {
@@ -287,7 +292,7 @@ extension Context {
 
     /// The firewall lets loopback through, so a block shows only to other machines: their `.internal` requests close during the TLS handshake. None when the firewall is off or no Caddy runs.
     private func caddyFirewallChecks(_ install: KnownInstall) -> [Check] {
-        guard let running = install.running, exists(running.binary), firewallOn else { return [] }
+        guard let running = install.running, exists(running.binary), firewall.isOn else { return [] }
         let label = "the macOS firewall lets other machines reach Caddy"
         let listed = firewallListCheck(label, resolvedPath(running.binary), repair: .unblockCaddy)
         return [listed] + (runningProgramCheck(running).map { [$0] } ?? [])
@@ -295,7 +300,7 @@ extension Context {
 
     /// A `brew upgrade` deletes the program a running Caddy started from and leaves that Caddy running; the firewall then finds no path for the process and drops other machines' connections, whatever it lists (#250). nil when lsof names no program.
     private func runningProgramCheck(_ running: CaddyProcess) -> Check? {
-        let lsof = exec("lsof", ["-a", "-p", "\(running.pid)", "-d", "txt", "-Fn"])
+        let lsof = exec("lsof", ["-a", "-p", "\(running.pid)", "-d", "txt", "-Fn"], seconds: TimeLimit.read)
         guard let match = lsof.out.firstMatch(of: /^n(.+)$/.anchorsMatchLineEndings()) else { return nil }
         let program = String(match.1)
         let label = "the running Caddy is the installed one"

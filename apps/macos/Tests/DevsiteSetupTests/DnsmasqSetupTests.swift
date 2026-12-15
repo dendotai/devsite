@@ -1,4 +1,5 @@
 // `devsite setup`'s dnsmasq steps (ADR 0003): devsite's dnsmasq on the Tailscale IP, per Tailscale and dnsmasq scenario. Each test reads what the setup printed, which programs it ran, and its exit code; the stand-in sudo runs its script.
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 import Testing

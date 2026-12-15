@@ -1,5 +1,6 @@
 // Hears macOS sleep and wake (#110), so the main machine's node tells the other nodes before this machine stops answering. macOS posts both through NSWorkspace on the main thread's run loop; DEVSITE_SLEEP_LISTENER names a stand-in program in tests, whose lines `sleep` and `wake` the node reads instead.
 import AppKit
+import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
 
@@ -12,7 +13,7 @@ private nonisolated(unsafe) let kept = NIOLockedValueBox<[Any]>([])
 private let stopped = NIOLockedValueBox(false)
 
 func listenForSleep(env: [String: String], mainMachine: MainMachine) {
-    if let standIn = env["DEVSITE_SLEEP_LISTENER"], !standIn.isEmpty {
+    if let standIn = env.devsite.sleepListener {
         return startStandIn(standIn, env: env, mainMachine: mainMachine)
     }
     let center = NSWorkspace.shared.notificationCenter

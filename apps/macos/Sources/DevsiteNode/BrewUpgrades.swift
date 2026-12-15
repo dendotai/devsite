@@ -1,4 +1,5 @@
 // Keeps Homebrew's Caddy and devsite's dnsmasq reachable from other machines through a `brew upgrade` (#250, ADR 0009). An upgrade leaves the old process running, and the macOS firewall drops other machines' connections to a program it does not list as allowed, or whose file is gone. The node watches `<brew prefix>/opt` with kqueue, because Homebrew deletes and recreates `opt/<formula>` on every upgrade (`Keg#optlink`), and it looks again at its own start. Changes to the firewall's list need root, so the node posts a notify(3) notification to devsite's root LaunchDaemons, which do them.
+import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
 
@@ -42,17 +43,13 @@ struct BrewUpgrades {
     let env: [String: String]
     let prefix: String
 
-    private var socketfilterfw: String {
-        systemPath(env, ["usr", "libexec", "ApplicationFirewall", "socketfilterfw"])
-    }
-
-    private var dnsmasqConf: String {
-        systemPath(env, ["Library", "Application Support", "devsite", "dnsmasq.conf"])
+    private var firewall: Firewall {
+        Firewall(env: env)
     }
 
     /// The program's stdout, or nil when it fails.
-    private func output(_ program: String, _ args: [String], seconds: Double = 10) -> String? {
-        runNow(program, args, env: withHomebrewPath(env), seconds: seconds)
+    private func output(_ program: String, _ args: [String], seconds: Double) -> String? {
+        ProgramCall(program, args, env: env, seconds: seconds).runNow().succeeded
     }
 
     /// The installed program of a formula and when Homebrew installed it; a process that started before then runs a program the upgrade or a reinstall replaced. Its status-change time, because a pour keeps the bottle's creation and modification times, from the day the bottle was built; any later change of the file's status (a chmod, an extended attribute) also counts, at the cost of one restart. Whole seconds, as `ps` gives a start: a Caddy that setup started in the second of its install is not older.
@@ -66,34 +63,24 @@ struct BrewUpgrades {
     }
 
     private func post(_ notification: String) {
-        _ = output(systemPath(env, ["usr", "bin", "notifyutil"]), ["-p", notification])
-    }
-
-    private var firewallOn: Bool {
-        output(socketfilterfw, ["--getglobalstate"])?.contains("enabled") == true
+        _ = output(systemPath(env, ["usr", "bin", "notifyutil"]), ["-p", notification], seconds: TimeLimit.read)
     }
 
     private func firewallAllows(_ program: String) -> Bool {
-        parseFirewallList(output(socketfilterfw, ["--listapps"]) ?? "").contains { $0.path == program && $0.allowed }
+        firewall.list.contains { $0.path == program && $0.allowed }
     }
 
     /// caddy.run manual hands every action on the Caddy process to the user (ADR 0004). A settings file devsite cannot read counts as manual: the setup stops on it, and the node acts on nothing it cannot read.
     private var caddyRunManual: Bool {
-        guard let data = FileManager.default.contents(atPath: "\(supportDir(env))/config.json") else { return false }
+        guard let data = FileManager.default.contents(atPath: settingsFile(env)) else { return false }
         guard let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return true }
         return (settings["caddy"] as? [String: Any])?["run"] != nil
     }
 
-    private var caddyServicePid: Int? {
-        guard let text = output("brew", ["services", "info", "caddy", "--json"], seconds: 30),
-              let list = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]]
-        else { return nil }
-        return (list.first?["pid"] as? NSNumber)?.intValue
-    }
-
     /// Runs once after an upgrade, at the node's start, or after any other change in `opt`.
     func repair() {
-        let processes = parseProcesses(output("ps", ["-axo", "pid=,user=,lstart=,args="]) ?? "")
+        let processes =
+            parseProcesses(output("ps", ["-axo", "pid=,user=,lstart=,args="], seconds: TimeLimit.read) ?? "")
         repairCaddy(processes)
         repairDnsmasq(processes)
     }
@@ -102,7 +89,7 @@ struct BrewUpgrades {
     private func repairCaddy(_ processes: [ListedProcess]) {
         guard !caddyRunManual, let installed = installed("caddy", "bin/caddy") else { return }
         let program = installed.path
-        if firewallOn, !firewallAllows(program) {
+        if firewall.isOn, !firewallAllows(program) {
             logError("the macOS firewall does not let \(program) through; devsite's Caddy firewall watcher adds it")
             post(caddyFirewallNotification)
             if !waitUntilAllowed(program) {
@@ -111,20 +98,21 @@ struct BrewUpgrades {
         }
         let homebrewCaddyPaths = ["\(prefix)/opt/caddy/bin/caddy", "\(prefix)/bin/caddy"]
         guard let caddy = processes.first(where: { process in
-            let words = process.args.split(separator: " ")
-            return words.count > 1 && words[1] == "run"
-                &&
-                (homebrewCaddyPaths.contains(process.program) || process.program
-                    .hasPrefix("\(prefix)/Cellar/caddy/"))
-        }), caddy.started < installed.at, caddy.user == NSUserName(), caddyServicePid == caddy.pid else { return }
+                  let words = process.args.split(separator: " ")
+                  return words.count > 1 && words[1] == "run"
+                      &&
+                      (homebrewCaddyPaths.contains(process.program) || process.program
+                          .hasPrefix("\(prefix)/Cellar/caddy/"))
+              }), caddy.started < installed.at, caddy.user == NSUserName(),
+              caddyBrewService(env)?.pid == caddy.pid else { return }
         logError("Caddy (pid \(caddy.pid)) started before Homebrew installed \(program); restarting it")
-        if output("brew", ["services", "restart", "caddy"], seconds: 60) == nil {
+        if output("brew", ["services", "restart", "caddy"], seconds: TimeLimit.slow) == nil {
             logError("`brew services restart caddy` failed; run `devsite doctor`")
         }
     }
 
     private func waitUntilAllowed(_ program: String) -> Bool {
-        let wait = env["DEVSITE_FIREWALL_WAIT_MS"].flatMap(Double.init).map { $0 / 1000 } ?? 10
+        let wait = env.devsite.firewallWait ?? 10
         let deadline = Date().addingTimeInterval(wait)
         while Date() < deadline {
             if firewallAllows(program) {
@@ -139,7 +127,8 @@ struct BrewUpgrades {
     private func repairDnsmasq(_ processes: [ListedProcess]) {
         guard let installed = installed("dnsmasq", "sbin/dnsmasq"),
               let dnsmasq = processes.first(where: {
-                  $0.program == "\(prefix)/opt/dnsmasq/sbin/dnsmasq" && $0.args.contains("--conf-file=\(dnsmasqConf)")
+                  $0.program == "\(prefix)/opt/dnsmasq/sbin/dnsmasq" && $0.args
+                      .contains("--conf-file=\(dnsmasqConf(env))")
               }),
               dnsmasq.started < installed.at else { return }
         logError(
@@ -165,13 +154,13 @@ func watchBrewUpgrades(env: [String: String]) {
             eventMask: .write,
             queue: queue,
         )
-        let settle = env["DEVSITE_BREW_SETTLE_MS"].flatMap(Int.init) ?? 3000
+        let settle = env.devsite.brewSettle ?? 3
         var pending: DispatchWorkItem?
         source.setEventHandler {
             pending?.cancel()
             let work = DispatchWorkItem { upgrades.repair() }
             pending = work
-            queue.asyncAfter(deadline: .now() + .milliseconds(settle), execute: work)
+            queue.asyncAfter(deadline: .now() + settle, execute: work)
         }
         source.setCancelHandler { close(descriptor) }
         source.resume()

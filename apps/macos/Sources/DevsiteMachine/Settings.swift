@@ -1,25 +1,25 @@
 // The machine settings in devsite's Application Support folder: each one hands a change devsite would make to a shared thing over to the user (ADR 0004).
 import Foundation
 
-enum CaddyUser: String {
+package enum CaddyUser: String {
     case user
     case root
 }
 
-struct Settings {
+package struct Settings {
     /// The main Caddy config, for an install devsite does not know.
-    var caddyConfig: String?
+    package internal(set) var caddyConfig: String?
     /// The user Caddy runs as; overrides what devsite found.
-    var caddyUser: CaddyUser?
+    package internal(set) var caddyUser: CaddyUser?
     /// "manual": the setup writes devsite's files and the user starts, reloads, and restarts Caddy.
-    var caddyRunManual = false
+    package internal(set) var caddyRunManual = false
     /// "manual": the setup runs no dnsmasq of devsite's, and the user makes a DNS server answer .internal on the Tailscale IP.
-    var dnsmasqRunManual = false
+    package internal(set) var dnsmasqRunManual = false
 }
 
-/// The plan, the steps handed to the user, and the fix lines name a manual setting in these words, so the user looks for it once.
-func manualNote(_ key: String) -> String {
-    "\(key) is manual in your devsite settings"
+/// Why devsite cannot use the settings file.
+package struct SettingsError: Error {
+    package let message: String
 }
 
 private struct Rule: Sendable {
@@ -43,7 +43,7 @@ private let known = rules.flatMap { section in section.keys.map { "\(section.sec
     .joined(separator: ", ")
 
 /// A JSON value as JavaScript's JSON.stringify writes it, for an error that names the value the user wrote.
-func jsonText(_ value: Any) -> String {
+package func jsonText(_ value: Any) -> String {
     if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
         return number.boolValue ? "true" : "false"
     }
@@ -68,8 +68,8 @@ private func entries(_ raw: Any) -> [(key: String, value: Any)] {
 }
 
 /// A missing file is no settings. A file devsite cannot use stops the command: a setting the user wrote and devsite ignored would act on the shared thing the user took over.
-func readSettings(_ ctx: Context) -> Result<Settings, StopError> {
-    let path = ctx.settingsFile
+package func readSettings(_ env: [String: String]) -> Result<Settings, SettingsError> {
+    let path = settingsFile(env)
     var settings = Settings()
     guard let data = FileManager.default.contents(atPath: path) else { return .success(settings) }
     let raw: Any
@@ -77,26 +77,25 @@ func readSettings(_ ctx: Context) -> Result<Settings, StopError> {
         raw = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     } catch {
         let detail = (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String ?? error.localizedDescription
-        return .failure(StopError("\(path) is not valid JSON: \(detail)"))
+        return .failure(SettingsError(message: "\(path) is not valid JSON: \(detail)"))
     }
     for (section, value) in entries(raw) {
         guard let sectionRules = rules.first(where: { $0.section == section })?.keys else {
-            return .failure(StopError("\(path): unknown setting \(section) (known: \(known))"))
+            return .failure(SettingsError(message: "\(path): unknown setting \(section) (known: \(known))"))
         }
         guard let fields = value as? [String: Any] else {
-            return .failure(StopError("\(path): \(section) must be an object"))
+            return .failure(SettingsError(message: "\(path): \(section) must be an object"))
         }
         for (key, field) in fields.sorted(by: { $0.key < $1.key }) {
             guard let rule = sectionRules.first(where: { $0.key == key })?.rule else {
-                return .failure(StopError("\(path): unknown setting \(section).\(key) (known: \(known))"))
+                return .failure(SettingsError(message: "\(path): unknown setting \(section).\(key) (known: \(known))"))
             }
             guard rule.valid(field) else {
-                return .failure(StopError(
+                return .failure(SettingsError(message:
                     """
                     \(path): \(section).\(key) must be \(rule.expected), not \(jsonText(field)); \
                     delete the key to use the default
-                    """,
-                ))
+                    """))
             }
         }
         switch section {

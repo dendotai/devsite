@@ -1,4 +1,5 @@
 // The node's state.json, at the path devsite's TypeScript node wrote, so a machine that ran that node keeps its projects; a file from before the `mac` key became `machine` reads each machine name as empty.
+import DevsiteMachine
 import Foundation
 
 struct Project: Codable, Equatable {
@@ -83,40 +84,8 @@ func isPort(_ number: Int) -> Bool {
     (1 ... 65535).contains(number)
 }
 
-/// DEVSITE_USER_HOME points every path at a scratch home in tests.
-public func userHome(_ env: [String: String]) -> String {
-    if let home = env["DEVSITE_USER_HOME"], !home.isEmpty {
-        return home
-    }
-    return FileManager.default.homeDirectoryForCurrentUser.path
-}
-
-/// The log the node writes itself when the app's agent starts it with `--log`.
-public func nodeLogFile(_ env: [String: String]) -> String {
-    "\(userHome(env))/Library/Logs/devsite/node.log"
-}
-
-/// devsite's directory in the user's Application Support: the node's state, the settings, and the update's marker.
-public func supportDir(_ env: [String: String]) -> String {
-    "\(userHome(env))/Library/Application Support/devsite"
-}
-
 func stateFile(_ env: [String: String]) -> String {
     "\(supportDir(env))/state.json"
-}
-
-/// Appends to the file, and creates it and its directory when missing.
-public func appendText(_ text: String, to file: String) {
-    if let handle = FileHandle(forWritingAtPath: file) {
-        handle.seekToEndOfFile()
-        handle.write(Data(text.utf8))
-        try? handle.close()
-    } else {
-        try? FileManager.default.createDirectory(
-            atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
-        )
-        FileManager.default.createFile(atPath: file, contents: Data(text.utf8))
-    }
 }
 
 func readState(_ file: String) -> NodeState {
@@ -156,9 +125,4 @@ func removeUnused(_ state: inout NodeState) -> Bool {
     let before = state.projects.count
     state.projects = state.projects.filter { $0.value.live || $0.value.lastUsed > cutoff }
     return state.projects.count != before
-}
-
-/// A line in the node's log, which the agent's `--log` sends to ~/Library/Logs/devsite/node.log.
-public func logError(_ message: String) {
-    FileHandle.standardError.write(Data("devsite node: \(message)\n".utf8))
 }

@@ -3,12 +3,14 @@ import Foundation
 import Security
 
 /// The Keychain item's service and account, which the setup and `uninstall` also read through `security`.
-public let secretService = "devsite"
+package let secretService = "devsite"
 /// As above.
-public let secretAccount = "tailscale-oauth-client-secret"
+package let secretAccount = "tailscale-oauth-client-secret"
+/// The item as `security` names it.
+package let secretArgs = ["-s", secretService, "-a", secretAccount]
 private let label = "devsite: Tailscale OAuth client secret (dns scope) for the split DNS route"
 /// The setup and `doctor` read this comment through `security`, which shows an item's attributes with no prompt, to tell an item stored this way from one stored before #180.
-private let comment = "Only devsite.app reads this secret with no prompt."
+package let secretComment = "Only devsite.app reads this secret with no prompt."
 
 private func item() -> [String: Any] {
     [
@@ -18,14 +20,14 @@ private func item() -> [String: Any] {
     ]
 }
 
-public enum StoreError: Error {
+package enum StoreError: Error {
     /// The item was stored by another program, which this binary may not delete (errSecInvalidOwnerEdit); the setup deletes it through `security` first.
     case notOwner
     case status(OSStatus)
 }
 
 /// Stores the secret in place of an item this binary stored earlier.
-public func storeSecret(_ secret: String) throws(StoreError) {
+package func storeSecret(_ secret: String) throws(StoreError) {
     let deleted = SecItemDelete(item() as CFDictionary)
     if deleted == errSecInvalidOwnerEdit {
         throw .notOwner
@@ -33,18 +35,18 @@ public func storeSecret(_ secret: String) throws(StoreError) {
     guard deleted == errSecSuccess || deleted == errSecItemNotFound else { throw .status(deleted) }
     var add = item()
     add[kSecAttrLabel as String] = label
-    add[kSecAttrComment as String] = comment
+    add[kSecAttrComment as String] = secretComment
     add[kSecValueData as String] = Data(secret.utf8)
     let added = SecItemAdd(add as CFDictionary, nil)
     guard added == errSecSuccess else { throw .status(added) }
 }
 
 /// The node's read. DEVSITE_SECURITY names a stand-in for the Keychain in tests. nil when the Keychain holds no secret, is locked, or holds an item stored before #180, which trusts only `security`.
-func readSecret(env: [String: String]) async -> String? {
-    if let program = env["DEVSITE_SECURITY"], !program.isEmpty {
-        let args = ["find-generic-password", "-s", secretService, "-a", secretAccount, "-w"]
-        let secret = await run(program, args, env: env, seconds: 3)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return secret?.isEmpty == false ? secret : nil
+package func readSecret(env: [String: String]) async -> String? {
+    if let program = env.devsite.security {
+        let args = ["find-generic-password"] + secretArgs + ["-w"]
+        let read = await ProgramCall(program, args, env: env, seconds: 3).run()
+        return read.status == 0 && !read.out.isEmpty ? read.out : nil
     }
     // The node runs with no one present, so an item that would prompt fails at once instead. An LAContext with interactionNotAllowed does not stop the prompt of a login Keychain item's access list; this call does.
     SecKeychainSetUserInteractionAllowed(false)

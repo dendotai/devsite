@@ -1,5 +1,6 @@
 // The dev servers behind each name (#276): which one the name opens, which earlier ones still run, and the end of each one's process. All on the node's loop.
 import Darwin
+import DevsiteMachine
 import Dispatch
 import NIOCore
 

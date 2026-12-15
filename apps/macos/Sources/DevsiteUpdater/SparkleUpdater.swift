@@ -1,4 +1,5 @@
 // Sparkle in the devsite node (ADR 0008): a found update installs with no prompt, as devsite.app has no window to show one.
+import DevsiteMachine
 import DevsiteNode
 import Foundation
 import Sparkle

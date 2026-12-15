@@ -1,4 +1,5 @@
 // The devsite node's API as `doctor` reads it: `GET /status` and `GET /peers`, in the shapes apps/macos/Sources/DevsiteNode/Api.swift writes. Fields an older node leaves out are optional.
+import DevsiteMachine
 import DevsiteNode
 import Foundation
 
@@ -96,7 +97,7 @@ let nodeAddress = "127.0.0.1:\(nodePort)"
 extension Context {
     /// DEVSITE_NODE points the client at a test's node.
     var nodeUrl: String {
-        env["DEVSITE_NODE"] ?? "http://\(nodeAddress)"
+        env.devsite.node ?? "http://\(nodeAddress)"
     }
 
     func readNode() async -> NodeAnswer {
@@ -124,7 +125,8 @@ extension Context {
     /// devsite's Team ID; an app that this team did not sign never counts as devsite's.
     func signedByDevsite(_ app: String) -> Bool {
         let requirement = "=anchor apple generic and certificate leaf[subject.OU] = \"HYZ7NPA77G\""
-        return exec("codesign", ["--verify", "--deep", "--strict", "-R\(requirement)", app]).status == 0
+        return exec("codesign", ["--verify", "--deep", "--strict", "-R\(requirement)", app], seconds: TimeLimit.slow)
+            .status == 0
     }
 }
 

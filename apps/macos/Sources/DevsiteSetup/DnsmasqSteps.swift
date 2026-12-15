@@ -1,4 +1,5 @@
 // The setup's dnsmasq steps (ADR 0003): Homebrew's dnsmasq, devsite's config, watcher, and LaunchDaemon, written root-owned and loaded in the one sudo call. A dnsmasq the user runs is never changed.
+import DevsiteMachine
 import Foundation
 
 let dnsmasqLabel = "ai.den.devsite.dnsmasq"
@@ -154,7 +155,7 @@ func waitUntilUnloaded(_ label: String, _ what: String) -> RootCommand {
 extension Context {
     /// `launchctl print` reads the system domain without root: exit 0 loaded, 113 not.
     private var dnsmasqLoaded: Bool {
-        exec("launchctl", ["print", "system/\(dnsmasqLabel)"]).status == 0
+        exec("launchctl", ["print", "system/\(dnsmasqLabel)"], seconds: TimeLimit.read).status == 0
     }
 
     /// devsite's files that differ from what the setup writes. They sit outside the Caddy directory, so their diff labels are absolute paths.
@@ -162,7 +163,7 @@ extension Context {
         let paths = dnsmasq.paths
         let plist = renderDnsmasqPlist(
             binary: dnsmasq.binary ?? "dnsmasq", conf: paths.conf, watcher: paths.watcher,
-            socketfilterfw: socketfilterfw,
+            socketfilterfw: firewall.program,
         )
         let wanted = [
             (paths.conf, "devsite's dnsmasq config", renderDnsmasqConf(dnsmasq.ip)),
@@ -227,9 +228,9 @@ extension Context {
         return DnsmasqPlan(steps: steps, changes: changes)
     }
 
-    /// launchd returns before dnsmasq binds, and the checks after the run ask it. DEVSITE_DNSMASQ_WAIT_MS shortens the wait in tests.
+    /// launchd returns before dnsmasq binds, and the checks after the run ask it.
     func waitForDnsmasq(_ ip: String) async {
-        let wait = env["DEVSITE_DNSMASQ_WAIT_MS"].flatMap(Double.init).map { $0 / 1000 } ?? 3
+        let wait = env.devsite.dnsmasqWait ?? 3
         let deadline = Date().addingTimeInterval(wait)
         while digAnswer(ip) != ip, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(300))
@@ -261,7 +262,7 @@ extension Context {
         let added = NSOrderedSet(array: (readText(record) ?? "").split(separator: "\n").map(String.init))
             .array.compactMap { $0 as? String }
         guard !added.isEmpty else { return [] }
-        let listed = Set(firewallList().map(\.path))
-        return added.filter(listed.contains).map { RootCommand([socketfilterfw, "--remove", $0]) }
+        let listed = Set(firewall.list.map(\.path))
+        return added.filter(listed.contains).map { RootCommand([firewall.program, "--remove", $0]) }
     }
 }

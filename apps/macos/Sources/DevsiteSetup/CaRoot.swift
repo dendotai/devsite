@@ -1,5 +1,6 @@
 // One CA root for every machine (#104): the working copy is Caddy's own local CA in its storage, a copy is in the user's secret store, and the root moves between them only through a pipe: `devsite ca export` prints it, `devsite setup --ca -` reads it.
 import CryptoKit
+import DevsiteMachine
 import Foundation
 import Security
 
@@ -57,15 +58,17 @@ extension Context {
         guard let der = firstCertificateDer(certPem), SecCertificateCreateWithData(nil, der as CFData) != nil else {
             return .failure(StopError("the certificate on standard input does not parse"))
         }
-        let shown = exec(openssl, ["x509", "-noout", "-text"], input: certPem)
+        let shown = exec(openssl, ["x509", "-noout", "-text"], input: certPem, seconds: TimeLimit.read)
         guard shown.out.contains("CA:TRUE") else {
             return .failure(StopError("the certificate on standard input is not a CA certificate"))
         }
-        let keyPublic = exec(openssl, ["pkey", "-pubout"], input: keyPem)
+        let keyPublic = exec(openssl, ["pkey", "-pubout"], input: keyPem, seconds: TimeLimit.read)
         guard keyPublic.status == 0, !keyPublic.out.isEmpty else {
             return .failure(StopError("the private key on standard input does not parse"))
         }
-        guard exec(openssl, ["x509", "-noout", "-pubkey"], input: certPem).out == keyPublic.out else {
+        guard exec(openssl, ["x509", "-noout", "-pubkey"], input: certPem, seconds: TimeLimit.read).out == keyPublic
+            .out
+        else {
             return .failure(StopError("the private key on standard input is not the certificate's key"))
         }
         return .success(CaRoot(certPem: certPem, keyPem: keyPem, der: der, name: certificateName(der)))

@@ -1,4 +1,5 @@
 // `devsite setup` for a Caddy with no Caddyfile: a JSON config it edits, a config file it prints the JSON for, and a Caddy with no config file it writes through the admin API. The built program run over a scratch machine (Tests/DevsiteSetupTests/Machine.swift).
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 import Testing

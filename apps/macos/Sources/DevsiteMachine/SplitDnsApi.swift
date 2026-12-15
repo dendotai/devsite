@@ -1,21 +1,19 @@
 // The `internal` split DNS route through Tailscale's API (#110), with an OAuth client secret of the `dns` scope. The API docs: https://tailscale.com/kb/1215/oauth-clients (the token), and the API's OpenAPI schema (`getSplitDns`, `updateSplitDns`).
 import Foundation
-import NIOConcurrencyHelpers
+import os
 
 private let apiSeconds = 5.0
-private let splitDnsDomain = "internal"
 
-final class SplitDnsApi: Sendable {
+package final class SplitDnsApi: Sendable {
     private let secret: String
-    /// DEVSITE_TAILSCALE_API points the node at a fake of the API in tests.
     private let base: String
     /// Each token lasts an hour; it is taken again a minute before it ends.
-    private let token = NIOLockedValueBox<(value: String, until: Date)?>(nil)
+    private let token = OSAllocatedUnfairLock<(value: String, until: Date)?>(initialState: nil)
     private let session: URLSession
 
-    init(secret: String, env: [String: String]) {
+    package init(secret: String, env: [String: String]) {
         self.secret = secret
-        base = env["DEVSITE_TAILSCALE_API"].flatMap { $0.isEmpty ? nil : $0 } ?? "https://api.tailscale.com"
+        base = env.devsite.tailscaleApi ?? "https://api.tailscale.com"
         let config = URLSessionConfiguration.ephemeral
         // The limit holds for the whole call, not for each packet.
         config.timeoutIntervalForResource = apiSeconds
@@ -28,7 +26,7 @@ final class SplitDnsApi: Sendable {
     }
 
     private func accessToken() async throws -> String? {
-        if let kept = token.withLockedValue({ $0 }), kept.until > Date() {
+        if let kept = token.withLock({ $0 }), kept.until > Date() {
             return kept.value
         }
         guard let url = URL(string: "\(base)/api/v2/oauth/token") else { return nil }
@@ -51,7 +49,7 @@ final class SplitDnsApi: Sendable {
         let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let value = body?["access_token"] as? String else { return nil }
         let seconds = (body?["expires_in"] as? Double) ?? 3600
-        token.withLockedValue { $0 = (value, Date().addingTimeInterval(seconds - 60)) }
+        token.withLock { $0 = (value, Date().addingTimeInterval(seconds - 60)) }
         return value
     }
 
@@ -82,21 +80,44 @@ final class SplitDnsApi: Sendable {
     }
 
     /// The nameservers of the route, [] for none; nil when the API gave no answer.
-    func read() async -> [String]? {
+    package func read() async -> [String]? {
         await call(method: "GET").map(nameservers)
     }
 
     /// PATCH changes only the domains it names, so the user's other routes stay.
-    func write(_ ip: String) async -> Bool {
+    package func write(_ ip: String) async -> Bool {
         let body = try? JSONSerialization.data(withJSONObject: [splitDnsDomain: [ip]])
         guard let map = await call(method: "PATCH", body: body) else { return false }
         return nameservers(map) == [ip]
     }
 
     /// Tailscale's API spec: a domain set to null in a PATCH loses its route.
-    func clear() async -> Bool {
+    package func clear() async -> Bool {
         let body = try? JSONSerialization.data(withJSONObject: [splitDnsDomain: NSNull()])
         guard let map = await call(method: "PATCH", body: body) else { return false }
         return nameservers(map).isEmpty
     }
+}
+
+// MARK: - For `uninstall`
+
+// The split DNS route as `uninstall` on the last machine reads and deletes it (#180). Only this signed binary reads the secret devsite.app stored with no prompt, so the binary calls Tailscale's API itself and that secret never leaves it; a secret stored before #180 comes in read through `security`.
+
+/// The nameservers of the `internal` route, none for no route; nil when the secret or Tailscale's API gives no answer. secret: one read elsewhere, as `security` reads one stored before #180; nil reads the one this binary stored.
+package func readRoute(secret: String?, env: [String: String]) async -> [String]? {
+    guard let key = await secretOrStored(secret, env) else { return nil }
+    return await SplitDnsApi(secret: key, env: env).read()
+}
+
+/// True once Tailscale's API shows no `internal` route.
+package func deleteRoute(secret: String?, env: [String: String]) async -> Bool {
+    guard let key = await secretOrStored(secret, env) else { return false }
+    return await SplitDnsApi(secret: key, env: env).clear()
+}
+
+private func secretOrStored(_ secret: String?, _ env: [String: String]) async -> String? {
+    if let secret {
+        return secret
+    }
+    return await readSecret(env: env)
 }

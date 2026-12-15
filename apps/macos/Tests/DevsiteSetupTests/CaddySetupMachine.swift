@@ -1,4 +1,5 @@
 // The scratch machine's parts for the tests of `devsite setup`'s Caddy steps: the Caddyfiles they start from, a stand-in `caddy` and `brew`, and a sudo that records its call.
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 import Testing

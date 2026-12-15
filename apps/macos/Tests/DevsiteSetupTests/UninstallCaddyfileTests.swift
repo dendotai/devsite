@@ -1,4 +1,5 @@
 // `devsite uninstall` scenarios for devsite's lines in a Caddyfile and devsite.d: the diff, the question, the lines of the user's own that stay, Caddyfile.pre-devsite, and a root Caddy's one sudo call. The built program runs over the scratch machine of Tests/DevsiteSetupTests/UninstallMachine.swift.
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 import Testing

@@ -1,4 +1,5 @@
 // `devsite setup`'s Tailscale secret steps (#110, #180): the prompt that shows nothing typed, `--tailscale-secret -`, the store through devsite.app with the secret on stdin, `security unlock-keychain` for a locked Keychain, the move of a secret stored before #180, and the route the node reports.
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 import Testing

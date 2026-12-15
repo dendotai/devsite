@@ -1,4 +1,5 @@
 // The API on the node's own address: `GET /status`, `GET /peers`, `POST /peer-ports`, `POST /route`, `PUT /projects/<name>`, `POST /projects/<name>/stop`, and Caddy's certificate ask.
+import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore

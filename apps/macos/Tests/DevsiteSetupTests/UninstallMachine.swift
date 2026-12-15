@@ -1,4 +1,5 @@
 // The scratch machine for `devsite uninstall`'s tests: devsite's own files as the setup leaves them, a node that devsite.app's unregister stops, stand-ins for launchd, the Keychain, Homebrew, sudo, and Caddy, and a stand-in of Tailscale's split DNS API that keeps the route between requests.
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 

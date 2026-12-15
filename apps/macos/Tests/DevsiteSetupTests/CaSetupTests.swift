@@ -1,4 +1,5 @@
 // `devsite setup`'s CA steps and `devsite ca export`: one CA root for every machine, moved through a pipe (#104). `setup --ca -` imports the root and restarts Caddy so it serves it; the trust step trusts the root, and over SSH, where macOS refuses that, names the step left for the machine's screen (#122).
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 import Testing

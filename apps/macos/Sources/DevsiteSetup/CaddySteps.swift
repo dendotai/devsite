@@ -1,4 +1,5 @@
 // The setup's Caddy steps: the files it writes (the user's Caddyfile or JSON config, and devsite.d), each shown as a diff first, with one backup of the user's file per write; the admin API requests for a Caddy with no config file; and the install, start, and load of Caddy. A root Caddy's writes, start, and load join the one sudo call (ADR 0002); the caddy.run setting hands the start and the load to the user (ADR 0004).
+import DevsiteMachine
 import Foundation
 
 /// One planned file write. rel: the diff's label, the path relative to the Caddyfile's directory. generated: what a file devsite writes whole is; the plan names such a file in one line, and --dry-run prints its diff.
@@ -53,9 +54,8 @@ extension Context {
         env["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory()
     }
 
-    /// DEVSITE_CADDY_WAIT_MS shortens the wait for Caddy's admin API in tests.
     var adminWait: Double {
-        env["DEVSITE_CADDY_WAIT_MS"].flatMap(Double.init).map { $0 / 1000 } ?? adminWaitSeconds
+        env.devsite.caddyWait ?? adminWaitSeconds
     }
 
     /// Starting the service returns before the new Caddy listens, and the checks after the run need its admin API. Any HTTP answer means the listener is up.
@@ -78,7 +78,11 @@ extension Context {
     func unifiedDiff(_ change: FileChange, _ temps: TempFiles) throws -> String {
         let current = exists(change.abs) ? change.abs : "/dev/null"
         let label = current == "/dev/null" ? "/dev/null" : change.rel
-        let diff = exec("/usr/bin/diff", ["-u", "-L", label, "-L", change.rel, current, temps.write(change.next)])
+        let diff = exec(
+            "/usr/bin/diff",
+            ["-u", "-L", label, "-L", change.rel, current, temps.write(change.next)],
+            seconds: TimeLimit.read,
+        )
         guard !diff.missing,
               diff.status <= 1 else { throw StopError("could not diff \(change.rel): diff exited \(diff.status)") }
         return diff.raw
@@ -216,8 +220,8 @@ extension Context {
     /// Allows the running Caddy's resolved path, and drops the entries of Caddy Cellar paths a `brew upgrade` deleted, so the list does not grow with each upgrade.
     func caddyFirewallSteps(_ repairs: Set<Repair>, _ install: KnownInstall?) -> [Step] {
         guard repairs.contains(.unblockCaddy), let binary = install?.running?.binary else { return [] }
-        let gone = firewallList().map(\.path).filter { $0.contains("/Cellar/caddy/") && !exists($0) }
-        let removes = gone.map { RootCommand([socketfilterfw, "--remove", $0]) }
+        let gone = firewall.list.map(\.path).filter { $0.contains("/Cellar/caddy/") && !exists($0) }
+        let removes = gone.map { RootCommand([firewall.program, "--remove", $0]) }
         let step = Step(
             text: "let other machines reach Caddy through the macOS firewall",
             repair: .unblockCaddy,

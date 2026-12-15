@@ -66,6 +66,15 @@ disabled_rules:
 line_length:
   ignores_comments: true
 
+custom_rules:
+  devsite_variable:
+    name: DEVSITE_* variable read outside DevsiteMachine
+    message: Read it through `env.devsite`; each DEVSITE_* variable has one property in DevsiteMachine/Variables.swift.
+    included: apps/macos/Sources/
+    excluded: apps/macos/Sources/DevsiteMachine/Variables\.swift
+    regex: "\"DEVSITE_\\w+\""
+    severity: error
+
 trailing_comma:
   mandatory_comma: true
 

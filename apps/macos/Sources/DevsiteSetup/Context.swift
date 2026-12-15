@@ -1,16 +1,14 @@
 // What the machine commands (`doctor`, and the setup after it) read from the process and run: the environment, the folder, stdout, and each program they ask. Tests run the `devsite` program as a process, with stand-in programs on PATH and scratch folders in the environment.
-import DevsiteNode
+import DevsiteMachine
 import Foundation
 
-/// The environment variables the commands read; tests set them, so no run reads this machine's real setup:
-/// DEVSITE_USER_HOME (devsite's files in the home), DEVSITE_SYSTEM_ROOT (the paths outside the home), DEVSITE_BREW_PREFIX (in place of `brew --prefix`), DEVSITE_CADDY_ADMIN (Caddy's admin API), DEVSITE_NODE (the devsite node), DEVSITE_UID (the user id), and NO_COLOR. devsite.app's launcher sets DEVSITE_PROGRAM, the devsite program of the copy that was double-clicked.
 struct Context {
     let env: [String: String]
     let cwd: String
 
     /// A path outside the home: root-owned files, /Applications, and the programs devsite runs by their full path.
     func systemPath(_ parts: String...) -> String {
-        DevsiteNode.systemPath(env, parts)
+        DevsiteMachine.systemPath(env, parts)
     }
 
     var home: String {
@@ -18,11 +16,11 @@ struct Context {
     }
 
     var supportDir: String {
-        DevsiteNode.supportDir(env)
+        DevsiteMachine.supportDir(env)
     }
 
     var settingsFile: String {
-        "\(supportDir)/config.json"
+        DevsiteMachine.settingsFile(env)
     }
 
     var nodeLog: String {
@@ -37,9 +35,8 @@ struct Context {
         "\(appPath)/Contents/MacOS/devsite"
     }
 
-    /// An empty DEVSITE_UID must not count, or it would read as root.
     var userId: Int {
-        env["DEVSITE_UID"].flatMap { $0.isEmpty ? nil : Int($0) } ?? Int(getuid())
+        env.devsite.userId ?? Int(getuid())
     }
 
     /// NO_COLOR: https://no-color.org. The basic 8 colours take the terminal theme's palette.
@@ -98,99 +95,44 @@ struct StopError: Error {
     }
 }
 
+/// The plan, the steps handed to the user, and the fix lines name a manual setting in these words, so the user looks for it once.
+func manualNote(_ key: String) -> String {
+    "\(key) is manual in your devsite settings"
+}
+
 func plural(_ count: Int, _ one: String, _ many: String) -> String {
     "\(count) \(count == 1 ? one : many)"
 }
 
-/// What a program gave: its exit status, its stdout trimmed, and whether it could not start at all (not on PATH), when status is 1.
-struct CommandResult {
-    let status: Int32
-    let out: String
-    let raw: String
-    let missing: Bool
-}
-
 extension Context {
     /// sudo keeps the caller's PATH, so a root step that names `caddy` needs Homebrew's directories on it.
-    var childEnv: [String: String] {
+    private var childEnv: [String: String] {
         withHomebrewPath(env)
     }
 
-    private var searchDirs: [String] {
-        (childEnv["PATH"] ?? "").split(separator: ":").map(String.init)
-    }
-
-    /// A bare name is looked up on PATH, as a shell does, then in Homebrew's bin directories.
-    func programPath(_ name: String) -> String? {
-        if name.contains("/") {
-            return FileManager.default.isExecutableFile(atPath: name) ? name : nil
-        }
-        return searchDirs.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
-    }
-
-    /// Runs a program with no terminal: its stdout comes back, its stderr is dropped, and its stdin is closed. A program past `seconds` is stopped and reads as failed.
-    func exec(_ program: String, _ args: [String]) -> CommandResult {
-        exec(program, args, seconds: nil, extraEnv: [:])
-    }
-
-    func exec(_ program: String, _ args: [String], seconds: Double) -> CommandResult {
-        exec(program, args, seconds: seconds, extraEnv: [:])
-    }
-
-    func exec(_ program: String, _ args: [String], extraEnv: [String: String]) -> CommandResult {
-        exec(program, args, seconds: nil, extraEnv: extraEnv)
+    /// Runs a program with no terminal, in the folder of the command.
+    func exec(_ program: String, _ args: [String], seconds: Double) -> ProgramResult {
+        exec(program, args, input: nil, seconds: seconds)
     }
 
     /// input: written to the program's stdin, so a secret never shows in the process list as an argument would.
-    func exec(_ program: String, _ args: [String], input: String) -> CommandResult {
-        exec(program, args, seconds: nil, extraEnv: [:], input: Data(input.utf8))
+    func exec(_ program: String, _ args: [String], input: String?, seconds: Double) -> ProgramResult {
+        var call = ProgramCall(program, args, env: env, seconds: seconds)
+        call.cwd = cwd
+        call.input = input
+        return call.runNow()
     }
 
-    private func exec(
-        _ program: String, _ args: [String], seconds: Double?, extraEnv: [String: String], input: Data? = nil,
-    ) -> CommandResult {
-        guard let path = programPath(program) else {
-            return CommandResult(status: 1, out: "", raw: "", missing: true)
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = args
-        process.environment = childEnv.merging(extraEnv) { $1 }
-        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-        let stdin = input.map { _ in Pipe() }
-        process.standardInput = stdin ?? FileHandle.nullDevice
-        do { try process.run() } catch {
-            return CommandResult(status: 1, out: "", raw: "", missing: true)
-        }
-        if let stdin, let input {
-            // A program that exits before it reads gives EPIPE, which the throwing write reports, once SIGPIPE is ignored.
-            signal(SIGPIPE, SIG_IGN)
-            try? stdin.fileHandleForWriting.write(contentsOf: input)
-            try? stdin.fileHandleForWriting.close()
-        }
-        let limit = DispatchWorkItem { process.terminate() }
-        if let seconds {
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: limit)
-        }
-        // Read before the wait: a full pipe would hold the program, and the wait with it.
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        limit.cancel()
-        let raw = String(bytes: data, encoding: .utf8) ?? ""
-        let status = process.terminationReason == .exit ? process.terminationStatus : 1
-        return CommandResult(
-            status: status, out: raw.trimmingCharacters(in: .whitespacesAndNewlines), raw: raw, missing: false,
-        )
+    /// The settings file; one devsite cannot use stops the command.
+    func readSettings() -> Result<Settings, StopError> {
+        DevsiteMachine.readSettings(env).mapError { StopError($0.message) }
     }
 }
 
 extension Context {
     /// Runs a program where the user sees it, sharing the terminal (a sudo password prompt needs it); its exit status, 1 when it cannot start. The child stays in this process's group, the one the terminal hands its input to: Foundation's Process starts it in a group of its own, where its first read of the terminal stops it.
     func runInTerminal(_ program: String, _ args: [String]) -> Int32 {
-        guard let path = programPath(program) else { return 1 }
+        guard let path = programPath(program, env: env) else { return 1 }
         let argv = ([path] + args).map { strdup($0) } + [nil]
         let envp = childEnv.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { (argv + envp).forEach { free($0) } }
@@ -271,13 +213,4 @@ func httpSend(
     guard let (data, response) = try? await session.data(for: request),
           let http = response as? HTTPURLResponse else { return nil }
     return HttpAnswer(status: http.statusCode, body: data)
-}
-
-/// A file's text, or nil when it cannot be read.
-func readText(_ path: String) -> String? {
-    try? String(contentsOfFile: path, encoding: .utf8)
-}
-
-func exists(_ path: String) -> Bool {
-    FileManager.default.fileExists(atPath: path)
 }

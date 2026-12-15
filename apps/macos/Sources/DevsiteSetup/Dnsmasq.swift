@@ -1,4 +1,5 @@
 // devsite's own dnsmasq (ADR 0003), as `doctor` reads it: one root dnsmasq under devsite's LaunchDaemon, listening on this machine's Tailscale IP only and answering `.internal` with that IP, so the phone resolves dev URLs through Tailscale split DNS. A dnsmasq the user runs is never changed, and no /etc/resolver file is written.
+import DevsiteMachine
 import Foundation
 
 /// Any name answers: devsite's config answers every `.internal` name.
@@ -39,9 +40,9 @@ struct DnsmasqProbe {
 
 extension Context {
     var dnsmasqPaths: DnsmasqPaths {
-        let dir = systemPath("Library", "Application Support", "devsite")
+        let dir = dnsmasqDir(env)
         return DnsmasqPaths(
-            conf: "\(dir)/dnsmasq.conf",
+            conf: dnsmasqConf(env),
             watcher: "\(dir)/dnsmasq-watcher.zsh",
             plist: systemPath("Library", "LaunchDaemons", "ai.den.devsite.dnsmasq.plist"),
         )
@@ -63,7 +64,7 @@ extension Context {
 
     /// What answers on the Tailscale IP: an A record, the status of a reply with none (NXDOMAIN, REFUSED), or nil when no server replies.
     func digAnswer(_ ip: String) -> String? {
-        let dig = exec("dig", ["@\(ip)", "+time=1", "+tries=1", probeName, "A"])
+        let dig = exec("dig", ["@\(ip)", "+time=1", "+tries=1", probeName, "A"], seconds: TimeLimit.read)
         if let address = dig.out.firstMatch(of: /^\S+\s+\d+\s+IN\s+A\s+(\S+)$/.anchorsMatchLineEndings())?.1 {
             return String(address)
         }
@@ -118,7 +119,7 @@ extension Context {
 
     /// nil when the firewall is off or Homebrew's dnsmasq is not installed.
     private func firewallCheck(_ dnsmasq: Dnsmasq) -> Check? {
-        guard let binary = dnsmasq.binary, exists(binary), firewallOn else { return nil }
+        guard let binary = dnsmasq.binary, exists(binary), firewall.isOn else { return nil }
         let label = "the macOS firewall lets other machines reach devsite's dnsmasq"
         return firewallListCheck(label, resolvedPath(binary), repair: .runDnsmasq)
     }
@@ -136,7 +137,7 @@ extension Context {
 
     /// devsite's dnsmasq runs with devsite's config; pgrep reads root's processes with no root.
     private func dnsmasqRunning(_ dnsmasq: Dnsmasq) -> Bool {
-        exec("pgrep", ["-f", "--conf-file=\(dnsmasq.paths.conf)"]).status == 0
+        exec("pgrep", ["-f", "--conf-file=\(dnsmasq.paths.conf)"], seconds: TimeLimit.read).status == 0
     }
 
     /// With Tailscale on, the machine asks through the split DNS route, which reaches the main machine's dnsmasq, and it answers with its own IP: this machine's IP when this machine is the main machine. With no reply from the dnsmasq above, this machine's lookup could only time out.

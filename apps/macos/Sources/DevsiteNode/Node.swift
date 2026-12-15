@@ -1,4 +1,5 @@
 // The node (ADR 0005, ADR 0006): the devsite server that stays on, one per machine. Caddy proxies every `*.internal` and `*.localhost` request here, and the node sends it to the project's dev server, relays it to the machine where the name is live, or answers the offline page; clients register projects through its API on the same port.
+import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -177,8 +178,7 @@ final class NodeCore: @unchecked Sendable {
 
     /// The pool for the dev server on the port, made at its first request, from any thread.
     func pool(_ port: Int) -> DevServerPool {
-        let idle = env["DEVSITE_DEV_SERVER_IDLE_MS"].flatMap(Int64.init)
-            .map(TimeAmount.milliseconds) ?? devServerIdleTimeout
+        let idle = env.devsite.devServerIdle.map { TimeAmount.milliseconds(Int64($0 * 1000)) } ?? devServerIdleTimeout
         return pools.withLockedValue { pools in
             if let pool = pools[port] {
                 return pool
@@ -343,7 +343,7 @@ public func startNode(
     core.caller.peersAt = peerPort ?? bound
     blocking { await core.refresh() }
     blocking { await core.mainMachine.start() }
-    let every = Double(env["DEVSITE_TAILNET_REFRESH_MS"].flatMap(Int.init) ?? tailnetRefreshMilliseconds) / 1000
+    let every = env.devsite.tailnetRefresh ?? Double(tailnetRefreshMilliseconds) / 1000
     // Detached, so the refresh runs off the main thread, which the start runs on for the updater.
     Task.detached {
         while true {
