@@ -1,5 +1,5 @@
 // `devsite setup`: runs the checks of this machine `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
-import DevsiteDaemons
+import DevsiteCaddy
 import DevsiteMachine
 import DevsiteSteps
 
@@ -98,61 +98,46 @@ extension Context {
         }
     }
 
-    /// Planned before the header, so a Caddyfile the setup cannot edit stops it before it prints anything.
-    private func planFoundCaddy(_ found: FoundCaddy, _ settings: Settings) async throws -> PlannedCaddy? {
-        guard case let .known(install, storage) = found else { return nil }
-        return try await PlannedCaddy(install: install, storage: storage, plan: planCaddy(install, storage, settings))
-    }
-
     /// True when every step ran and no check waits on a step handed to the user; a stop throws its message.
     private func runSetup(_ options: SetupOptions, _ temps: TempFiles) async throws -> Bool {
         let piped = try readPiped(options)
-        let peer = try await peerToSaveLater(options)
+        let peer = try await peerToSaveLater(options.peerPort, dryRun: options.dryRun)
         removeDeadRunsTempFiles()
         let settings = try readSettings().get()
         let found = await findCaddyAndStorage(settings)
-        let caddy = try await planFoundCaddy(found, settings)
-        let caImport = try planImport(piped.caRoot, caddy, settings)
+        // Planned before the header, so a Caddyfile the setup cannot edit stops it before it prints anything.
+        let caddy = try await planCaddy(found, settings, importing: piped.caRoot)
         let terminal = askTerminal(stdinPiped: options.pipedFlag != nil)
         defer { closeAskTerminal(terminal) }
         write("\(paint(.bold, "devsite setup"))\n")
         let read = await readMachine(settings, found, for: .setup)
         printSection("Checks", read.checks)
-        let input = PlanInput(
-            read: read, caddy: caddy, settings: settings, piped: piped, caImport: caImport, terminal: terminal,
-        )
-        let plan = await planSteps(input, temps)
-        let changes = (caddy?.plan.changes ?? []) + plan.rootFileChanges
-        // Printed until Caddy has the route, so a set-up machine prints nothing.
-        let routeMissing = read.checks.contains { $0.needsStep(in: .caddyLoad) }
-        let jsonHelp = try caddy.map { $0.plan.printsJson && (!$0.plan.changes.isEmpty || routeMissing) } == true
-            ? adaptedJson() : ""
+        let input = PlanInput(read: read, caddy: caddy, piped: piped, terminal: terminal)
+        let plan = await planThings(input, temps)
+        let jsonHelp = try caddy.map { try jsonToAdd($0, read.checks) } ?? ""
         if options.dryRun {
-            try printDryRun(plan.steps, changes, input, temps)
+            try printDryRun(plan, input, temps)
             write(jsonHelp)
             return true
         }
-        guard try printAndAsk(plan.steps, changes, input, pipedFlag: options.pipedFlag, temps) else {
+        guard try printAndAsk(plan, input, pipedFlag: options.pipedFlag, temps) else {
             write(jsonHelp)
             try await saveAndReport(peer)
             return true
         }
-        let rootSucceeded = try await runPlan(plan, pipedSecret: piped.secret)
+        let rootSucceeded = try await runPlan(plan)
         try await saveAndReport(peer)
-        let afterRun = stepsAfterRun(plan)
-        // A trust macOS refused waits for the screen; the phone steps come with the run where it succeeds.
-        let phoneSteps = afterRun.contains { $0.fixes.contains(.caddyTrust) && $0.isRoot } || caImport?.replaces != nil
-        let waitsOnUser = await printChecksAfter(
-            afterRun, settings, before: caddy, phoneSteps: phoneSteps ? caddy?.install : nil,
-        )
+        let afterRun = plan.caddy.map { stepsAfterRun(plan.steps, $0) } ?? plan.steps
+        let waitsOnUser = await printChecksAfter(afterRun, settings, before: caddy)
         write(jsonHelp)
         return rootSucceeded && !waitsOnUser
     }
 
     /// Prints the plan and asks once; false when the run stops here with nothing to do: no step, or only manual steps and no terminal to ask on. A plan of handed and manual steps changes nothing until a step asks its own question, so it needs no y.
     private func printAndAsk(
-        _ steps: [Step], _ changes: [FileChange], _ input: PlanInput, pipedFlag: String?, _ temps: TempFiles,
+        _ plan: SetupPlan, _ input: PlanInput, pipedFlag: String?, _ temps: TempFiles,
     ) throws -> Bool {
+        let steps = plan.steps
         guard !steps.isEmpty else {
             let red = input.read.checks.count(where: \.isRed)
             write(red == 0
@@ -161,7 +146,7 @@ extension Context {
             return false
         }
         printSteps("Plan", steps)
-        try printChanges(changes, temps)
+        try printChanges(plan.changes, temps)
         if steps.contains(where: { $0.handedLine == nil && !$0.isManual }) {
             try askToApply(input.terminal, pipedFlag: pipedFlag)
         } else if input.terminal == nil, steps.contains(where: \.isManual) {
@@ -171,26 +156,17 @@ extension Context {
         return true
     }
 
-    /// The node takes the route only once dnsmasq answers, so the secret prompt and the report on a piped secret wait for dnsmasq. False when a root step failed.
-    private func runPlan(_ plan: SetupPlan, pipedSecret: String?) async throws -> Bool {
+    /// False when a root step failed.
+    private func runPlan(_ plan: SetupPlan) async throws -> Bool {
         do {
-            return try await runSteps(plan.steps) {
-                if let ip = plan.dnsmasqIp {
-                    await waitForDnsmasq(ip)
-                }
-                if pipedSecret != nil {
-                    await reportRoute()
-                }
-            }
+            return try await runSteps(plan.steps, afterRoot: plan.afterRoot)
         } catch let failure as StepFailure {
             throw StopError("\ndevsite setup failed: \(failure.message)")
         }
     }
 
-    /// changes: Caddy's files and devsite's dnsmasq files.
-    private func printDryRun(
-        _ steps: [Step], _ changes: [FileChange], _ input: PlanInput, _ temps: TempFiles,
-    ) throws {
+    private func printDryRun(_ plan: SetupPlan, _ input: PlanInput, _ temps: TempFiles) throws {
+        let (steps, changes) = (plan.steps, plan.changes)
         if steps.isEmpty {
             let red = input.read.checks.count(where: \.isRed)
             write("\n--dry-run: \(red == 0 ? "nothing to do." : noStepNote(red))\n")
@@ -203,12 +179,7 @@ extension Context {
             return
         }
         guard let caddy = input.caddy else { return }
-        if let caddyfile = caddy.plan.caddyfile {
-            write("\n--dry-run: \(caddyfile) and devsite.d are already up to date; nothing to write.\n")
-        } else {
-            let file = caddy.plan.userFile.map { "\($0) is already up to date" } ?? "no file"
-            write("\n--dry-run: \(file); nothing to write.\n")
-        }
+        write("\n--dry-run: \(caddy.upToDateNote); nothing to write.\n")
     }
 
     /// A file devsite writes whole holds nothing of the user's, so the plan names it in one line; --dry-run prints its diff.
@@ -223,30 +194,6 @@ extension Context {
         if !named.isEmpty {
             write("\n\(named.joined())")
         }
-    }
-
-    /// The port of --peer-port, which the node saves at once when it answers; the port still to save once the steps start the node, or nil.
-    private func peerToSaveLater(_ options: SetupOptions) async throws -> PeerPort? {
-        guard let peer = options.peerPort else { return nil }
-        let nodeRuns = await readNode().isAnswered
-        if options.dryRun {
-            if nodeRuns, let why = await savePeerPort(peer, check: true) {
-                throw StopError(why)
-            }
-            write("--dry-run: would save port \(peer.port) for \(peer.machine).\n")
-            return nil
-        }
-        guard nodeRuns else { return peer }
-        try await saveAndReport(peer)
-        return nil
-    }
-
-    private func saveAndReport(_ peer: PeerPort?) async throws {
-        guard let peer else { return }
-        if let why = await savePeerPort(peer, check: false) {
-            throw StopError("\(why); nothing changed.")
-        }
-        write("Saved port \(peer.port) for \(peer.machine): this machine's node calls it there.\n")
     }
 
     private func askToApply(_ terminal: Int32?, pipedFlag: String?) throws {
@@ -266,15 +213,11 @@ extension Context {
         }
     }
 
-    /// A check the run just tried to fix points at that step: its fix line would send the user back to this same run; a manual step the user skipped keeps its check's fix. A check that waits on a step handed to the user reports that step: a green one reads the config Caddy had before the run. True when a red check waits on the user, so a script that runs the setup sees the failure. phoneSteps: the Caddy install whose CA root the per-phone steps name, nil for no phone steps.
+    /// A check the run just tried to fix points at that step: its fix line would send the user back to this same run; a manual step the user skipped keeps its check's fix. A check that waits on a step handed to the user reports that step: a green one reads the config Caddy had before the run. True when a red check waits on the user, so a script that runs the setup sees the failure.
     private func printChecksAfter(
-        _ steps: [Step], _ settings: Settings, before: PlannedCaddy?, phoneSteps: KnownInstall?,
+        _ steps: [Step], _ settings: Settings, before caddy: CaddyPlan?,
     ) async -> Bool {
-        var found = await findCaddyAndStorage(settings)
-        // The run can install and start Caddy; an install that then reads as unknown keeps the one read before.
-        if case .unknown = found, let before {
-            found = await .known(before.install, findStorage(before.install))
-        }
+        let found = await findCaddyAndStorage(settings, after: caddy)
         let after = await readMachine(settings, found, for: .setup).checks
         func step(for check: Check, where matches: (Step) -> Bool) -> Int? {
             check.hasStep ? steps.firstIndex { matches($0) && $0.fixes.contains(check.id) } : nil
@@ -299,8 +242,8 @@ extension Context {
         }
         printSection("Checks after this run", checksAfter)
         printNextSteps(steps)
-        if let install = phoneSteps {
-            await printPhoneSteps(findStorage(install))
+        if let caddy {
+            await printPhoneSteps(caddy, after: steps)
         }
         let waits = steps.contains { $0.handedLine != nil && !$0.fixes.isEmpty }
         let red = checksAfter.filter(\.isRed)

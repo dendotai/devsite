@@ -252,3 +252,18 @@ extension Context {
         )
     }
 }
+
+extension Context {
+    /// The line `doctor` prints above the checks.
+    func describe(_ state: SecretState) -> String {
+        let missing = if case .missing = state { " (not stored)" } else { "" }
+        return "Tailscale secret: \(secretItem)\(missing)"
+    }
+
+    func printOauthClientNote() {
+        write("\n\(paint(.dim, """
+        Tailscale does not let devsite's secret delete the Tailscale OAuth client. Once no machine runs devsite, \
+        delete the client on the Trust credentials page: \(trustCredentialsUrl)
+        """))\n")
+    }
+}

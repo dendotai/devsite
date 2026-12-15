@@ -1,5 +1,4 @@
 // Caddy's checks: its install, its firewall entry, devsite's route, and its certificates. `doctor` prints them, and the setup plans a step for each red one that has a step.
-import DevsiteDaemons
 import DevsiteMachine
 import DevsiteSteps
 import Foundation
@@ -9,7 +8,7 @@ extension CheckId {
     static let caddyInstalled = CheckId("caddy-installed")
     static let caddyFirewall = CheckId("caddy-firewall")
     static let caddyProgram = CheckId("caddy-program")
-    static let caddyAdmin = CheckId("caddy-admin")
+    package static let caddyAdmin = CheckId("caddy-admin")
     static let caddyRoute = CheckId("caddy-route")
     static let caddyGuard = CheckId("caddy-guard")
     static let caddyShadow = CheckId("caddy-shadow")
@@ -76,19 +75,6 @@ private func findNodeRoute(_ servers: [String: Any]) -> NodeRoute? {
     return nil
 }
 
-/// The sources outside the allowed ones that the guard of a route lets in, or nil when the route starts with no guard. A guard starts the way Caddy's adapter makes devsite's guard lines: a subroute whose first route aborts every request from outside the sources it lists. A guard that allows fewer sources still keeps the LAN out, so it lets in none.
-private func sourcesGuardLetsIn(_ route: [String: Any]) -> [String]? {
-    guard let sub = (route["handle"] as? [[String: Any]])?.first, sub["handler"] as? String == "subroute",
-          let first = (sub["routes"] as? [[String: Any]])?.first,
-          let match = first["match"] as? [[String: Any]], match.count == 1,
-          let not = match[0]["not"] as? [[String: Any]], not.count == 1,
-          let ranges = (not[0]["remote_ip"] as? [String: Any])?["ranges"] as? [String],
-          let handle = first["handle"] as? [[String: Any]], handle.count == 1,
-          handle[0]["handler"] as? String == "static_response", handle[0]["abort"] as? Bool == true
-    else { return nil }
-    return ranges.filter { !allowedSources.contains($0) }
-}
-
 private func routeChecks(_ servers: [String: Any]) -> [Check] {
     let routeLabel = "Caddy has devsite's route for *.internal and *.localhost"
     guard let found = findNodeRoute(servers) else {
@@ -133,15 +119,9 @@ private let trustLabel = "that CA is trusted in the keychain"
 private let adminLabel = "Caddy's admin API answers"
 
 /// The name the certificate checks open: Caddy signs a certificate at a name's first TLS handshake, only for a project the node knows, and makes its CA for the first one.
-enum CertTarget {
+package enum CertTarget {
     case host(String)
     case skip(String)
-}
-
-func certTarget(_ node: NodeAnswer) -> CertTarget {
-    guard case let .answered(status) = node else { return .skip("the devsite node does not answer") }
-    guard let name = status.projects.keys.sorted().first else { return .skip("no project has run on this machine yet") }
-    return .host("\(name).internal")
 }
 
 extension Context {
@@ -162,10 +142,8 @@ extension Context {
     /// A machine with no CA yet still needs the trust step: `caddy trust` makes the CA.
     private func trustCheck(_ rootFile: String?, _ storage: Storage, noRoot: String) -> Check {
         guard let rootFile, exists(rootFile) else { return .skipped(.caddyTrust, trustLabel, noRoot, hasStep: true) }
-        // verify-cert reads the keychain's trust settings and needs no sudo: exit 0 means trusted.
-        let trusted = exec("security", ["verify-cert", "-c", rootFile, "-p", "ssl"], seconds: TimeLimit.slow)
         let place = storage.root == nil ? "the CA Caddy's admin API gives" : rootFile
-        return trusted.status == 0
+        return isTrusted(rootFile)
             ? .green(.caddyTrust, trustLabel, place)
             : .red(.caddyTrust, trustLabel, place, fix: initFix, hasStep: true)
     }
@@ -259,9 +237,9 @@ extension Context {
         return .green(.caddyProgram, label)
     }
 
-    /// cert: the name the certificate checks open, or why they are skipped. runManual: as for adminDown.
-    func caddyChecks(
-        _ install: KnownInstall, _ storage: Storage, cert: CertTarget, runManual: Bool,
+    /// runManual: as for adminDown.
+    private func knownCaddyChecks(
+        _ install: KnownInstall, _ storage: Storage, cert: CertTarget, runManual: Bool, firewallWatcher: [Check],
     ) async -> [Check] {
         let installLabel = "Caddy is installed"
         let installCheck: Check = if case let .homebrew(prefix) = install.kind, !install.installed {
@@ -274,9 +252,7 @@ extension Context {
         }
         var checks = [installCheck]
         checks += caddyFirewallChecks(install)
-        if case let .homebrew(prefix) = install.kind, install.installed {
-            checks.append(caddyFirewallWatcherCheck(prefix: prefix))
-        }
+        checks += firewallWatcher
         let admin = await caddy("/config/apps/http/servers")
         let adminUp = admin?.succeeded == true
         if let admin, admin.succeeded {
@@ -289,6 +265,49 @@ extension Context {
         }
         checks += await certChecks(cert, storage, adminUp: adminUp)
         return checks
+    }
+
+    /// cert: the name the certificate checks open, or why they are skipped. firewallWatcher: the check of devsite's Caddy firewall watcher, which `doctor` shows beside Caddy's own firewall check.
+    package func caddyChecks(
+        _ caddy: FoundCaddy, _ settings: Settings, cert: CertTarget, firewallWatcher: [Check],
+        for printer: ChecksPrinter,
+    ) async -> [Check] {
+        switch caddy {
+        case let .unknown(why):
+            return [.red(.caddyKnown, "devsite knows this machine's Caddy install", why, fix: unknownFix())]
+        case let .known(install, storage):
+            let checks = await knownCaddyChecks(
+                install, storage, cert: cert, runManual: settings.caddyRunManual, firewallWatcher: firewallWatcher,
+            )
+            return withLoadFixes(checks, install, settings, for: printer)
+        }
+    }
+
+    /// The fixes of the checks a load of Caddy's config would fix, for the Caddys the setup loads no config into: one whose JSON it prints for the user, and one with no config file that already holds devsite's route.
+    private func withLoadFixes(
+        _ checks: [Check], _ install: KnownInstall, _ settings: Settings, for printer: ChecksPrinter,
+    ) -> [Check] {
+        let fix: String
+        let hasStep: Bool
+        if setupPrintsJson(install, settings) {
+            fix = printer == .doctor ? jsonFix : jsonFixInSetup
+            hasStep = true
+        } else if case .api = install.config,
+                  !checks.contains(where: { $0.needsStep(in: [.caddyRoute, .caddyGuard]) })
+        {
+            let port = "Caddy must hold port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that does"
+            fix = printer == .doctor ? "\(initFix); if this stays red, \(port)" : port
+            hasStep = false
+        } else {
+            return checks
+        }
+        return checks.map { check in
+            guard check.needsStep(in: .caddyLoad) else { return check }
+            var changed = check
+            changed.state = .red(fix: fix)
+            changed.hasStep = hasStep
+            return changed
+        }
     }
 }
 

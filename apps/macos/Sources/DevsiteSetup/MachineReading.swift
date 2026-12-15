@@ -1,20 +1,9 @@
 // The one reading of this machine: `doctor`, the setup, the launch from Finder, and the start after an update take its checks, so they never disagree. The checks of the other machines and of the repo stay in `doctor`.
+import DevsiteCaddy
 import DevsiteDaemons
 import DevsiteMachine
 import DevsiteNodeApi
 import DevsiteSteps
-
-/// Caddy's install with the storage devsite found for it.
-enum FoundCaddy {
-    case unknown(why: String)
-    case known(KnownInstall, Storage)
-}
-
-/// Who prints the checks: where no setup step fixes a red check, the setup's fix line names no rerun of the setup.
-enum ChecksPrinter {
-    case doctor
-    case setup
-}
 
 /// With no Tailscale IP, devsite runs no dnsmasq: a machine with no Tailscale gets no checks, a stopped Tailscale one skipped check.
 struct DnsReading {
@@ -79,13 +68,6 @@ extension Context {
         return "none, Tailscale is not on this machine"
     }
 
-    func findCaddyAndStorage(_ settings: Settings) async -> FoundCaddy {
-        switch findCaddy(settings) {
-        case let .unknown(why): .unknown(why: why)
-        case let .known(install): await .known(install, findStorage(install))
-        }
-    }
-
     func readMachine(_ settings: Settings, for printer: ChecksPrinter) async -> MachineReading {
         await readMachine(settings, findCaddyAndStorage(settings), for: printer)
     }
@@ -108,7 +90,10 @@ extension Context {
         let peers = node.isAnswered ? await readPeers() : []
         let secret = secretState()
         let dns = readDns(settings, peers)
-        var caddySection = await caddySectionChecks(caddy, node, settings, for: printer)
+        var caddySection = await caddyChecks(
+            caddy, settings, cert: certTarget(node),
+            firewallWatcher: caddy.homebrewPrefix.map { [caddyFirewallWatcherCheck(prefix: $0)] } ?? [], for: printer,
+        )
         let caddyUp = caddySection.contains { $0.id == .caddyAdmin && !$0.isRed }
         caddySection += tailnetHttpsChecks(node, dns.tailscale, caddyUp: caddyUp, for: printer)
         let sections = [
@@ -121,46 +106,5 @@ extension Context {
             nodeSection: nodeSection,
             sections: sections.filter { !$0.checks.isEmpty },
         )
-    }
-
-    private func caddySectionChecks(
-        _ caddy: FoundCaddy, _ node: NodeAnswer, _ settings: Settings, for printer: ChecksPrinter,
-    ) async -> [Check] {
-        switch caddy {
-        case let .unknown(why):
-            return [.red(.caddyKnown, "devsite knows this machine's Caddy install", why, fix: unknownFix())]
-        case let .known(install, storage):
-            let checks = await caddyChecks(
-                install, storage, cert: certTarget(node), runManual: settings.caddyRunManual,
-            )
-            return withLoadFixes(checks, install, settings, for: printer)
-        }
-    }
-
-    /// The fixes of the checks a load of Caddy's config would fix, for the Caddys the setup loads no config into: one whose JSON it prints for the user, and one with no config file that already holds devsite's route.
-    private func withLoadFixes(
-        _ checks: [Check], _ install: KnownInstall, _ settings: Settings, for printer: ChecksPrinter,
-    ) -> [Check] {
-        let fix: String
-        let hasStep: Bool
-        if setupPrintsJson(install, settings) {
-            fix = printer == .doctor ? jsonFix : jsonFixInSetup
-            hasStep = true
-        } else if case .api = install.config,
-                  !checks.contains(where: { $0.needsStep(in: [.caddyRoute, .caddyGuard]) })
-        {
-            let port = "Caddy must hold port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that does"
-            fix = printer == .doctor ? "\(initFix); if this stays red, \(port)" : port
-            hasStep = false
-        } else {
-            return checks
-        }
-        return checks.map { check in
-            guard check.needsStep(in: .caddyLoad) else { return check }
-            var changed = check
-            changed.state = .red(fix: fix)
-            changed.hasStep = hasStep
-            return changed
-        }
     }
 }

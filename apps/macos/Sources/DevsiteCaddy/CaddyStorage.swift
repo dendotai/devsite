@@ -4,24 +4,13 @@ import DevsiteSteps
 import Foundation
 
 /// root is nil when devsite cannot read the storage: a kind other than file_system, or a running Caddy whose environment ps does not show (one of another user). fromConfig is true when the config names the storage, so the setup writes no pin.
-struct Storage {
+package struct Storage {
     let root: String?
     let source: String
     let fromConfig: Bool
 }
 
-private let adminSeconds = 2.0
-
 extension Context {
-    var adminBase: String {
-        caddyAdminUrl(env)
-    }
-
-    /// Caddy's admin API answers 403 to a request whose Origin header it does not expect; the pinned header passes its origin check.
-    func caddy(_ path: String) async -> HttpAnswer? {
-        await httpGet("\(adminBase)\(path)", headers: ["Origin": adminBase], seconds: adminSeconds)
-    }
-
     func findStorage(_ install: KnownInstall) async -> Storage {
         if let configured = await configuredStorage(install) {
             return configured

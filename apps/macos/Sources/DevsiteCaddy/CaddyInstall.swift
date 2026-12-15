@@ -41,7 +41,7 @@ enum InstallKind {
     case other
 }
 
-struct KnownInstall {
+package struct KnownInstall {
     let kind: InstallKind
     let installed: Bool
     let config: CaddyConfig
@@ -82,12 +82,8 @@ extension Context {
         return nil
     }
 
-    func brewPrefix() -> String? {
-        DevsiteMachine.brewPrefix(env)
-    }
-
     func findCaddy(_ settings: Settings) -> CaddyInstall {
-        let prefix = brewPrefix()
+        let prefix = brewPrefix(env)
         let process = findCaddyProcess()
         // Homebrew links every formula it installed at <prefix>/opt/<formula>; its bin/caddy and the Cellar binary resolve to the same file. A caddy put under the prefix by hand (on Intel, /usr/local/bin) has no opt link.
         let formula = prefix.flatMap { realpath("\($0)/opt/caddy/bin/caddy") }
@@ -188,5 +184,60 @@ extension KnownInstall {
     /// The directory of the main Caddy config, which holds devsite.d.
     var caddyDir: String {
         (devsiteDir as NSString).deletingLastPathComponent
+    }
+}
+
+/// Caddy's install with the storage devsite found for it.
+package enum FoundCaddy {
+    case unknown(why: String)
+    case known(KnownInstall, Storage)
+
+    /// Homebrew's prefix, when its Caddy is the one devsite found: only that Caddy gets devsite's firewall watcher.
+    package var homebrewPrefix: String? {
+        guard case let .known(install, _) = self, install.installed,
+              case let .homebrew(prefix) = install.kind else { return nil }
+        return prefix
+    }
+}
+
+package extension Context {
+    func findCaddyAndStorage(_ settings: Settings) async -> FoundCaddy {
+        switch findCaddy(settings) {
+        case let .unknown(why): .unknown(why: why)
+        case let .known(install): await .known(install, findStorage(install))
+        }
+    }
+
+    /// The install after a run, which can install and start Caddy; one that then reads as unknown keeps the one the plan was made for.
+    func findCaddyAndStorage(_ settings: Settings, after plan: CaddyPlan?) async -> FoundCaddy {
+        let found = await findCaddyAndStorage(settings)
+        guard case .unknown = found, let plan else { return found }
+        return await .known(plan.install, findStorage(plan.install))
+    }
+
+    /// The lines `doctor` prints above the checks.
+    func describe(_ caddy: FoundCaddy) -> [String] {
+        switch caddy {
+        case let .unknown(why):
+            return ["Caddy: an install devsite does not know (\(why))"]
+        case let .known(install, storage):
+            var lines = [
+                "Caddy: \(describeKind(install))",
+                "Caddy config: \(install.config.path ?? "none") (\(install.configSource))",
+            ]
+            if let caddyfile = install.config.caddyfilePath {
+                let (first, last) = backups(caddyfile)
+                lines.append("devsite's Caddy config: \(install.devsiteDir)")
+                lines.append("Caddyfile backups: \([first, last].map(pathOrNotWritten).joined(separator: ", "))")
+            }
+            let manager = install.manager
+                ?? (install.installed ? "none, Caddy does not run" : "none, Caddy is not installed")
+            return lines + [
+                "Caddy log: \(install.log ?? "unknown")",
+                "Service manager: \(manager)",
+                "Runs as: \(install.user == .root ? "root" : "you") (\(install.userSource))",
+                "Caddy storage: \(storage.root ?? "not read by devsite") (\(storage.source))",
+            ]
+        }
     }
 }

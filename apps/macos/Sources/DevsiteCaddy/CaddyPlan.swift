@@ -3,9 +3,16 @@ import DevsiteMachine
 import DevsiteSteps
 import Foundation
 
-/// What the setup does to Caddy's config. userFile: the config file of the user's that the setup edits and loads, a Caddyfile or a JSON file; nil for a Caddy with no file.
-struct CaddyPlan {
-    var changes: [FileChange] = []
+/// What the setup does to the Caddy it found. userFile: the config file of the user's that the setup edits and loads, a Caddyfile or a JSON file; nil for a Caddy with no file.
+package struct CaddyPlan {
+    let install: KnownInstall
+    let storage: Storage
+    /// The caddy.run setting hands every action on the Caddy process to the user (ADR 0004).
+    let manual: Bool
+    /// `--ca -` read a root, and the import of one the storage does not hold yet.
+    var rootPiped = false
+    var caImport: CaImport?
+    package var changes: [FileChange] = []
     var userFile: String?
     var caddyfile: String?
     /// The admin API requests that put devsite's objects into a Caddy with no config file.
@@ -19,15 +26,45 @@ struct CaddyPlan {
     var nextJson: Json?
     /// One line per live route the load drops.
     var dropped: [String] = []
+
+    /// What --dry-run prints for a plan that changes no file.
+    package var upToDateNote: String {
+        if let caddyfile {
+            return "\(caddyfile) and devsite.d are already up to date"
+        }
+        return userFile.map { "\($0) is already up to date" } ?? "no file"
+    }
 }
 
 /// The fix of a check a load would fix, for a Caddy that the setup prints devsite's JSON for below its checks.
 let jsonFixInSetup = "add the JSON below to your Caddy config, then run `bunx devsite doctor`"
 
 extension Context {
-    /// Stops with the message that names the way on, for a default_bind the setup cannot replace with the guard.
-    func planCaddy(_ install: KnownInstall, _ storage: Storage, _ settings: Settings) async throws -> CaddyPlan {
-        var plan = CaddyPlan()
+    /// nil for a Caddy devsite does not know. root: what `--ca -` read. Stops with the message that names the way on, for a default_bind the setup cannot replace with the guard and for a root it cannot import.
+    package func planCaddy(
+        _ caddy: FoundCaddy, _ settings: Settings, importing root: CaRoot?,
+    ) async throws -> CaddyPlan? {
+        guard case let .known(install, storage) = caddy else {
+            guard root == nil else {
+                throw StopError("""
+                devsite does not know this machine's Caddy install, so init --ca has no storage to import into; \
+                nothing changed.
+                """)
+            }
+            return nil
+        }
+        var plan = try await planConfig(install, storage, settings)
+        if let root {
+            plan.rootPiped = true
+            plan.caImport = try planCaImport(root, plan)
+        }
+        return plan
+    }
+
+    private func planConfig(
+        _ install: KnownInstall, _ storage: Storage, _ settings: Settings,
+    ) async throws -> CaddyPlan {
+        var plan = CaddyPlan(install: install, storage: storage, manual: settings.caddyRunManual)
         if let path = install.config.caddyfilePath {
             try planCaddyfileWrites(&plan, path, install, storage)
         }
@@ -95,12 +132,6 @@ extension Context {
         }
     }
 
-    /// The live config, for the admin API requests planned against it: .null for a Caddy with no config yet, nil when the admin API does not answer.
-    func readLiveConfig() async -> Json? {
-        guard let answer = await caddy("/config/"), answer.succeeded else { return nil }
-        return Json.parse(answer.body) ?? .null
-    }
-
     /// Caddy saves each config pushed to its admin API to autosave.json, and only `caddy run --resume` loads that file at start.
     private func restartNote(_ install: KnownInstall, _ live: Json) -> String? {
         if case .bool(false) = live.value(at: ["admin", "config", "persist"]) {
@@ -119,7 +150,7 @@ extension Context {
     }
 
     /// devsite's files as Caddy's adapter makes them into JSON: one server for the route and its error route, one TLS policy for its `issuer internal`, and the ask from the global block. page nil answers one line of text in place of the "node not running" page.
-    func adaptDevsite(page: String?) throws -> Json {
+    private func adaptDevsite(page: String?) throws -> Json {
         let files = try [
             (["{"] + askLines() + ["}"]).joined(separator: "\n"),
             renderGuardFile(),
@@ -138,8 +169,14 @@ extension Context {
         return json
     }
 
-    /// For a Caddy the setup cannot put devsite's objects into, it prints them; the page is one line of text, because the "node not running" page would add several KB to the printout.
-    func adaptedJson() throws -> String {
+    /// The JSON the setup prints for a Caddy it cannot put devsite's objects into, until that Caddy has the route, so a set-up machine prints nothing. checks: as read before the run.
+    package func jsonToAdd(_ plan: CaddyPlan, _ checks: [Check]) throws -> String {
+        let routeMissing = checks.contains { $0.needsStep(in: .caddyLoad) }
+        return plan.printsJson && (!plan.changes.isEmpty || routeMissing) ? try adaptedJson() : ""
+    }
+
+    /// The page is one line of text, because the "node not running" page would add several KB to the printout.
+    private func adaptedJson() throws -> String {
         let config = try adaptDevsite(page: nil)
         func block(_ value: Json?) -> String {
             (value ?? .null).stringify(indent: "  ").split(separator: "\n", omittingEmptySubsequences: false)

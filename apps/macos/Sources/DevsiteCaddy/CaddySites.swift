@@ -68,38 +68,3 @@ func addGuardImports(_ text: String, _ sites: [UnguardedSite]) -> String {
     }
     return lines.joined(separator: "\n")
 }
-
-/// The address's bytes, for IPv4 or IPv6; nil for a name.
-private func ipBytes(_ address: String) -> [UInt8]? {
-    var ipv4 = in_addr()
-    if inet_pton(AF_INET, address, &ipv4) == 1 {
-        return withUnsafeBytes(of: &ipv4) { Array($0) }
-    }
-    var ipv6 = in6_addr()
-    if inet_pton(AF_INET6, address, &ipv6) == 1 {
-        return withUnsafeBytes(of: &ipv6) { Array($0) }
-    }
-    return nil
-}
-
-/// A bind address the LAN guard also allows: a site that takes the guard in place of the default_bind keeps the same sources.
-private func guardAllows(_ bind: String) -> Bool {
-    let address = bind.replacing(/^(?:tcp|udp)[46]?\//, with: "")
-    if address == "localhost" {
-        return true
-    }
-    guard let bytes = ipBytes(address) else { return false }
-    return allowedSources.contains { source in
-        let parts = source.split(separator: "/")
-        guard let network = ipBytes(String(parts[0])), network.count == bytes.count else { return false }
-        let bits = parts.count > 1 ? Int(parts[1]) ?? 0 : bytes.count * 8
-        return (0 ..< bits).allSatisfy { bit in
-            let mask = UInt8(0x80) >> (bit % 8)
-            return bytes[bit / 8] & mask == network[bit / 8] & mask
-        }
-    }
-}
-
-func bindsGuardAllows(_ binds: [String]) -> Bool {
-    binds.flatMap { $0.split(whereSeparator: \.isWhitespace).dropFirst().map(String.init) }.allSatisfy(guardAllows)
-}

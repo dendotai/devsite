@@ -2,36 +2,36 @@
 import Foundation
 
 /// One HTTP answer: its status and body.
-struct HttpAnswer {
-    let status: Int
-    let body: Data
+package struct HttpAnswer {
+    package let status: Int
+    package let body: Data
 
-    var succeeded: Bool {
+    package var succeeded: Bool {
         (200 ..< 300).contains(status)
     }
 
-    func json() -> Any? {
+    package func json() -> Any? {
         try? JSONSerialization.jsonObject(with: body, options: [.fragmentsAllowed])
     }
 }
 
 /// A local call with no proxy, so the system's proxy settings never route a call to 127.0.0.1 elsewhere; nil when nothing answers in time.
-func httpGet(_ url: String, seconds: Double) async -> HttpAnswer? {
+package func httpGet(_ url: String, seconds: Double) async -> HttpAnswer? {
     await httpGet(url, headers: [:], seconds: seconds)
 }
 
-func httpGet(_ url: String, headers: [String: String], seconds: Double) async -> HttpAnswer? {
+package func httpGet(_ url: String, headers: [String: String], seconds: Double) async -> HttpAnswer? {
     await httpSend(url, method: "GET", body: nil, headers: headers, seconds: seconds)
 }
 
-func httpPost(_ url: String, json body: Any, seconds: Double) async -> HttpAnswer? {
+package func httpPost(_ url: String, json body: Any, seconds: Double) async -> HttpAnswer? {
     let data = try? JSONSerialization.data(withJSONObject: body)
     return await httpSend(
         url, method: "POST", body: data, headers: ["content-type": "application/json"], seconds: seconds,
     )
 }
 
-func httpSend(
+package func httpSend(
     _ url: String, method: String, body: Data?, headers: [String: String], seconds: Double,
 ) async -> HttpAnswer? {
     guard let target = URL(string: url) else { return nil }

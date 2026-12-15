@@ -1,4 +1,4 @@
-// Tailscale as the setup and `doctor` read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; the setup and `doctor` only read it.
+// Tailscale as the setup and `doctor` read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; the setup and `doctor` only read it, and `uninstall` on the last machine asks to delete it.
 import DevsiteDaemons
 import DevsiteMachine
 import DevsiteNodeApi
@@ -213,4 +213,57 @@ private func routeAnswers(_ split: SplitDns, _ peers: [PeerState]) -> Bool {
         return true
     }
     return mainMachine(split, peers) != nil
+}
+
+// MARK: - For `uninstall`
+
+private let dnsAdminUrl = "https://login.tailscale.com/admin/dns"
+
+/// What uninstall asks or says about the split DNS route; both nil when no route is left. item: the question whether to delete it. note: why devsite leaves it.
+struct RouteRemoval {
+    var item: SharedItem?
+    var note: String?
+}
+
+extension Context {
+    /// nil with no stored secret: this machine then never wrote the route.
+    func planRouteRemoval() async -> RouteRemoval? {
+        guard let held = routeSecret() else { return nil }
+        let secret: String? = if case let .readBySecurity(text) = held { text } else { nil }
+        if case .answered = await readNode(),
+           let other = await readPeers().first(where: { $0.state == .sameProtocol })
+        {
+            return RouteRemoval(note: "\(other.machine)'s node answers, so it takes over the split DNS route.")
+        }
+        guard let route = await readRoute(secret: secret, env: env) else {
+            return RouteRemoval(note: """
+            devsite could not read the split DNS route from Tailscale's API, so it leaves the route. On your last \
+            machine, delete the internal nameserver in the Tailscale admin console: \(dnsAdminUrl)
+            """)
+        }
+        return RouteRemoval(item: route.isEmpty ? nil : routeItem(route, secret: secret))
+    }
+
+    private func routeItem(_ route: [String], secret: String?) -> SharedItem {
+        let env = env
+        return SharedItem(
+            heading: "The split DNS route",
+            details: [
+                "It sends your phone's .internal lookups to \(route.joined(separator: ", ")).",
+                "No other machine's node answers, so no machine takes it over.",
+            ],
+            question: "Delete the internal split DNS route from your tailnet?",
+            defaultYes: true,
+            done: "The internal split DNS route is deleted.",
+            kept: "The internal split DNS route stays.",
+            run: {
+                guard await deleteRoute(secret: secret, env: env) else {
+                    throw StepFailure("""
+                    Tailscale's API did not delete the route. Delete the internal nameserver in the Tailscale \
+                    admin console: \(dnsAdminUrl)
+                    """)
+                }
+            },
+        )
+    }
 }

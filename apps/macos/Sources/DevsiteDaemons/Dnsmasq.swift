@@ -258,6 +258,11 @@ package extension Context {
     func removeDnsmasq() -> RootRemoval? {
         dnsmasqDaemon.removal(self, otherFiles: [dnsmasqConf(env)])
     }
+
+    /// Homebrew's dnsmasq, which other tools of the user's may use.
+    func dnsmasqItems() -> [SharedItem] {
+        [formulaItem("dnsmasq", name: "dnsmasq")].compactMap(\.self)
+    }
 }
 
 // MARK: - After a Homebrew upgrade

@@ -6,7 +6,7 @@ import Foundation
 import Security
 
 /// A CA root from `--ca -`: the PEM blocks as they came, the certificate's DER, and the name a user sees in Keychain Access.
-struct CaRoot {
+package struct CaRoot {
     let certPem: String
     let keyPem: String
     let der: Data
@@ -45,7 +45,7 @@ private let openssl = "/usr/bin/openssl"
 
 extension Context {
     /// The root on stdin, or why it cannot be imported.
-    func parseCaRoot(_ text: String) -> Result<CaRoot, StopError> {
+    package func parseCaRoot(_ text: String) -> Result<CaRoot, StopError> {
         let blocks = text.matches(of: /-----BEGIN ([A-Z ]+)-----[\s\S]+?-----END ([A-Z ]+)-----/)
             .filter { $0.1 == $0.2 }
         let certs = blocks.filter { $0.1 == "CERTIFICATE" }
@@ -100,5 +100,33 @@ extension Context {
         } catch {
             throw StepFailure("could not put the CA root into \(storageRoot): \(error.localizedDescription)")
         }
+    }
+}
+
+package extension Context {
+    /// The root's certificate and key as `devsite ca export` prints them, or why there is none to print.
+    func exportCaRoot(_ settings: Settings) async -> Result<String, StopError> {
+        let storage: Storage
+        switch await findCaddyAndStorage(settings) {
+        case let .known(_, found): storage = found
+        case let .unknown(why):
+            return .failure(StopError("""
+            This machine's Caddy is an install devsite does not know: \(why).
+            To use it anyway, \(unknownFix()).
+            """))
+        }
+        guard let root = storage.root else {
+            return .failure(StopError("devsite cannot read Caddy's storage (\(storage.source))."))
+        }
+        guard let cert = readText(rootCrt(in: root)), let key = readText(rootKey(in: root)) else {
+            return .failure(StopError("""
+            Caddy's storage holds no CA root: \(rootKey(in: root)) is missing. Caddy makes one at its first start, \
+            or `devsite init --ca -` imports one.
+            """))
+        }
+        func trimmedEnd(_ text: String) -> String {
+            String(text.reversed().drop(while: \.isWhitespace).reversed())
+        }
+        return .success("\(trimmedEnd(cert))\n\(trimmedEnd(key))\n")
     }
 }

@@ -106,7 +106,7 @@ private final class Brew {
     }
 
     func repair() {
-        BrewUpgrades(env: env, prefix: prefix).repair()
+        repairUpgrades(env: env, prefix: prefix)
     }
 }
 

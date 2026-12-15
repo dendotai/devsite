@@ -1,4 +1,5 @@
 // `devsite setup`'s Caddyfile steps: the edit and its backups, devsite.d, the storage pin, default_bind, and the routes a load drops. The built program run over a scratch machine (Tests/DevsiteSetupTests/Machine.swift).
+@testable import DevsiteCaddy
 import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
@@ -52,6 +53,16 @@ import Testing
     let result = machine.run(["setup"], typing: "y")
     #expect(result.stderr.contains("`brew install caddy` failed"))
     #expect(machine.tempFiles.isEmpty)
+    #expect(result.status == 1)
+}
+
+@Test func `a Caddyfile the setup cannot write stops it, and the message names the file`() throws {
+    let machine = try caddyMachine(caddyfile: "web.localhost {\n}\n")
+    try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: machine.caddyfile)
+    let result = machine.run(["setup"], typing: "y")
+    #expect(result.stderr.contains("devsite setup failed: could not write \(machine.caddyfile): "))
+    #expect(readText("\(machine.caddyfile).pre-devsite") == "web.localhost {\n}\n")
+    #expect(readText(machine.caddyfile) == "web.localhost {\n}\n")
     #expect(result.status == 1)
 }
 

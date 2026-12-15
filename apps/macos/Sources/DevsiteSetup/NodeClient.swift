@@ -1,4 +1,5 @@
 // The devsite node's API as `doctor` reads it: `GET /status` and `GET /peers`.
+import DevsiteCaddy
 import DevsiteMachine
 import DevsiteNodeApi
 import DevsiteSteps
@@ -65,4 +66,11 @@ extension Context {
 /// The port of an address `host:port`.
 func portOf(_ address: String) -> Int {
     Int(address.split(separator: ":").last ?? "") ?? 0
+}
+
+/// The name Caddy's certificate checks open: a project the node knows.
+func certTarget(_ node: NodeAnswer) -> CertTarget {
+    guard case let .answered(status) = node else { return .skip("the devsite node does not answer") }
+    guard let name = status.projects.keys.sorted().first else { return .skip("no project has run on this machine yet") }
+    return .host("\(name).internal")
 }
