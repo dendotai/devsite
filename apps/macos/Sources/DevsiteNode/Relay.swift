@@ -1,5 +1,6 @@
 // The relay (#109): a request for a name live on another machine goes over HTTPS to that machine's Caddy, never to its dev server, which stays on 127.0.0.1 behind the LAN guard (ADR 0002). Every machine serves from one CA root (#104), so this machine's root checks the other machine's certificate. Network.framework makes the TLS connection (ADR 0006).
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 import Network
 import NIOConcurrencyHelpers
@@ -7,9 +8,6 @@ import NIOCore
 import NIOHTTP2
 import NIOTransportServices
 import Security
-
-/// The receiving node serves a request with this header from its own projects only, so two nodes never pass one request back and forth.
-package let relayedHeader = "devsite-relayed"
 
 /// This machine's own Caddy answers in 3–12 ms; the limit only ends the wait on a hung Caddy.
 private let adminSeconds = 2.0

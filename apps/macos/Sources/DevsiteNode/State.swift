@@ -1,8 +1,10 @@
 // The node's state.json, at the path devsite's TypeScript node wrote, so a machine that ran that node keeps its projects; a file from before the `mac` key became `machine` reads each machine name as empty.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 
-struct Project: Codable, Equatable {
+/// A project as state.json holds it. A client gets `answer`, so a field added here reaches none.
+struct StoredProject: Codable, Equatable {
     /// The package.json name of the project, for the offline page.
     var project: String
     var port: Int
@@ -46,6 +48,13 @@ struct Project: Codable, Equatable {
         startCommand = try? fields.decodeIfPresent(StartCommand.self, forKey: .startCommand)
         process = try? fields.decodeIfPresent(DevServerProcess.self, forKey: .process)
     }
+
+    var answer: Project {
+        Project(
+            project: project, port: port, folder: folder, machine: machine, live: live, lastUsed: lastUsed,
+            devsiteVersion: devsiteVersion, startCommand: startCommand,
+        )
+    }
 }
 
 /// An entry the node cannot read is left out, so one bad project keeps the others.
@@ -59,8 +68,8 @@ private struct Lenient<Value: Decodable>: Decodable {
 
 /// earlier: the dev servers of a name that still run behind a newer one, oldest first. fallbackPort: the port the OS last gave this node's listener for other machines, which it asks for again first. peerPorts: the port each other machine's node told, by that machine's Tailscale IP.
 struct NodeState: Codable {
-    var projects: [String: Project] = [:]
-    var earlier: [String: [Project]] = [:]
+    var projects: [String: StoredProject] = [:]
+    var earlier: [String: [StoredProject]] = [:]
     var fallbackPort: Int?
     var peerPorts: [String: Int] = [:]
 
@@ -69,19 +78,15 @@ struct NodeState: Codable {
     /// Each part is optional, as in a file an earlier node wrote; a port that is not a port is dropped.
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        projects = try fields.decodeIfPresent([String: Lenient<Project>].self, forKey: .projects)?
+        projects = try fields.decodeIfPresent([String: Lenient<StoredProject>].self, forKey: .projects)?
             .compactMapValues(\.value) ?? [:]
-        earlier = ((try? fields.decodeIfPresent([String: [Lenient<Project>]].self, forKey: .earlier)) ?? nil)?
+        earlier = ((try? fields.decodeIfPresent([String: [Lenient<StoredProject>]].self, forKey: .earlier)) ?? nil)?
             .mapValues { $0.compactMap(\.value) }.filter { projects[$0.key] != nil && !$0.value.isEmpty } ?? [:]
         fallbackPort = (try? fields.decodeIfPresent(Int.self, forKey: .fallbackPort)).flatMap(\.self)
             .flatMap { isPort($0) ? $0 : nil }
         peerPorts = ((try? fields.decodeIfPresent([String: Int].self, forKey: .peerPorts)) ?? nil)?
             .filter { isPort($0.value) } ?? [:]
     }
-}
-
-func isPort(_ number: Int) -> Bool {
-    (1 ... 65535).contains(number)
 }
 
 func stateFile(_ env: [String: String]) -> String {

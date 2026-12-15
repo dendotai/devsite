@@ -1,5 +1,6 @@
 // The connection a node that follows the main machine keeps open to the main machine's node, which carries a heartbeat each interval (#110).
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore

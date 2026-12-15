@@ -1,10 +1,4 @@
-// The node's API as the clients (init, uninstall, and the checks) read it. devsite.app's node serves it (apps/macos/Sources/DevsiteNode), with its own Codable copies of these types.
-
-// Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
-export const PROTOCOL = 1;
-
-// The receiving node serves a request with this header from its own projects only, so two nodes never pass one request back and forth.
-export const RELAYED_HEADER = "devsite-relayed";
+// The node's API as the npm package reads it. devsite.app declares the same types in Swift (apps/macos/Sources/DevsiteNodeApi), and tests/node-api-samples.json holds both languages to one shape.
 
 export type StartCommand = { cwd: string; command: string };
 

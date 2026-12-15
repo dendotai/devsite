@@ -39,7 +39,7 @@ extension NodeState {
     }
 
     /// Every dev server that `ended` names leaves the state, and its name goes back to the newest one left. The answer names each project that is no longer live.
-    mutating func end(where ended: (Project) -> Bool) -> [String] {
+    mutating func end(where ended: (StoredProject) -> Bool) -> [String] {
         for (name, held) in earlier {
             let left = held.filter { !ended($0) }
             earlier[name] = left.isEmpty ? nil : left
@@ -52,7 +52,7 @@ extension NodeState {
     }
 
     /// A start of a project's dev server: it gets the name, and the one that held it waits behind it. The same process on a new port, as after a restart inside Vite, replaces its old port.
-    mutating func start(_ name: String, _ project: Project) {
+    mutating func start(_ name: String, _ project: StoredProject) {
         // A port the OS gave a dead dev server can go to the next one.
         _ = end { $0.port == project.port }
         let process = project.process
@@ -74,7 +74,7 @@ extension NodeState {
 extension NodeCore {
     /// The answer completes once the start is on disk.
     @discardableResult
-    func register(_ name: String, _ project: Project) -> EventLoopFuture<Void> {
+    func register(_ name: String, _ project: StoredProject) -> EventLoopFuture<Void> {
         var next = state
         next.start(name, project)
         _ = removeUnused(&next)

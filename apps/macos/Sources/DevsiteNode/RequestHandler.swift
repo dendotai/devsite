@@ -1,5 +1,6 @@
 // One connection to the node on 127.0.0.1: requests for a project's host go to its dev server, or to the machine where it is live, requests to the node's own address go to the API, and any other host gets a 421.
 import DevsiteMachine
+import DevsiteNodeApi
 import NIOCore
 import NIOHTTP1
 import NIOPosix

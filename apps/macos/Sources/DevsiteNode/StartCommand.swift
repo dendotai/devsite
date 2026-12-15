@@ -1,11 +1,7 @@
 // The start command (#96): the line that last started a project's dev server, in the folder it ran in, for the offline page. The node finds it from the dev server's pid, so a client that is not the Vite plugin gets it too (ADR 0005).
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
-
-struct StartCommand: Codable, Equatable, Sendable {
-    let cwd: String
-    let command: String
-}
 
 let npmEnvKeys = ["INIT_CWD", "npm_package_json", "npm_package_name", "npm_lifecycle_event"]
 

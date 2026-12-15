@@ -1,6 +1,6 @@
 // `devsite doctor`: checks the devsite node first, prints how this machine is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
 import DevsiteMachine
-import DevsiteNode
+import DevsiteNodeApi
 
 /// Prints to the process's stdout and stderr; returns 1 on any red check.
 package func doctorCommand(env: [String: String], cwd: String) async -> Int32 {
@@ -131,7 +131,7 @@ extension Context {
         case let .known(install):
             await .known(install, findStorage(install))
         }
-        var peers: [PeerStatus] = []
+        var peers: [PeerState] = []
         if case .answered = node {
             peers = await readPeers()
         }
@@ -181,7 +181,7 @@ extension Context {
         }
     }
 
-    private func otherMachineChecks(_ status: NodeStatus, _ peers: [PeerStatus]) -> [Check] {
+    private func otherMachineChecks(_ status: Status, _ peers: [PeerState]) -> [Check] {
         let peerPort = status.tailnetListeners?.first.map { portOf($0.address) } ?? nodePort
         return peerChecks(peers, peerPort: peerPort, osFallbackPort: osFallbackPortOf(status, peerPort: peerPort))
     }

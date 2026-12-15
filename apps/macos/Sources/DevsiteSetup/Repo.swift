@@ -1,5 +1,6 @@
-// The devSite names a repo declares, which `doctor` checks, by the rule of packages/devsite/src/names.mjs, the Vite plugin's one place that reads a name.
+// The devSite names a repo declares, which `doctor` checks, as packages/devsite/src/names.mjs does for the Vite plugin.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 
 struct RepoProject {
@@ -15,7 +16,7 @@ private func devSiteName(_ package: [String: Any], at path: String) throws(StopE
         let bare = jsonText(String(name[..<suffix.range.lowerBound]))
         throw StopError("devSite.name \(shown) in \(path) carries a suffix devsite adds itself: write \(bare)")
     }
-    guard let name = declared as? String, name.wholeMatch(of: /(?i)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/) != nil else {
+    guard let name = declared as? String, isName(name) else {
         throw StopError(
             """
             devSite.name \(shown) in \(path) is not one DNS label: \

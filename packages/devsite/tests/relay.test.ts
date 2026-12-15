@@ -7,12 +7,12 @@ import { createSecureServer, type Http2SecureServer } from "node:http2";
 import { type AddressInfo, connect, createServer as createTcpServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RELAYED_HEADER } from "../src/node-api";
 import {
   CLOSE_AFTER_ANSWER,
   expectNoRequestInMemory,
   expectOneRequestInMemory,
   openRequest,
+  RELAYED_HEADER,
   register,
   startDevServer,
   startedByAgent,

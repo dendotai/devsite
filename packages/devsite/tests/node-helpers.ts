@@ -369,8 +369,11 @@ export async function startedByAgent(): Promise<{ pid: number; folder: string }>
 // The program a test node runs from, as the node reports it in GET /status `runtime`.
 export const testNodeProgram = () => nodeCommand("0")[0];
 
-// The header each call between nodes carries, with the PROTOCOL number of src/node-api.ts.
+// The header each call between nodes carries, with the protocol number.
 export const PROTOCOL_HEADER = "devsite-protocol";
+
+// The receiving node serves a request with this header from its own projects only.
+export const RELAYED_HEADER = "devsite-relayed";
 
 // A node whose peer port another program holds on its Tailscale IP listens on the first free port of these instead, so every node can find it with no lookup service (#127).
 export const fallbackPorts = (port: number) => [1, 2, 3, 4].map((i) => port + i);

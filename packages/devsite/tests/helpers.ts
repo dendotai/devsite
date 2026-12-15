@@ -13,8 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { Readable } from "node:stream";
+import { basename, join } from "node:path";
 import type { Plugin } from "vite";
 import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
@@ -32,25 +31,7 @@ export function sink() {
   };
 }
 
-// A stdin pre-loaded with `input`, posing as a TTY (or not) — what the interactive confirm flow reads. Each string of an array is one key press.
-export function fakeStdin(input: string | string[], isTTY: boolean) {
-  const s = Readable.from(typeof input === "string" ? [input] : input) as Readable & {
-    isTTY?: boolean;
-  };
-  s.isTTY = isTTY;
-  Object.assign(s, { keys: typeof input === "string" ? [input] : input });
-  return s;
-}
-
 export type IoOpts = {
-  cwd?: string;
-  // A Caddyfile at <prefix>/etc/Caddyfile: the run sees <prefix> as the Homebrew prefix.
-  caddyfile?: string;
-  // The home devsite's files hang from: ~/Library/Application Support/devsite/config.json and the rest.
-  home?: string;
-  stdin?: CliContext["stdin"];
-  // The terminal init asks its questions on when stdin carries data (`init --ca -`); null: no terminal.
-  terminal?: CliContext["stdin"] | null;
   runCommand?: CliContext["runCommand"];
   env?: CliContext["env"];
   // false: no devsite.app in the scratch /Applications.
@@ -77,24 +58,19 @@ export function writeApp(app: string, version: string, node = testNodeProgram())
   return app;
 }
 
-// A CliContext over in-memory io. The env holds only the scratch prefix and the home tests/setup.ts points at, so an ambient DEVSITE_UID can never leak in.
+// A CliContext over in-memory io. The env holds only what the CLI reads, so an ambient DEVSITE_UID can never leak in.
 export function makeIo(opts: IoOpts = {}) {
   const stdout = sink();
   const stderr = sink();
   const env: CliContext["env"] = {
-    DEVSITE_BREW_PREFIX: dirname(dirname(opts.caddyfile ?? scratchCaddyfile())),
-    DEVSITE_USER_HOME: opts.home ?? process.env.DEVSITE_USER_HOME,
     DEVSITE_RELEASE_URL: process.env.DEVSITE_RELEASE_URL,
-    // The root-owned paths (devsite's dnsmasq files, /Applications) point at a scratch dir, so no run reads this machine's real /Library or apps.
+    // /Applications points at a scratch directory, so no run reads this machine's real apps.
     DEVSITE_SYSTEM_ROOT: makeSystemRoot(),
     ...opts.env,
   };
   const ctx: CliContext = {
     stdout,
     stderr,
-    stdin: opts.stdin ?? fakeStdin("", false),
-    terminal: () => opts.terminal ?? null,
-    cwd: opts.cwd ?? makeEmptyRepo(),
     env,
     runCommand: signedApps(opts.runCommand ?? quietRunner().runCommand, opts.signed),
   };
@@ -118,13 +94,7 @@ export type CommandCall = {
   cmd: string;
   args: string[];
   capture: boolean;
-  timeoutMs?: number;
-  input?: string;
 };
-
-// The calls of devsite.app's node binary that store the secret.
-export const storesSecret = (ran: string[]) =>
-  ran.filter((c) => c.endsWith("/devsite.app/Contents/MacOS/devsite store-secret"));
 
 // What spawnSync gives for a command that is not on PATH.
 export const MISSING: Partial<CommandResult> = {
@@ -147,8 +117,8 @@ export function quietRunner(
 // Runs nothing and records each call; a field the answer leaves out reads as exit 0 with empty stdout.
 export function scriptedRunner(answer: (call: CommandCall) => Partial<CommandResult>) {
   const calls: CommandCall[] = [];
-  const runCommand: CliContext["runCommand"] = (cmd, args, { capture, timeoutMs, input }) => {
-    const call = { cmd, args, capture, timeoutMs, input };
+  const runCommand: CliContext["runCommand"] = (cmd, args, { capture }) => {
+    const call = { cmd, args, capture };
     calls.push(call);
     return { status: 0, stdout: "", ...answer(call) };
   };
@@ -168,12 +138,8 @@ export async function runAndRecordScenario(argv: string[], ctx: CliContext): Pro
   const status = await run(argv, ctx);
   const out = process.env.DEVSITE_SCENARIOS_FILE;
   if (out && scenario) {
-    // With --ca or --tailscale-secret, stdin carried the value, and the keys were pressed on the terminal.
-    const piped = argv.includes("--ca") || argv.includes("--tailscale-secret");
-    const keyed = piped ? ctx.terminal() : ctx.stdin;
-    const keys = (keyed as { keys?: string[] } | null)?.keys?.filter((k) => k !== "");
     const block = [
-      `$ devsite ${argv.join(" ")}${keys?.length ? `   (keys: ${keys.map((k) => JSON.stringify(k)).join(" ")})` : ""}`,
+      `$ devsite ${argv.join(" ")}`,
       (ctx.stdout as ReturnType<typeof sink>).text?.() ?? "",
       (ctx.stderr as ReturnType<typeof sink>).text?.() ?? "",
       `(exit ${status})`,
@@ -277,30 +243,6 @@ export function makeRepo(name = "web", project = "web") {
 // A scratch / for the root-owned paths and /Applications; a scenario prints it as /.
 export function makeSystemRoot() {
   return mkdtempSync(join(tmpdir(), "devsite-system-"));
-}
-
-// A throwaway directory with no devSite route anywhere.
-export function makeEmptyRepo() {
-  return mkdtempSync(join(tmpdir(), "devsite-empty-"));
-}
-
-// A fresh scratch home for a test that reads what devsite wrote there.
-export function makeHome() {
-  return mkdtempSync(join(tmpdir(), "devsite-home-"));
-}
-
-// A settings file in a home, as ~/Library/Application Support/devsite/config.json.
-export function writeSettings(home: string, settings: object) {
-  const dir = join(home, "Library", "Application Support", "devsite");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "config.json"), JSON.stringify(settings));
-}
-
-// A Caddyfile path at etc/Caddyfile of a fresh scratch Homebrew prefix. Starts nonexistent; suites that only dry-run share one, the round-trip suite writes and patches it.
-export function scratchCaddyfile() {
-  const etc = join(mkdtempSync(join(tmpdir(), "devsite-prefix-")), "etc");
-  mkdirSync(etc);
-  return join(etc, "Caddyfile");
 }
 
 // A throwaway Vite root; pkg (when given) becomes its package.json.

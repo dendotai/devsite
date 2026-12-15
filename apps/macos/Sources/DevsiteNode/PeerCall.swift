@@ -1,4 +1,5 @@
 // A call from this node to another machine's node, and the ports it tries.
+import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -30,9 +31,10 @@ enum PeerAnswer: Sendable {
         }
     }
 
-    var json: [String: Any]? {
+    /// nil with no answer, or with one of another shape.
+    func read<Answer: Decodable>(_: Answer.Type) -> Answer? {
         guard case let .answer(data) = self else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return try? JSONDecoder().decode(Answer.self, from: data)
     }
 }
 
