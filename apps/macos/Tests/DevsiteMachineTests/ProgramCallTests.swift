@@ -110,3 +110,21 @@ private func ended(_ pidFile: String) throws -> Bool {
     #expect(programPath("tool", env: env) == onPath)
     #expect(ProgramCall("no-such-tool", [], env: env, seconds: 30).runNow().missing)
 }
+
+/// The node runs its programs on the global queue, whose threads can all be taken. The test holds them only until the call ends.
+@Test func `a program gets its input while every thread of the global queue is taken`() {
+    let release = DispatchSemaphore(value: 0)
+    let blocks = 200
+    for _ in 0 ..< blocks {
+        DispatchQueue.global().async { release.wait() }
+    }
+    defer {
+        for _ in 0 ..< blocks {
+            release.signal()
+        }
+    }
+    usleep(200_000)
+    var cat = ProgramCall("cat", [], env: path, seconds: 5)
+    cat.input = "secret\n"
+    #expect(cat.runNow().succeeded == "secret\n")
+}

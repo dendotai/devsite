@@ -112,10 +112,10 @@ package struct ProgramCall: Sendable {
     }
 }
 
-/// On a thread of its own: a program that never reads would hold the write once the pipe is full, until it ends. One that exits before it reads gives an error here, in place of a SIGPIPE that ends this process.
+/// On a thread of its own, as the global queue can have none free: a program that never reads would hold the write once the pipe is full, until it ends. One that exits before it reads gives an error here, in place of a SIGPIPE that ends this process.
 private func write(_ input: String, to writer: FileHandle) {
     _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-    DispatchQueue.global().async {
+    Thread.detachNewThread {
         try? writer.write(contentsOf: Data(input.utf8))
         try? writer.close()
     }
