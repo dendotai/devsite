@@ -5,15 +5,17 @@ import NIOCore
 import NIOHTTP1
 import Testing
 
-/// Requests spread over connections to the node, as Caddy sends a page's module burst with at most 100 of them.
+/// Requests spread over connections to the node, as Caddy sends a page's module burst with at most 100 of them. As Caddy does, each connection stays open after its last answer: one that closes as the answer's last byte comes reads as a browser that left, and costs the dev server's connection.
 private func burst(_ count: Int, to nodePort: Int, host: String, connections: Int = 100) async throws -> [Int] {
-    try await withThrowingTaskGroup(of: [Int].self) { group in
+    let browsers = NIOLockedValueBox<[Browser]>([])
+    defer { browsers.withLockedValue { $0 }.forEach { $0.close() } }
+    return try await withThrowingTaskGroup(of: [Int].self) { group in
         for lane in 0 ..< connections {
             let share = count / connections + (lane < count % connections ? 1 : 0)
             guard share > 0 else { continue }
             group.addTask {
                 let browser = try await Browser(nodePort: nodePort)
-                defer { browser.close() }
+                browsers.withLockedValue { $0.append(browser) }
                 var statuses: [Int] = []
                 for _ in 0 ..< share {
                     try await statuses.append(browser.get(host: host).status)
