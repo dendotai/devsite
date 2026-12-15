@@ -136,6 +136,13 @@ private final class Brew {
     #expect(brew.actions.isEmpty)
 }
 
+@Test func `an unknown setting in the settings file: the node neither notifies nor restarts`() throws {
+    let brew = try Brew(caddyStarted: longAgo, allowed: false)
+    brew.settings(#"{"caddy":{"rum":"manual"}}"#)
+    brew.repair()
+    #expect(brew.actions.isEmpty)
+}
+
 @Test func `a Caddy that brew services does not run is the user's to restart`() throws {
     let brew = try Brew(caddyStarted: longAgo, servicePid: 999)
     brew.repair()

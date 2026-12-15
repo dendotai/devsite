@@ -70,11 +70,15 @@ struct BrewUpgrades {
         firewall.list.contains { $0.path == program && $0.allowed }
     }
 
-    /// caddy.run manual hands every action on the Caddy process to the user (ADR 0004). A settings file devsite cannot read counts as manual: the setup stops on it, and the node acts on nothing it cannot read.
-    private var caddyRunManual: Bool {
-        guard let data = FileManager.default.contents(atPath: settingsFile(env)) else { return false }
-        guard let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return true }
-        return (settings["caddy"] as? [String: Any])?["run"] != nil
+    /// caddy.run manual hands every action on the Caddy process to the user (ADR 0004). A settings file devsite cannot use stops the setup, so the node acts on nothing it may say.
+    private var caddyIsTheUsers: Bool {
+        switch readSettings(env) {
+        case let .success(settings):
+            return settings.caddyRunManual
+        case let .failure(error):
+            logError("\(error.message); the node changes nothing of Caddy's until the file is fixed")
+            return true
+        }
     }
 
     /// Runs once after an upgrade, at the node's start, or after any other change in `opt`.
@@ -87,7 +91,7 @@ struct BrewUpgrades {
 
     /// Only Homebrew's Caddy that `brew services` runs as this user gets the restart; a root one, or one of another installer, is the user's to restart (`devsite doctor` names it).
     private func repairCaddy(_ processes: [ListedProcess]) {
-        guard !caddyRunManual, let installed = installed("caddy", "bin/caddy") else { return }
+        guard let installed = installed("caddy", "bin/caddy"), !caddyIsTheUsers else { return }
         let program = installed.path
         if firewall.isOn, !firewallAllows(program) {
             logError("the macOS firewall does not let \(program) through; devsite's Caddy firewall watcher adds it")
