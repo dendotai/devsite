@@ -1,5 +1,6 @@
 // `devsite setup`: runs the checks `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
 import DevsiteMachine
+import DevsiteNodeApi
 
 struct SetupOptions {
     var dryRun = false
@@ -105,7 +106,7 @@ extension Context {
                 loadFix: setupPrintsJson(install, settings) ? jsonFixInSetup : nil,
             )
         }
-        var peers: [PeerStatus] = []
+        var peers: [PeerState] = []
         var runtime: String?
         if case let .answered(status) = node {
             peers = await readPeers()

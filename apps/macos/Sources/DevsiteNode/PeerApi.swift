@@ -1,5 +1,6 @@
 // The routes another machine's node calls on this machine's Tailscale IPs: `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -152,7 +153,7 @@ extension NodeCore {
         let (path, _) = splitUri(head.uri)
         let parts = path.split(separator: "/").map(String.init)
         if head.method == .GET, path == "/hello" {
-            return await .json(.ok, jsonText(["routeWriter": mainMachine.canWrite()]))
+            return await .json(.ok, jsonText(Hello(routeWriter: mainMachine.canWrite())))
         }
         // The port the calling node listens on for other machines; its peer port deletes the saved one.
         if head.method == .POST, path == "/port" {
@@ -168,7 +169,7 @@ extension NodeCore {
         }
         if head.method == .GET, parts.first == "projects", parts.count == 2 {
             let name = parts[1].lowercased()
-            return await .json(.ok, jsonText(["project": peerProject(name, steps: steps)]))
+            return await .json(.ok, jsonText(PeerProjectAnswer(project: peerProject(name, steps: steps))))
         }
         return errorReply(.notFound, "no \(head.method.rawValue) \(path)")
     }

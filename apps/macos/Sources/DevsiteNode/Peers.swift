@@ -1,49 +1,15 @@
 // The other machines' nodes (#66): the listeners on this machine's Tailscale IPs, the routes other nodes call there, and the asks this node sends them.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 import NIOPosix
 
-/// What a node tells another node about one of its projects; folder, and the folder in startLine, start with `~` for a path in its home. project, lastUsed and startLine are absent from an older node.
-struct PeerProject: Codable, Sendable {
-    let folder: String
-    let live: Bool
-    let project: String?
-    let lastUsed: String?
-    let startLine: String?
-
-    init(folder: String, live: Bool, project: String?, lastUsed: String?, startLine: String?) {
-        self.folder = folder
-        self.live = live
-        self.project = project
-        self.lastUsed = lastUsed
-        self.startLine = startLine
-    }
-
-    init?(json: [String: Any]?) {
-        guard let sent = json?["project"] as? [String: Any], let sentFolder = sent["folder"] as? String,
-              let sentLive = sent["live"] as? NSNumber, CFGetTypeID(sentLive) == CFBooleanGetTypeID()
-        else { return nil }
-        self.init(
-            folder: sentFolder, live: sentLive.boolValue, project: sent["project"] as? String,
-            lastUsed: sent["lastUsed"] as? String,
-            startLine: sent["startLine"] as? String,
-        )
-    }
-}
-
 struct PeerRecord: Sendable {
     let peer: Peer
     let project: PeerProject
-}
-
-/// One per Tailscale IP of this machine: the address the node listens on for other machines, with the error code while another program holds the port, and the fallback address it listens on meanwhile.
-struct TailnetListener: Encodable {
-    let address: String
-    let error: String?
-    let fallback: String?
 }
 
 /// The loops of the calls between nodes, both ways, for as long as the process runs. On the loops that carry a page's burst, a question waited in the accept queue for over a second (#271).
@@ -126,7 +92,7 @@ extension NodeCore {
         default:
             break
         }
-        guard let project = PeerProject(json: answer.json)
+        guard let project = answer.read(PeerProjectAnswer.self)?.project
         else { return (nil, "\(peer.machine) \(answer.missed(name))") }
         let record = PeerRecord(peer: peer, project: project)
         return (record, project.live ? nil : "\(peer.machine) does not have \(name) live")
@@ -302,7 +268,7 @@ extension NodeCore {
     private func listenOnFallback(_ ip: String, _ peersAt: Int) async {
         let saved = try? await loop.submit { self.state.fallbackPort }.get()
         let fromOs = saved.map { [$0, 0] } ?? [0]
-        for port in fallbackPorts(peersAt) + fromOs {
+        for port in Array(fallbackPorts(peersAt)) + fromOs {
             guard let listener = try? await bindPeer(ip, port) else { continue }
             listeners.withLockedValue { $0[ip] = listener }
             let bound = listener.port

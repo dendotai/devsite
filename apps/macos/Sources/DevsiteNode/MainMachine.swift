@@ -1,5 +1,6 @@
 // Which machine is the main machine (#110): the one the `internal` split DNS route names. Its node writes the route; every other node follows it over one open connection that carries a heartbeat each interval, and takes over when the main machine says it is going or misses 3 heartbeats.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 import NIOCore
 import NIOHTTP1
@@ -11,36 +12,6 @@ private let recheckBeats = 15.0
 private let sleepSeconds = 60.0
 let heartbeatLine = "heartbeat\n"
 let goingLine = "going\n"
-
-/// noSecret: the login Keychain holds no OAuth client secret. unknown: the route is not read yet, or Tailscale's API gave no answer; why says which.
-enum RouteState: Encodable, Equatable, Sendable {
-    case main(ip: String)
-    case follower(machine: String, ip: String)
-    case noSecret
-    case unknown(why: String)
-
-    private enum Keys: String, CodingKey {
-        case role, ip, machine, why
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var fields = encoder.container(keyedBy: Keys.self)
-        switch self {
-        case let .main(ip):
-            try fields.encode("main", forKey: .role)
-            try fields.encode(ip, forKey: .ip)
-        case let .follower(machine, ip):
-            try fields.encode("follower", forKey: .role)
-            try fields.encode(machine, forKey: .machine)
-            try fields.encode(ip, forKey: .ip)
-        case .noSecret:
-            try fields.encode("no-secret", forKey: .role)
-        case let .unknown(why):
-            try fields.encode("unknown", forKey: .role)
-            try fields.encode(why, forKey: .why)
-        }
-    }
-}
 
 /// The Tailscale device name decides which machine takes over: the first in this order. Two machines can have one name; then the IP decides, in an order every node computes alike.
 private func byName(_ first: Peer, _ second: Peer) -> Bool {
@@ -200,7 +171,7 @@ actor MainMachine {
             for peer in net.machines where peer.ip != gone?.ip {
                 group.addTask {
                     let answer = await asker.ask(peer, "/hello")
-                    return answer.json?["routeWriter"] as? Bool == true ? peer : nil
+                    return answer.read(Hello.self)?.routeWriter == true ? peer : nil
                 }
             }
             var writers: [Peer] = []

@@ -1,5 +1,6 @@
 // devsite's own dnsmasq (ADR 0003), as `doctor` reads it: one root dnsmasq under devsite's LaunchDaemon, listening on this machine's Tailscale IP only and answering `.internal` with that IP, so the phone resolves dev URLs through Tailscale split DNS. A dnsmasq the user runs is never changed, and no /etc/resolver file is written.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 
 /// devsite's root-owned dnsmasq files.
@@ -138,7 +139,7 @@ extension Context {
     }
 
     /// With Tailscale on, the machine asks through the split DNS route, which reaches the main machine's dnsmasq, and it answers with its own IP: this machine's IP when this machine is the main machine. With no reply from the dnsmasq above, this machine's lookup could only time out.
-    private func resolverCheck(_ dnsmasq: Dnsmasq, _ answer: String?, _ peers: [PeerStatus]) -> Check {
+    private func resolverCheck(_ dnsmasq: Dnsmasq, _ answer: String?, _ peers: [PeerState]) -> Check {
         let split = readSplitDns(dnsmasq.ip)
         let main = if case let .elsewhere(ips, _) = split, ips.count == 1 {
             ips[0]
@@ -179,7 +180,7 @@ extension Context {
     }
 
     /// peers: the other machines' nodes, as this machine's node reaches them.
-    func probeDnsmasq(_ settings: Settings, _ peers: [PeerStatus]) -> DnsmasqProbe {
+    func probeDnsmasq(_ settings: Settings, _ peers: [PeerState]) -> DnsmasqProbe {
         let tailscale = tailscaleIp()
         switch tailscale {
         case .absent:

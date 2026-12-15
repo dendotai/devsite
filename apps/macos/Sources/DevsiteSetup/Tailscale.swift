@@ -1,5 +1,6 @@
 // Tailscale as the setup and `doctor` read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; the setup and `doctor` only read it.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 
 private let splitDnsLabel = "the Tailscale split DNS route for .internal points to a machine whose node answers"
@@ -158,7 +159,7 @@ extension Context {
         }
     }
 
-    private func splitDnsCheck(_ ip: String, _ split: SplitDns, _ peers: [PeerStatus], secretHeld: Bool) -> Check {
+    private func splitDnsCheck(_ ip: String, _ split: SplitDns, _ peers: [PeerState], secretHeld: Bool) -> Check {
         if case .thisMachine = split {
             return .green("\(splitDnsLabel) (this machine, \(ip))")
         }
@@ -197,7 +198,7 @@ extension Context {
     }
 
     /// A machine with no Tailscale gets none: devsite runs no dnsmasq there. peers: the other machines' nodes, as this machine's node reaches them.
-    func tailscaleChecks(_ tailscale: TailscaleIp, _ peers: [PeerStatus]) -> [Check] {
+    func tailscaleChecks(_ tailscale: TailscaleIp, _ peers: [PeerState]) -> [Check] {
         let upLabel = "Tailscale is up"
         switch tailscale {
         case .absent:
@@ -227,13 +228,18 @@ private func splitDnsDetail(_ split: SplitDns) -> String {
 }
 
 /// The other machine the route names, when its node answers on any protocol: that machine is the main machine, and its node relays to every other machine (#66).
-private func mainMachine(_ split: SplitDns, _ peers: [PeerStatus]) -> PeerStatus? {
+private func mainMachine(_ split: SplitDns, _ peers: [PeerState]) -> PeerState? {
     guard case let .elsewhere(ips, _) = split, ips.count == 1 else { return nil }
-    return peers.first { $0.ip == ips[0] && [.sameProtocol, .otherProtocol].contains($0.state) }
+    return peers.first { peer in
+        switch peer.state {
+        case .sameProtocol, .otherProtocol: peer.ip == ips[0]
+        default: false
+        }
+    }
 }
 
 /// The green cases of the split DNS check.
-func routeAnswers(_ split: SplitDns, _ peers: [PeerStatus]) -> Bool {
+func routeAnswers(_ split: SplitDns, _ peers: [PeerState]) -> Bool {
     if case .thisMachine = split {
         return true
     }

@@ -1,6 +1,6 @@
 // The checks of the devsite node (ADR 0005), which `doctor` runs first, and of the other machines' nodes as this one reaches them.
 import DevsiteMachine
-import DevsiteNode
+import DevsiteNodeApi
 import Foundation
 
 extension Context {
@@ -65,7 +65,7 @@ extension Context {
     }
 
     /// The other machines reach this node only on its Tailscale IPs; while another program holds the port there, they reach it on a fallback port if one was free, and the node takes the port at its next refresh once it is free.
-    func tailnetListenerChecks(_ listeners: [TailnetListenerState]) -> [Check] {
+    func tailnetListenerChecks(_ listeners: [TailnetListener]) -> [Check] {
         let refresh = tailnetRefreshMilliseconds / 1000
         return listeners.map { listener in
             let label = "the devsite node listens for other machines on \(listener.address)"
@@ -97,16 +97,16 @@ private func shellArg(_ text: String) -> String {
 }
 
 /// A machine whose node is refused or times out runs no devsite, has its node stopped, or sleeps: none is a fault, so it gets no check. peerPort: the peer port every machine shares; an older node names no port for a machine. osFallbackPort: this machine's Tailscale name and the fallback port the OS gave its node, which a machine with another program at its ports cannot be told (#171).
-func peerChecks(_ peers: [PeerStatus], peerPort: Int, osFallbackPort: (machine: String, port: Int)?) -> [Check] {
+func peerChecks(_ peers: [PeerState], peerPort: Int, osFallbackPort: (machine: String, port: Int)?) -> [Check] {
     peers.compactMap { peerCheck($0, peerPort: peerPort, osFallbackPort: osFallbackPort) }
 }
 
-/// The peer port and the four fallback ports after it, which every node tries in turn.
+/// The peer port and the fallback ports after it, which every node tries in turn.
 private func peerPorts(_ peerPort: Int) -> ClosedRange<Int> {
-    peerPort ... peerPort + 4
+    peerPort ... fallbackPorts(peerPort).upperBound
 }
 
-private func peerCheck(_ peer: PeerStatus, peerPort: Int, osFallbackPort: (machine: String, port: Int)?) -> Check? {
+private func peerCheck(_ peer: PeerState, peerPort: Int, osFallbackPort: (machine: String, port: Int)?) -> Check? {
     let ports = peerPorts(peerPort)
     let range = "\(ports.lowerBound)-\(ports.upperBound)"
     let label = "the devsite node on \(peer.machine) speaks this node's protocol"
@@ -117,8 +117,8 @@ private func peerCheck(_ peer: PeerStatus, peerPort: Int, osFallbackPort: (machi
         return nil
     case .sameProtocol:
         return .green(label, "reached on port \(port)")
-    case .notANode:
-        let fix = if let osFallbackPort, peer.programOnUpMachine == true {
+    case let .notANode(programOnUpMachine):
+        let fix = if let osFallbackPort, programOnUpMachine {
             """
             another program holds ports \(range) on this machine too, \
             so the devsite node listens on port \(osFallbackPort.port): \
@@ -146,9 +146,9 @@ private func peerCheck(_ peer: PeerStatus, peerPort: Int, osFallbackPort: (machi
             "its Tailscale names another user for this machine",
             fix: "log in both machines to one Tailscale user",
         )
-    case .otherProtocol:
-        let theirs = peer.otherProtocol.map(String.init) ?? "unknown"
-        let fix = (peer.otherProtocol ?? 0) > peerProtocol
+    case let .otherProtocol(number):
+        let theirs = number.map(String.init) ?? "unknown"
+        let fix = (number ?? 0) > peerProtocol
             ? "update devsite on this machine: \(initFix)"
             : "update devsite on \(peer.machine)"
         return .red(label, "it speaks protocol \(theirs), this node \(peerProtocol)", fix: fix)
@@ -156,7 +156,7 @@ private func peerCheck(_ peer: PeerStatus, peerPort: Int, osFallbackPort: (machi
 }
 
 /// The port the OS gave the node on the Tailscale IP the other machines call, which the node tells them, with this machine's Tailscale name; nil while the node listens on the peer port or a fallback port.
-func osFallbackPortOf(_ status: NodeStatus, peerPort: Int) -> (machine: String, port: Int)? {
+func osFallbackPortOf(_ status: Status, peerPort: Int) -> (machine: String, port: Int)? {
     let listeners = status.tailnetListeners ?? []
     func ipOf(_ address: String) -> String {
         let host = address[..<(address.lastIndex(of: ":") ?? address.endIndex)]

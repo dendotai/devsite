@@ -33,7 +33,7 @@ final class TestNode {
     func register(_ name: String, port: Int) throws {
         let today = ISO8601DateFormatter().string(from: Date()).prefix(10)
         try core.loop.submit { [core] in
-            core.register(name, Project(
+            core.register(name, StoredProject(
                 project: name, port: port, folder: "/Users/me/\(name)", machine: core.machine, live: true,
                 lastUsed: String(today), devsiteVersion: "0.0.0", startCommand: nil, process: nil,
             ))

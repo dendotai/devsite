@@ -1,5 +1,6 @@
 // The question to the other machines for a name not live here (#267): one at a time for each name, asked once more after a refused or dropped call.
 @testable import DevsiteNode
+import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore

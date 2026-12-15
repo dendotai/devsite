@@ -325,7 +325,7 @@ final class Machine {
         let known = projects.mapValues { fields -> [String: Any] in
             [
                 "folder": fields["folder"] ?? "\(repo)/apps/web", "devsiteVersion": fields["devsiteVersion"] ?? "",
-                "live": fields["live"] == "true",
+                "live": fields["live"] == "true", "port": 52011,
             ]
         }
         var body: [String: Any] = [

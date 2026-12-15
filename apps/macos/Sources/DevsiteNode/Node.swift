@@ -1,23 +1,14 @@
 // The node (ADR 0005, ADR 0006): the devsite server that stays on, one per machine. Caddy proxies every `*.internal` and `*.localhost` request here, and the node sends it to the project's dev server, relays it to the machine where the name is live, or answers the offline page; clients register projects through its API on the same port.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 import NIOPosix
 
-/// Caddy's one route proxies to this port, so it is fixed: the OS never assigns a port below 49152 on macOS.
-package let nodePort = 47380
-
-/// The program's version: the app's Info.plist holds it in a release (apps/macos/build.sh); outside the app, the npm package's version on `dev`.
-package let devsiteVersion =
-    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-
 /// A registration is a few hundred bytes; the cap keeps a stray client from filling the node's memory.
 let maxBody = 64 * 1024
-
-/// How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP.
-package let tailnetRefreshMilliseconds = 10000
 
 /// Everything the node knows. The browser connections run on one loop per core (#273); `state` changes and is read in full on `loop` alone, which carries no connection (#278), so it needs no lock, and a connection on another loop reads its projects from `projects`. What the async work of the tailnet also reads sits in a lock.
 final class NodeCore: @unchecked Sendable {
@@ -31,7 +22,7 @@ final class NodeCore: @unchecked Sendable {
     }
 
     /// A copy of `state.projects` for the connections on the other loops.
-    private let publishedProjects = NIOLockedValueBox<[String: Project]>([:])
+    private let publishedProjects = NIOLockedValueBox<[String: StoredProject]>([:])
     /// The connections to each live project's dev server, by its port.
     private let pools = NIOLockedValueBox<[Int: DevServerPool]>([:])
     /// The watch on each dev server's process. On the loop.
@@ -46,11 +37,11 @@ final class NodeCore: @unchecked Sendable {
     }
 
     /// The projects as `loop` last left them, from any thread.
-    var projects: [String: Project] {
+    var projects: [String: StoredProject] {
         publishedProjects.withLockedValue { $0 }
     }
 
-    func project(_ name: String) -> Project? {
+    func project(_ name: String) -> StoredProject? {
         publishedProjects.withLockedValue { $0[name] }
     }
 
@@ -369,19 +360,3 @@ private let signalSources = NIOLockedValueBox<[DispatchSourceSignal]>([])
 
 /// A second signal while the node stops does nothing.
 private let stopping = NIOLockedValueBox(false)
-
-/// Release versions as semantic-release writes them: major.minor.patch.
-package func isOlder(_ first: String, _ second: String) -> Bool {
-    func parts(_ version: String) -> [Int] {
-        version.split(omittingEmptySubsequences: false) { $0 == "." || $0 == "-" }.prefix(3)
-            .map { Int($0.prefix { $0.isNumber }) ?? 0 }
-    }
-    let (x, y) = (parts(first), parts(second))
-    for i in 0 ..< 3 {
-        let diff = (i < x.count ? x[i] : 0) - (i < y.count ? y[i] : 0)
-        if diff != 0 {
-            return diff < 0
-        }
-    }
-    return false
-}

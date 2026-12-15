@@ -3,10 +3,6 @@ import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
 
-/// Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
-package let peerProtocol = 1
-let protocolHeader = "devsite-protocol"
-
 /// A machine that is asleep or off drops the packets, so a call waits this long for no answer. During a page's burst on the other machine, over a tailnet path through a Tailscale relay server, the slowest answer took 1.56 s, and a lost SYN adds 1 s (#271).
 let peerSeconds = 2.5
 private let tailscaleSeconds = 3.0
@@ -33,11 +29,6 @@ struct Tailnet: Sendable {
 /// An IPv6 address takes brackets before its port.
 func addressOf(_ ip: String, _ port: Int) -> String {
     ip.contains(":") ? "[\(ip)]:\(port)" : "\(ip):\(port)"
-}
-
-/// A node whose peer port another program holds on its Tailscale IP listens on the first free port of these instead, so every node can find it with no lookup service; with these taken too, on a port the OS gives, which it tells the other nodes (#127).
-func fallbackPorts(_ port: Int) -> [Int] {
-    (1 ... 4).map { port + $0 }
 }
 
 func tailscale(_ args: [String], env: [String: String]) async -> String? {

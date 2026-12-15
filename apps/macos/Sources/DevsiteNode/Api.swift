@@ -1,5 +1,6 @@
 // The API on the node's own address: `GET /status`, `GET /peers`, `POST /peer-ports`, `POST /route`, `PUT /projects/<name>`, `POST /projects/<name>/stop`, and Caddy's certificate ask.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -77,7 +78,7 @@ extension RequestHandler {
                     }
                     return core.loop.makeSucceededVoidFuture()
                 } answer: {
-                    self.respondJson(context: context, head: head, status: .ok, core.project(name))
+                    self.respondJson(context: context, head: head, status: .ok, core.project(name)?.answer)
                 }
             }
         }
@@ -140,9 +141,9 @@ extension RequestHandler {
                 let (route, answers) = (try? result.get().1) ?? (.unknown(why: "the route is not read yet"), nil)
                 let name = core.tailnet?.name ?? ""
                 let body = Status(
-                    version: devsiteVersion, pid: Int(getpid()),
+                    version: devsiteVersion, pid: Int(getpid()), projects: core.projects.mapValues(\.answer),
                     runtime: Bundle.main.executablePath ?? CommandLine.arguments[0],
-                    answersOnTailnet: answers, projects: core.projects,
+                    answersOnTailnet: answers,
                     tailnetListeners: core.tailnetListeners(), route: route,
                     tailnetName: name.isEmpty ? nil : name,
                 )
@@ -185,20 +186,21 @@ extension RequestHandler {
                 return
             }
             let projectVersion = fields["devsiteVersion"] as? String ?? ""
-            let project = Project(
+            let project = StoredProject(
                 project: fields["project"] as? String ?? name, port: port, folder: folder, machine: core.machine,
                 live: true,
                 lastUsed: moment(Date()), devsiteVersion: projectVersion,
                 startCommand: startCommand, process: pid.flatMap { DevServerProcess(pid: $0) },
             )
-            let first = NIOLockedValueBox<Project?>(nil)
+            let first = NIOLockedValueBox<StoredProject?>(nil)
             self.afterChange(context: context) {
                 let saved = core.register(name, project)
                 first.withLockedValue { $0 = core.state.earlier[name]?.last }
                 return saved
             } answer: {
                 let headers = self.headers(forStartOf: projectVersion, first: first.withLockedValue { $0 })
-                self.respondJson(context: context, head: head, status: .ok, core.project(name), headers: headers)
+                let answer = core.project(name)?.answer
+                self.respondJson(context: context, head: head, status: .ok, answer, headers: headers)
             }
         }
     }
@@ -206,17 +208,15 @@ extension RequestHandler {
 
 extension RequestHandler {
     /// What `bun dev` tells its user after a start. first: the dev server that gets the name back when this one ends.
-    private func headers(forStartOf projectVersion: String, first: Project?) -> HTTPHeaders {
+    private func headers(forStartOf projectVersion: String, first: StoredProject?) -> HTTPHeaders {
         var headers = HTTPHeaders()
-        // The node's version, so `bun dev` says the node updates now (ADR 0008).
         if core.startUpdateCheck(forProjectVersion: projectVersion) {
-            headers.add(name: "devsite-update", value: devsiteVersion)
+            headers.add(name: updateHeader, value: devsiteVersion)
         }
-        // Percent-encoded, as a header holds ASCII only.
         if let path = (first?.folder).map(core.shownFolder)?
             .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
         {
-            headers.add(name: "devsite-also-in", value: path)
+            headers.add(name: alsoInHeader, value: path)
         }
         return headers
     }
@@ -235,46 +235,6 @@ private enum Registered: Sendable {
     /// The name is live on another machine: the start is refused with this text.
     case elsewhere(String)
     case found(StartCommand?)
-}
-
-/// The answer to `GET /status`, in the shape `init` and `doctor` read. answersOnTailnet: whether a call from this machine to the node on its Tailscale IP gets the node's answer, which the macOS firewall check reads; absent with no Tailscale IP. tailnetName: the name Tailscale gives this machine, absent with no tailnet.
-struct Status: Encodable {
-    let version: String
-    let pid: Int
-    let runtime: String
-    let answersOnTailnet: Bool?
-    let projects: [String: Project]
-    let tailnetListeners: [TailnetListener]
-    let route: RouteState
-    let tailnetName: String?
-}
-
-/// A machine of `GET /peers`: the states askPeer names, with sameProtocol for a node that answered, and blocked for a node that gave no answer on a machine that is up (#126). port: the port the call went to. programOnUpMachine: another program gave an HTTP answer on a machine that answers `tailscale ping` (#171).
-struct PeerState: Encodable, Sendable {
-    let machine: String
-    let ip: String
-    let port: Int
-    let state: String
-    /// For other-protocol: the number the node named, nil when it is no number.
-    let otherProtocol: Int??
-    let programOnUpMachine: Bool?
-
-    private enum Keys: String, CodingKey {
-        case machine, ip, port, state, programOnUpMachine
-        case otherProtocol = "protocol"
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var fields = encoder.container(keyedBy: Keys.self)
-        try fields.encode(machine, forKey: .machine)
-        try fields.encode(ip, forKey: .ip)
-        try fields.encode(port, forKey: .port)
-        try fields.encode(state, forKey: .state)
-        if let otherProtocol {
-            try fields.encode(otherProtocol, forKey: .otherProtocol)
-        }
-        try fields.encodeIfPresent(programOnUpMachine, forKey: .programOnUpMachine)
-    }
 }
 
 /// A JSON value as JavaScript's String() writes it, for an error that names what the client sent: the answer stays word for word the one the TypeScript node gave, which the npm package's tests expect (#186).
@@ -300,11 +260,8 @@ extension NodeCore {
                 group.addTask {
                     let (answer, silence) = await reachPeer(peer, "/hello", caller: caller, env: env)
                     let port = caller.portOf(peer)
-                    func listed(_ state: String, _ other: Int?? = nil, program: Bool? = nil) -> (Int, PeerState) {
-                        (index, PeerState(
-                            machine: peer.machine, ip: peer.ip, port: port, state: state, otherProtocol: other,
-                            programOnUpMachine: program,
-                        ))
+                    func listed(_ state: PeerState.State) -> (Int, PeerState) {
+                        (index, PeerState(machine: peer.machine, ip: peer.ip, port: port, state: state))
                     }
                     // An HTTP answer comes from another program, never from a firewall, which closes the connection.
                     let program = if case .notANode(http: true) = answer {
@@ -313,15 +270,15 @@ extension NodeCore {
                         false
                     }
                     if silence == .blocked {
-                        return program ? listed("not-a-node", program: true) : listed("blocked")
+                        return listed(program ? .notANode(programOnUpMachine: true) : .blocked)
                     }
                     switch answer {
-                    case let .otherProtocol(number): return listed("other-protocol", .some(number))
-                    case .answer: return listed("same-protocol")
-                    case .denied: return listed("denied")
-                    case .refused: return listed("refused")
-                    case .timeout: return listed("timeout")
-                    case .notANode: return listed("not-a-node")
+                    case let .otherProtocol(number): return listed(.otherProtocol(number))
+                    case .answer: return listed(.sameProtocol)
+                    case .denied: return listed(.denied)
+                    case .refused: return listed(.refused)
+                    case .timeout: return listed(.timeout)
+                    case .notANode: return listed(.notANode(programOnUpMachine: false))
                     }
                 }
             }

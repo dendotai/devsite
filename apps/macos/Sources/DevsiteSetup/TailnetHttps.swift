@@ -8,7 +8,7 @@ extension Context {
         guard case let .answered(status) = node else {
             return tailscale.isAbsent ? [] : [.skipped(anyProjectLabel, "the devsite node does not answer")]
         }
-        let running = status.projects.filter { $0.value.live == true }.keys.sorted().first
+        let running = status.projects.filter(\.value.live).keys.sorted().first
         let label = running.map { "other machines reach \($0).internal on this machine's Tailscale IP" }
             ?? anyProjectLabel
         switch tailscale {
