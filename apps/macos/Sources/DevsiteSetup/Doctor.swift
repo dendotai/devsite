@@ -3,7 +3,7 @@ import DevsiteMachine
 import DevsiteNode
 
 /// Prints to the process's stdout and stderr; returns 1 on any red check.
-public func doctorCommand(env: [String: String], cwd: String) async -> Int32 {
+package func doctorCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).doctor()
 }
 

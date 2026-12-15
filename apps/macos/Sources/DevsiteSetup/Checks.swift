@@ -95,7 +95,7 @@ extension Context {
 /// The route the setup writes for every devsite name: the first route that names both.
 private let nodeRouteHosts = ["*.internal", "*.localhost"]
 /// A name no project uses, for the routes that come before devsite's.
-private let probeHosts = ["devsite-check.internal", "devsite-check.localhost"]
+private let probeHosts = [probeName, "devsite-check.localhost"]
 
 private func hosts(of route: [String: Any]) -> [[String]?] {
     (route["match"] as? [[String: Any]] ?? []).map { $0["host"] as? [String] }

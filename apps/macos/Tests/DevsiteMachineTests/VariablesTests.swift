@@ -11,12 +11,15 @@ import Testing
 }
 
 @Test func `a value of the wrong kind counts as not set`() {
-    let env = ["DEVSITE_UID": "me", "DEVSITE_HEARTBEAT_MS": "-5", "DEVSITE_PEER_PORT": "70000", "DEVSITE_CADDY_AT": "x"]
-        .devsite
+    let env = [
+        "DEVSITE_UID": "me", "DEVSITE_HEARTBEAT_MS": "-5", "DEVSITE_PEER_PORT": "70000", "DEVSITE_CADDY_AT": "x",
+        "DEVSITE_DNSMASQ_AT": "127.0.0.1:70000",
+    ].devsite
     #expect(env.userId == nil)
     #expect(env.heartbeat == nil)
     #expect(env.peerPort == nil)
     #expect(env.caddyAt == nil)
+    #expect(env.dnsmasqAt == nil)
 }
 
 @Test func `a wait is given in milliseconds, and an IPv6 address in brackets`() {

@@ -95,7 +95,6 @@ enum NodeAnswer {
 let nodeAddress = "127.0.0.1:\(nodePort)"
 
 extension Context {
-    /// DEVSITE_NODE points the client at a test's node.
     var nodeUrl: String {
         env.devsite.node ?? "http://\(nodeAddress)"
     }

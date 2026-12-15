@@ -9,7 +9,7 @@ import NIOTransportServices
 import Security
 
 /// The receiving node serves a request with this header from its own projects only, so two nodes never pass one request back and forth.
-public let relayedHeader = "devsite-relayed"
+package let relayedHeader = "devsite-relayed"
 
 /// This machine's own Caddy answers in 3–12 ms; the limit only ends the wait on a hung Caddy.
 private let adminSeconds = 2.0
@@ -120,14 +120,13 @@ final class Relay: Sendable {
         self.env = env
     }
 
-    /// Every machine's Caddy listens on 443; DEVSITE_PEER_CADDY_PORT gives the test's stand-in Caddy its port.
+    /// Every machine's Caddy listens on 443.
     var caddyPort: Int {
         env.devsite.peerCaddyPort ?? 443
     }
 
-    /// DEVSITE_RELAY_SILENCE_MS shortens it in tests.
     private var silence: TimeAmount {
-        .milliseconds(env.devsite.relaySilence.map { Int64($0 * 1000) } ?? relaySilenceMilliseconds)
+        .milliseconds(env.devsite.relaySilence.map { Int64(($0 * 1000).rounded()) } ?? relaySilenceMilliseconds)
     }
 
     private func readRoot() async -> Data? {

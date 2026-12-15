@@ -41,7 +41,7 @@ private func readTargets() throws -> [Target] {
     struct Package: Decodable {
         let targets: [Target]
     }
-    // `swift test` holds the lock of the package's own .build folder, so this reads with another one.
+    // `swift test` holds the lock of the package's own .build directory, so this reads with another one.
     let scratch = NSTemporaryDirectory() + "module-map-\(UUID().uuidString)"
     defer { try? FileManager.default.removeItem(atPath: scratch) }
     let dump = ProgramCall(

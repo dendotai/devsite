@@ -41,7 +41,7 @@ package func storeSecret(_ secret: String) throws(StoreError) {
     guard added == errSecSuccess else { throw .status(added) }
 }
 
-/// The node's read. DEVSITE_SECURITY names a stand-in for the Keychain in tests. nil when the Keychain holds no secret, is locked, or holds an item stored before #180, which trusts only `security`.
+/// The node's read. nil when the Keychain holds no secret, is locked, or holds an item stored before #180, which trusts only `security`.
 package func readSecret(env: [String: String]) async -> String? {
     if let program = env.devsite.security {
         let args = ["find-generic-password"] + secretArgs + ["-w"]

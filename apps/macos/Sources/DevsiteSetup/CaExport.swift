@@ -2,7 +2,7 @@
 import DevsiteMachine
 
 /// Prints to the process's stdout and stderr; 1 when there is no root to print.
-public func caExportCommand(env: [String: String], cwd: String) async -> Int32 {
+package func caExportCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).caExport()
 }
 

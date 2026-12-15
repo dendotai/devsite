@@ -4,26 +4,26 @@ import Foundation
 
 /// Sparkle needs the main thread, where the node's run loop runs.
 @preconcurrency @MainActor
-public protocol NodeUpdater: Sendable {
+package protocol NodeUpdater: Sendable {
     /// Starts the checks of the feed, about once a day. `installing` runs before an update replaces the app; `restart` ends the node once it is installed, so the new node starts.
     func start(installing: @escaping () -> Void, restart: @escaping () -> Void)
     /// Checks the feed now, as when a project registers with a newer devsite.
     func checkNow()
 }
 
-/// A test build's updater when DEVSITE_UPDATER_LOG names a file: it writes `start` there, then `check` for each check, so a test reads what the node asked of it.
-public final class RecordingUpdater: NodeUpdater {
+/// A test build's updater: it writes `start` to a file, then `check` for each check, so a test reads what the node asked of it.
+package final class RecordingUpdater: NodeUpdater {
     let log: String
 
-    public init(log: String) {
+    package init(log: String) {
         self.log = log
     }
 
-    public func start(installing _: () -> Void, restart _: () -> Void) {
+    package func start(installing _: () -> Void, restart _: () -> Void) {
         FileManager.default.createFile(atPath: log, contents: Data("start\n".utf8))
     }
 
-    public func checkNow() {
+    package func checkNow() {
         appendText("check\n", to: log)
     }
 }

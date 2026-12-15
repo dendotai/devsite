@@ -1,4 +1,4 @@
-// Hears macOS sleep and wake (#110), so the main machine's node tells the other nodes before this machine stops answering. macOS posts both through NSWorkspace on the main thread's run loop; DEVSITE_SLEEP_LISTENER names a stand-in program in tests, whose lines `sleep` and `wake` the node reads instead.
+// Hears macOS sleep and wake (#110), so the main machine's node tells the other nodes before this machine stops answering. macOS posts both through NSWorkspace on the main thread's run loop; in tests a stand-in program prints the lines `sleep` and `wake`, which the node reads instead.
 import AppKit
 import DevsiteMachine
 import Foundation

@@ -1,7 +1,7 @@
 // Homebrew on this Mac: its prefix, and the service it runs for Caddy.
 import Foundation
 
-/// DEVSITE_BREW_PREFIX in place of `brew --prefix`; nil with no Homebrew on this machine.
+/// What `brew --prefix` prints; nil with no Homebrew on this machine.
 package func brewPrefix(_ env: [String: String]) -> String? {
     if let prefix = env.devsite.brewPrefix {
         return prefix

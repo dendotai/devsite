@@ -299,7 +299,7 @@ func planCaddyfile(_ existing: String, pinRoot: String?, dropBinds: Bool) -> (ne
 }
 
 /// `devsite caddy-files <dir> [--page <file>]`: writes guard.caddy and node.caddy into dir as the setup writes them, with the page of the file given, for the npm package's tests that run a real Caddy on devsite's route; 1 on a page the route refuses.
-public func caddyFilesCommand(args: [String]) -> Int32 {
+package func caddyFilesCommand(args: [String]) -> Int32 {
     var rest = args[...]
     guard let dir = rest.popFirst() else {
         FileHandle.standardError.write(Data("usage: devsite caddy-files <dir> [--page <file>]\n".utf8))

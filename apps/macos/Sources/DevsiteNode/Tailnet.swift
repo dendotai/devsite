@@ -4,7 +4,7 @@ import Foundation
 import NIOConcurrencyHelpers
 
 /// Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
-public let peerProtocol = 1
+package let peerProtocol = 1
 let protocolHeader = "devsite-protocol"
 
 /// A machine that is asleep or off drops the packets, so a call waits this long for no answer. During a page's burst on the other machine, over a tailnet path through a Tailscale relay server, the slowest answer took 1.56 s, and a lost SYN adds 1 s (#271).

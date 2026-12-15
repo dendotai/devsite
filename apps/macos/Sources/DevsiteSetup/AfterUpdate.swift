@@ -6,7 +6,7 @@ import Foundation
 let shownStepsName = "setup-steps-shown"
 
 /// Exits with `open`'s status, or 0 when nothing opens.
-public func afterUpdateCommand(env: [String: String], cwd: String) async -> Int32 {
+package func afterUpdateCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).afterUpdate()
 }
 

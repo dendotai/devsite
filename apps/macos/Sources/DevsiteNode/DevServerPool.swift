@@ -5,7 +5,7 @@ import NIOPosix
 
 /// The most connections the node holds to one dev server at once, far under the listen queue. A request past it waits in the node for a free connection.
 let maxDevServerConnections = 32
-/// Under Vite's 5 s keep-alive, so the node closes an idle connection before the dev server does. DEVSITE_DEV_SERVER_IDLE_MS changes it in tests.
+/// Under Vite's 5 s keep-alive, so the node closes an idle connection before the dev server does.
 let devServerIdleTimeout = TimeAmount.seconds(2)
 /// The dial_timeout of the Caddy route to the main machine.
 let devServerConnectTimeout = TimeAmount.milliseconds(1500)

@@ -353,7 +353,7 @@ extension NodeCore {
         }
     }
 
-    /// The macOS firewall closes every call to a program it blocks, from this machine too, except on loopback (#126). DEVSITE_SELF_AT (host:port) names the address to call in tests, where every node listens on loopback.
+    /// The macOS firewall closes every call to a program it blocks, from this machine too, except on loopback (#126).
     func answersOnTailnet() async -> Bool? {
         let ip: String
         let port: Int

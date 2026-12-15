@@ -4,9 +4,9 @@ import Foundation
 import NIOConcurrencyHelpers
 
 /// devsite's Caddy firewall watcher lets the installed Caddy through the firewall on this notification.
-public let caddyFirewallNotification = "ai.den.devsite.caddy-firewall"
+package let caddyFirewallNotification = "ai.den.devsite.caddy-firewall"
 /// devsite's dnsmasq watcher restarts dnsmasq on this notification; its start lets the installed program through the firewall.
-public let dnsmasqNotification = "ai.den.devsite.dnsmasq"
+package let dnsmasqNotification = "ai.den.devsite.dnsmasq"
 
 /// A process `ps` lists, with its start, which `ps` gives to the second.
 struct ListedProcess {
@@ -38,7 +38,7 @@ func parseProcesses(_ text: String) -> [ListedProcess] {
     }
 }
 
-/// What the node reads and runs for the repair. DEVSITE_BREW_PREFIX and DEVSITE_SYSTEM_ROOT point it at a scratch prefix and scratch system programs in tests, as for the setup; DEVSITE_FIREWALL_WAIT_MS shortens the wait for the Caddy firewall watcher.
+/// What the node reads and runs for the repair.
 struct BrewUpgrades {
     let env: [String: String]
     let prefix: String
@@ -145,7 +145,7 @@ struct BrewUpgrades {
 /// The kqueue source of the watch lives as long as the process.
 private nonisolated(unsafe) let watchSources = NIOLockedValueBox<[Any]>([])
 
-/// Starts the watch of `<brew prefix>/opt` and runs the repair once. Nothing with no Homebrew or no `opt` yet: Homebrew makes `opt` with its first formula, and the node's next start watches it. DEVSITE_BREW_SETTLE_MS: the quiet time after the last change before the repair runs, shortened in tests.
+/// Starts the watch of `<brew prefix>/opt` and runs the repair once. Nothing with no Homebrew or no `opt` yet: Homebrew makes `opt` with its first formula, and the node's next start watches it.
 func watchBrewUpgrades(env: [String: String]) {
     let queue = DispatchQueue(label: "devsite.brew-upgrades")
     queue.async {

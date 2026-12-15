@@ -163,7 +163,7 @@ func pickStartCommand(ps psText: String, comms commText: String, pid: Int, env: 
     return Picked(pid: typed.pid, command: command)
 }
 
-/// The programs are macOS's own, called by their full path, so this process's environment does.
+/// For macOS's own programs, called by their full path: they need nothing from the node's environment.
 private func run(_ program: String, _ args: [String]) -> String? {
     ProgramCall(program, args, env: ProcessInfo.processInfo.environment, seconds: 2).runNow().succeeded
 }

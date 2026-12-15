@@ -5,7 +5,7 @@ import DevsiteMachine
 let setupScriptName = "devsite setup.command"
 
 /// Exits with `open`'s status.
-public func openedFromFinderCommand(env: [String: String], cwd: String) async -> Int32 {
+package func openedFromFinderCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).openedFromFinder()
 }
 

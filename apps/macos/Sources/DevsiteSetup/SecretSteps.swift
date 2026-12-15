@@ -16,7 +16,7 @@ private let storeFailed = """
 devsite.app could not store the secret, so it stays in the login Keychain the old way, which any program reads
 """
 /// The exit status of devsite.app's `store-secret` for a locked login Keychain.
-public let keychainLockedStatus: Int32 = 3
+package let keychainLockedStatus: Int32 = 3
 
 /// What the node's `POST /route` answers (apps/macos/Sources/DevsiteNode/MainMachine.swift).
 private struct RouteAnswer: Decodable {

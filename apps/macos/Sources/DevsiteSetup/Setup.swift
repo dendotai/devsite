@@ -65,7 +65,7 @@ struct SetupOptions {
 }
 
 /// Prints to the process's stdout and stderr; 1 when the setup stopped or a step failed.
-public func setupCommand(args: [String], env: [String: String], cwd: String) async -> Int32 {
+package func setupCommand(args: [String], env: [String: String], cwd: String) async -> Int32 {
     let context = Context(env: env, cwd: cwd)
     switch SetupOptions.parse(args) {
     case let .success(options):

@@ -3,7 +3,7 @@ import DevsiteMachine
 import Foundation
 
 /// Prints to the process's stdout and stderr; 1 when it stopped, a change failed, or it could not read the Caddy config.
-public func uninstallCommand(env: [String: String], cwd: String) async -> Int32 {
+package func uninstallCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).uninstall()
 }
 

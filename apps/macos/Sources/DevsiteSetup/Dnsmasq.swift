@@ -2,9 +2,6 @@
 import DevsiteMachine
 import Foundation
 
-/// Any name answers: devsite's config answers every `.internal` name.
-private let probeName = "devsite-check.internal"
-
 /// devsite's root-owned dnsmasq files.
 struct DnsmasqPaths {
     let conf: String

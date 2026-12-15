@@ -3,6 +3,9 @@
 /// The domain of the split DNS route devsite keeps.
 package let splitDnsDomain = "internal"
 
+/// The name devsite asks its dnsmasq and Caddy for: devsite's dnsmasq answers every `.internal` name with this machine's own IP.
+package let probeName = "devsite-check.\(splitDnsDomain)"
+
 /// The Tailscale apps from the Mac App Store and Tailscale's site put no `tailscale` on PATH; their CLI sits inside the app. That CLI, run with no terminal as launchd runs the node, starts the Tailscale GUI and prints no answer; TAILSCALE_BE_CLI=1 makes it act as the CLI.
 package func tailscaleCall(_ args: [String], env: [String: String], seconds: Double) -> ProgramCall {
     let app = systemPath(env, ["Applications", "Tailscale.app", "Contents", "MacOS", "Tailscale"])

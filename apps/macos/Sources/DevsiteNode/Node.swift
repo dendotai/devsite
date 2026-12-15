@@ -7,16 +7,17 @@ import NIOHTTP1
 import NIOPosix
 
 /// Caddy's one route proxies to this port, so it is fixed: the OS never assigns a port below 49152 on macOS.
-public let nodePort = 47380
+package let nodePort = 47380
 
 /// The program's version: the app's Info.plist holds it in a release (apps/macos/build.sh); outside the app, the npm package's version on `dev`.
-public let devsiteVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+package let devsiteVersion =
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
 
 /// A registration is a few hundred bytes; the cap keeps a stray client from filling the node's memory.
 let maxBody = 64 * 1024
 
-/// How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP. DEVSITE_TAILNET_REFRESH_MS shortens it in tests.
-public let tailnetRefreshMilliseconds = 10000
+/// How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP.
+package let tailnetRefreshMilliseconds = 10000
 
 /// Everything the node knows. The browser connections run on one loop per core (#273); `state` changes and is read in full on `loop` alone, which carries no connection (#278), so it needs no lock, and a connection on another loop reads its projects from `projects`. What the async work of the tailnet also reads sits in a lock.
 final class NodeCore: @unchecked Sendable {
@@ -178,7 +179,8 @@ final class NodeCore: @unchecked Sendable {
 
     /// The pool for the dev server on the port, made at its first request, from any thread.
     func pool(_ port: Int) -> DevServerPool {
-        let idle = env.devsite.devServerIdle.map { TimeAmount.milliseconds(Int64($0 * 1000)) } ?? devServerIdleTimeout
+        let idle = env.devsite.devServerIdle
+            .map { TimeAmount.milliseconds(Int64(($0 * 1000).rounded())) } ?? devServerIdleTimeout
         return pools.withLockedValue { pools in
             if let pool = pools[port] {
                 return pool
@@ -219,9 +221,9 @@ func jsonInt(_ value: Any?) -> Int? {
 }
 
 /// The listener on 127.0.0.1, until the process ends.
-public final class RunningNode: Sendable {
+package final class RunningNode: Sendable {
     /// The port the OS gave when the node asked for 0.
-    public let port: Int
+    package let port: Int
     let channel: Channel
     private let core: NodeCore
 
@@ -232,7 +234,7 @@ public final class RunningNode: Sendable {
     }
 
     /// Runs the main thread's run loop, where macOS posts sleep and wake, until SIGTERM or SIGINT: the node then tells the nodes that follow it that it is going, and the process ends.
-    public func run() -> Never {
+    package func run() -> Never {
         for signal in [SIGTERM, SIGINT] {
             Foundation.signal(signal, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: signal, queue: .global())
@@ -248,7 +250,7 @@ public final class RunningNode: Sendable {
     }
 
     /// Tells the nodes that follow this one that it is going, and ends the process with the code. A second call while the node stops does nothing.
-    public func stop(exitCode: Int32) {
+    package func stop(exitCode: Int32) {
         guard stopping.withLockedValue({ let first = !$0
             $0 = true
             return first
@@ -269,10 +271,10 @@ public final class RunningNode: Sendable {
 }
 
 /// The node's exit code after an update: not 0, so the agent's `KeepAlive` starts the new node.
-public let updatedExitCode: Int32 = 75
+package let updatedExitCode: Int32 = 75
 
 /// Why the node could not start.
-public enum NodeError: Error {
+package enum NodeError: Error {
     /// Another program listens on the port.
     case portTaken(Int)
 }
@@ -316,7 +318,7 @@ func listen(core: NodeCore, group: EventLoopGroup, port: Int) throws -> Channel 
 
 /// Loads the state, reads the tailnet, listens on 127.0.0.1 at the port (0 takes one the OS gives) and on this machine's Tailscale IPs at the peer port, and starts the updater when the build has one. Every machine's node listens for the other nodes at one port, the loopback port; peerPort differs from it only in tests.
 @preconcurrency @MainActor
-public func startNode(
+package func startNode(
     port: Int,
     peerPort: Int?,
     env: [String: String],
@@ -369,7 +371,7 @@ private let signalSources = NIOLockedValueBox<[DispatchSourceSignal]>([])
 private let stopping = NIOLockedValueBox(false)
 
 /// Release versions as semantic-release writes them: major.minor.patch.
-public func isOlder(_ first: String, _ second: String) -> Bool {
+package func isOlder(_ first: String, _ second: String) -> Bool {
     func parts(_ version: String) -> [Int] {
         version.split(omittingEmptySubsequences: false) { $0 == "." || $0 == "-" }.prefix(3)
             .map { Int($0.prefix { $0.isNumber }) ?? 0 }

@@ -110,7 +110,7 @@ extension Context {
         withHomebrewPath(env)
     }
 
-    /// Runs a program with no terminal, in the folder of the command.
+    /// Runs a program with no terminal, in the directory of the command.
     func exec(_ program: String, _ args: [String], seconds: Double) -> ProgramResult {
         exec(program, args, input: nil, seconds: seconds)
     }

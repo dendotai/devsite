@@ -55,7 +55,7 @@ package struct ProgramCall: Sendable {
     let args: [String]
     let env: [String: String]
     let seconds: Double
-    /// The folder the program runs in; nil for this process's own.
+    /// The directory the program runs in; nil for this process's own.
     package var cwd: String?
     /// Written to the program's stdin, so a secret never shows in the process list as an argument would.
     package var input: String?
@@ -95,16 +95,13 @@ package struct ProgramCall: Sendable {
         let deadline = DispatchTime.now() + seconds
         do { try process.run() } catch { return .notStarted }
         if let stdin, let input {
-            let writer = stdin.fileHandleForWriting
-            // A program that exits before it reads gives an error here, in place of a SIGPIPE that ends this process.
-            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-            try? writer.write(contentsOf: Data(input.utf8))
-            try? writer.close()
+            write(input, to: stdin.fileHandleForWriting)
         }
         // Read before the wait: a full pipe would hold the program, and the wait with it.
-        let data = read(out.fileHandleForReading.fileDescriptor, until: deadline)
-        guard exited.wait(timeout: deadline) == .success else {
-            stop(process, exited)
+        guard let data = read(out.fileHandleForReading.fileDescriptor, until: deadline),
+              exited.wait(timeout: deadline) == .success
+        else {
+            stop(process)
             return ProgramResult(status: 1, raw: "", missing: false)
         }
         return ProgramResult(
@@ -115,13 +112,22 @@ package struct ProgramCall: Sendable {
     }
 }
 
-/// All the program prints until it closes its stdout, or until the deadline: a child it left behind can hold the pipe open.
-private func read(_ descriptor: Int32, until deadline: DispatchTime) -> Data {
+/// On a thread of its own: a program that never reads would hold the write once the pipe is full, until it ends. One that exits before it reads gives an error here, in place of a SIGPIPE that ends this process.
+private func write(_ input: String, to writer: FileHandle) {
+    _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+    DispatchQueue.global().async {
+        try? writer.write(contentsOf: Data(input.utf8))
+        try? writer.close()
+    }
+}
+
+/// All the program prints until its stdout closes; nil at the deadline, as a child it left behind can hold the pipe open.
+private func read(_ descriptor: Int32, until deadline: DispatchTime) -> Data? {
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 64 * 1024)
     while true {
         let now = DispatchTime.now()
-        guard now < deadline else { return data }
+        guard now < deadline else { return nil }
         let left = (deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000 + 1
         var waited = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
         guard poll(&waited, 1, Int32(clamping: left)) > 0 else { continue }
@@ -134,17 +140,13 @@ private func read(_ descriptor: Int32, until deadline: DispatchTime) -> Data {
     }
 }
 
-/// Foundation starts a program in a process group of its own, so the signal also reaches its children: `brew` is a shell script that runs ruby. A program that ignores SIGTERM gets SIGKILL a second later.
-private func stop(_ process: Process, _ exited: DispatchSemaphore) {
-    let pid = process.processIdentifier
-    for signal in [SIGTERM, SIGKILL] {
-        if getpgid(pid) == pid {
-            kill(-pid, signal)
-        } else {
-            kill(pid, signal)
-        }
-        if exited.wait(timeout: .now() + 1) == .success {
-            return
-        }
+/// Foundation starts a program in a process group of its own, whose id is the program's pid, so the signal also reaches the programs it started, after its own end too: `brew` is a shell script that runs ruby. What is left a second after SIGTERM gets SIGKILL.
+private func stop(_ process: Process) {
+    let group = -process.processIdentifier
+    guard kill(group, SIGTERM) == 0 else { return process.terminate() }
+    let deadline = DispatchTime.now() + 1
+    while kill(group, 0) == 0, DispatchTime.now() < deadline {
+        usleep(10000)
     }
+    kill(group, SIGKILL)
 }
