@@ -1,5 +1,5 @@
 // A real node in its own process, on a scratch home and a free loopback port, plus small local HTTP servers that stand in for dev servers.
-import { afterEach } from "bun:test";
+import { afterEach, expect } from "bun:test";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { type Agent, createServer, request, type Server } from "node:http";
@@ -227,6 +227,78 @@ export function viaNode(
   });
 }
 
+// A browser's request to the node that the test ends itself: leave() closes its connection, and ended resolves to the bytes it got once the connection is closed, by either side.
+export function openRequest(node: TestNode, host: string, path: string) {
+  const socket = connect({ host: "127.0.0.1", port: node.port });
+  let got = "";
+  socket.on("data", (d) => {
+    got += d;
+  });
+  const ended = new Promise<string>((r) => socket.once("close", () => r(got)));
+  socket.on("error", () => {});
+  socket.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\n\r\n`);
+  return { leave: () => socket.destroy(), ended };
+}
+
+// A dev server that answers `ok`, except at 3 paths: /wait gets no answer, at /drop it closes the connection with no answer, and at /cut in the middle of one. waits: the /wait requests it got.
+export async function startFailingDevServer() {
+  let waits = 0;
+  const server = createServer((req, res) => {
+    if (req.url === "/wait") {
+      waits += 1;
+    } else if (req.url === "/drop") {
+      req.socket.destroy();
+    } else if (req.url === "/cut") {
+      res.writeHead(200, { "content-length": "1000" });
+      res.write("partial");
+      setTimeout(() => res.socket?.destroy(), 20);
+    } else {
+      res.end("ok");
+    }
+  });
+  servers.push(server);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { port: (server.address() as AddressInfo).port, waits: () => waits };
+}
+
+// The node's classes that live as long as one request or one browser connection.
+const REQUEST_CLASSES = ["AnswerHandler", "Exchange", "RequestHandler"];
+
+// How many objects of each request class the node holds, as macOS's `heap` counts them; a class with none is left out.
+async function requestObjects(node: TestNode): Promise<Record<string, number>> {
+  const heap = Bun.spawn(["heap", String(node.pid)], { stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([
+    new Response(heap.stdout).text(),
+    new Response(heap.stderr).text(),
+  ]);
+  if ((await heap.exited) !== 0) throw new Error(`heap failed: ${err}`);
+  const counts: Record<string, number> = {};
+  // A row is: count, bytes, average, class name, type, binary.
+  for (const [, count, name] of out.matchAll(/^ *(\d+) +\d+ +[\d.]+ +(\w+) +Swift /gm)) {
+    if (name !== undefined && REQUEST_CLASSES.includes(name)) counts[name] = Number(count);
+  }
+  return counts;
+}
+
+// A request with no such header leaves its connection open, and the node then keeps the connection's handler, which the tests of the node's memory count.
+export const CLOSE_AFTER_ANSWER = { headers: { connection: "close" } };
+
+// The node closes a connection a moment after its answer, so a count that differs is read again.
+async function expectRequestObjects(node: TestNode, expected: Record<string, number>) {
+  let held = await requestObjects(node);
+  for (let i = 0; i < 4 && !Bun.deepEquals(held, expected); i++) {
+    await Bun.sleep(200);
+    held = await requestObjects(node);
+  }
+  expect(held).toEqual(expected);
+}
+
+// With one request open, the node holds one object of each class, so a renamed class fails here and never passes as freed memory.
+export const expectOneRequestInMemory = (node: TestNode) =>
+  expectRequestObjects(node, { AnswerHandler: 1, Exchange: 1, RequestHandler: 1 });
+
+export const expectNoRequestInMemory = (node: TestNode) => expectRequestObjects(node, {});
+
 export function register(
   node: TestNode,
   name: string,
@@ -234,6 +306,7 @@ export function register(
 ) {
   return fetch(`${node.url}/projects/${name}`, {
     method: "PUT",
+    ...CLOSE_AFTER_ANSWER,
     body: JSON.stringify({ folder: "/Users/me/Projects/web", ...body }),
   });
 }

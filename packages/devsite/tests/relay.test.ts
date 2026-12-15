@@ -9,14 +9,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RELAYED_HEADER } from "../src/node-api";
 import {
+  CLOSE_AFTER_ANSWER,
+  expectNoRequestInMemory,
+  expectOneRequestInMemory,
+  openRequest,
   register,
   startDevServer,
   startedByAgent,
+  startFailingDevServer,
   type TestNode,
   upgrade,
   useNodes,
   viaNode,
 } from "./node-helpers";
+import { until } from "./takeover-helpers";
 import { freePort, OTHER_MACHINE, THIS_MACHINE, twoMachines } from "./two-machines";
 
 useNodes();
@@ -155,6 +161,10 @@ async function otherCaddy(port: number, ca: Ca, node: TestNode) {
         const back = Object.entries(r.headers).filter(([name]) => !HOP_BY_HOP.has(name));
         res.writeHead(r.statusCode ?? 502, Object.fromEntries(back));
         r.pipe(res);
+        // An answer cut in the middle ends the stream, as Caddy does.
+        r.on("close", () => {
+          if (!r.complete) res.destroy();
+        });
       },
     );
     up.on("error", () => res.destroy());
@@ -475,13 +485,8 @@ test("the other machine crashes or loses its network: a relayed request that wai
   back.close();
 }, 20_000);
 
-test("the other machine closes its heartbeat connection, as before it sleeps: a relayed request that waits on it ends at once with the page that names it @devsite-node", async () => {
-  const { here, there, peerPort } = await relayMachines();
-  // A dev server that never answers.
-  const silent = createServer(() => {});
-  servers.push(silent);
-  await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
-  await register(there, "web", { port: (silent.address() as AddressInfo).port });
+// The other machine's heartbeat connection to this machine's node, which it closes before it sleeps.
+async function openHeartbeats(peerPort: number): Promise<IncomingMessage> {
   const heartbeats = await new Promise<IncomingMessage>((resolve, reject) => {
     get(
       {
@@ -494,8 +499,16 @@ test("the other machine closes its heartbeat connection, as before it sleeps: a 
     ).on("error", reject);
   });
   expect(heartbeats.statusCode).toBe(200);
-  const page = viaNode(here, "web.internal");
-  await Bun.sleep(500);
+  return heartbeats;
+}
+
+test("the other machine closes its heartbeat connection, as before it sleeps: a relayed request that waits on it ends at once with the page that names it @devsite-node", async () => {
+  const { here, there, peerPort } = await relayMachines();
+  const dev = await startFailingDevServer();
+  await register(there, "web", { port: dev.port });
+  const heartbeats = await openHeartbeats(peerPort);
+  const page = viaNode(here, "web.internal", "/wait");
+  await until(() => dev.waits() === 1, 5000);
   const closed = Date.now();
   heartbeats.destroy();
   const res = await page;
@@ -505,3 +518,36 @@ test("the other machine closes its heartbeat connection, as before it sleeps: a 
     "devsite: web.internal runs on Mac mini, which went to sleep or stopped its devsite node.\n",
   );
 });
+
+test("the node frees a relayed request after its answer and after its browser left @devsite-node", async () => {
+  const { here, there } = await relayMachines();
+  const dev = await startFailingDevServer();
+  await register(there, "web", { port: dev.port });
+  const left = openRequest(here, "web.internal", "/wait");
+  await until(() => dev.waits() === 1, 5000);
+  await expectOneRequestInMemory(here);
+  left.leave();
+  await expectNoRequestInMemory(here);
+  for (let i = 0; i < 3; i++) {
+    expect((await viaNode(here, "web.internal", "/", CLOSE_AFTER_ANSWER)).body).toBe("ok");
+  }
+  await expectNoRequestInMemory(here);
+}, 60_000);
+
+test("the node frees a relayed request after the other machine's Caddy closed the connection, after an answer cut in the middle, and after that machine went to sleep @devsite-node", async () => {
+  const { here, there, caddy, peerPort } = await relayMachines();
+  const dev = await startFailingDevServer();
+  await register(there, "web", { port: dev.port });
+  const closed = viaNode(here, "web.internal", "/wait", CLOSE_AFTER_ANSWER);
+  await until(() => dev.waits() === 1, 5000);
+  caddy?.closeConnections();
+  expect((await closed).status).toBe(502);
+  expect(await openRequest(here, "web.internal", "/cut").ended).toContain("partial");
+  await expectNoRequestInMemory(here);
+  const heartbeats = await openHeartbeats(peerPort);
+  const slept = viaNode(here, "web.internal", "/wait", CLOSE_AFTER_ANSWER);
+  await until(() => dev.waits() === 2, 5000);
+  heartbeats.destroy();
+  expect((await slept).body).toContain("which went to sleep");
+  await expectNoRequestInMemory(here);
+}, 60_000);
