@@ -47,6 +47,8 @@ let package = Package(
             resources: [.embedInCode("offline.html")],
         ),
         .testTarget(name: "DevsiteMachineTests", dependencies: ["DevsiteMachine"]),
+        // Package.swift and the imports against the module map in CLAUDE.md.
+        .testTarget(name: "ModuleMapTests", dependencies: ["DevsiteMachine"]),
         .testTarget(
             name: "DevsiteNodeTests",
             dependencies: [

@@ -25,6 +25,7 @@ The root commands reach these scripts through `apps/macos/scripts/lint` and `app
 - `required_deinit` stays off: it asks for an empty `deinit` in each class and finds no bug.
 - The analyzer rules (`capture_variable`, `typesafe_array_init`, `unused_declaration`, `unused_import`) run only under `swiftlint analyze`, over the log of a `swift build -v` that compiled every file. `analyze-swift.sh` runs them with `--strict` after a clean build into `.scratch/analyze-swift`, or on a log it is given; CI's `analyze-swift` job, which runs after the merge to `dev`, gives it the log of its own debug build. They stay out of `bun run lint`, because they need that full build. A Claude Code hook (`.claude/hooks/block-pr-until-swift-analyze-passes.sh`) runs the script before Claude opens a PR whose branch changes a Swift file.
 - The style opt-in rules and the other idiomatic opt-in rules stay off: they repeat or contradict SwiftFormat and fix no bug.
+- `devsite_variable`, a rule of this repo, refuses the name of a `DEVSITE_*` variable in quotes outside `DevsiteMachine/Variables.swift`, so each variable is read in one place.
 - `opening_brace` is off and `trailing_comma` takes `mandatory_comma: true`, so SwiftFormat owns braces and commas.
 - `line_length` ignores comments, because a comment paragraph is one line.
 - `identifier_name` allows `x`, `y`, `i`, `id`, and `ip`, the name the peer protocol's JSON gives a Tailscale IP.
