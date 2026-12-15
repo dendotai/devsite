@@ -210,17 +210,15 @@ extension NodeCore {
         return "\(name).internal runs on \(live.peer.machine) from \(live.project.folder)"
     }
 
-    /// A port another machine's node listens on, by that machine's IP; that machine's peer port deletes the saved one. On the loop.
-    func keepPeerPort(_ ip: String, _ port: Int) {
+    /// A port another machine's node listens on, by that machine's IP; that machine's peer port deletes the saved one. The answer completes once it is on disk. On the loop.
+    func keepPeerPort(_ ip: String, _ port: Int) -> EventLoopFuture<Void> {
         let kept: Int? = port == caller.peersAt ? nil : port
         let changed = peerPorts.withLockedValue { ports in
             guard ports[ip] != kept else { return false }
             ports[ip] = kept
             return true
         }
-        if changed {
-            save()
-        }
+        return changed ? save() : loop.makeSucceededVoidFuture()
     }
 
     // MARK: The listeners on the Tailscale IPs
@@ -308,11 +306,10 @@ extension NodeCore {
             listeners.withLockedValue { $0[ip] = listener }
             let bound = listener.port
             if fromOs.contains(port) {
-                try? await loop.submit {
-                    if self.state.fallbackPort != bound {
-                        self.state.fallbackPort = bound
-                        self.save()
-                    }
+                try? await loop.flatSubmit {
+                    guard self.state.fallbackPort != bound else { return self.loop.makeSucceededVoidFuture() }
+                    self.state.fallbackPort = bound
+                    return self.save()
                 }.get()
             }
             logError("the other machines reach this node on \(addressOf(ip, bound))")

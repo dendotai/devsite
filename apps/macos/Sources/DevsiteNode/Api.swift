@@ -341,7 +341,7 @@ extension NodeCore {
         }
         let check = (fields?["check"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue }
         if check != true {
-            try await loop.submit { self.keepPeerPort(peer.ip, port) }.get()
+            try await loop.flatSubmit { self.keepPeerPort(peer.ip, port) }.get()
         }
         return (.ok, [String: String]())
     }
