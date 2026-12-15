@@ -1,4 +1,5 @@
 // Caddy's checks: its install, its firewall entry, devsite's route, and its certificates. `doctor` prints them, and the setup plans a step for each red one that has a step.
+import DevsiteDaemons
 import DevsiteMachine
 import DevsiteSteps
 import Foundation
@@ -273,7 +274,9 @@ extension Context {
         }
         var checks = [installCheck]
         checks += caddyFirewallChecks(install)
-        checks += caddyFirewallWatcherCheck(install).map { [$0] } ?? []
+        if case let .homebrew(prefix) = install.kind, install.installed {
+            checks.append(caddyFirewallWatcherCheck(prefix: prefix))
+        }
         let admin = await caddy("/config/apps/http/servers")
         let adminUp = admin?.succeeded == true
         if let admin, admin.succeeded {

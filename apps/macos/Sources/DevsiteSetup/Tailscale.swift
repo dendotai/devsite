@@ -1,28 +1,16 @@
 // Tailscale as the setup and `doctor` read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; the setup and `doctor` only read it.
+import DevsiteDaemons
 import DevsiteMachine
 import DevsiteNodeApi
 import DevsiteSteps
 import Foundation
 
 private let splitDnsLabel = "the Tailscale split DNS route for .internal points to a machine whose node answers"
-private let secretLabel = """
-the login Keychain holds the Tailscale OAuth client secret, so the devsite node can write the split DNS route
-"""
-
-let secretItem = "login Keychain, service \(secretService), account \(secretAccount)"
-
 /// why and fix: the detail every check that needs the IP prints, and the fix line of the "Tailscale is up" check.
 enum TailscaleIp {
     case absent
     case noIp(why: String, fix: String)
     case ip(String)
-}
-
-/// missing: the Keychain holds no secret. anyProgram: it holds one stored before #180, which any program reads with no prompt. devsiteApp: it holds one only devsite.app reads with no prompt.
-enum SecretState {
-    case missing
-    case anyProgram
-    case devsiteApp
 }
 
 /// The route names nameservers that are not this machine, each with its device's name when Tailscale lists it.
@@ -35,7 +23,6 @@ enum SplitDns {
 
 extension CheckId {
     static let tailscaleUp = CheckId("tailscale-up")
-    static let tailscaleSecret = CheckId("tailscale-secret")
     static let splitDnsRoute = CheckId("split-dns-route")
 }
 
@@ -67,7 +54,7 @@ extension Context {
     }
 
     /// The `'Use Tailscale DNS' status` section of `tailscale dns status`: with it off (`--accept-dns=false`), this machine sends no lookup through the split DNS routes. A Tailscale that prints no such section counts as on.
-    func tailscaleDnsOff() -> Bool {
+    private func tailscaleDnsOff() -> Bool {
         let dns = tailscale(["dns", "status"])
         return dns.status == 0
             && dns.out.split(separator: "\n")
@@ -115,6 +102,17 @@ extension Context {
         return nil
     }
 
+    /// What the split DNS route says of this machine's own lookups, for the checks of devsite's dnsmasq.
+    func internalLookups(_ ip: String, _ peers: [PeerState]) -> InternalLookups {
+        let split = readSplitDns(ip)
+        let main = if case let .elsewhere(ips, _) = split, ips.count == 1 {
+            ips[0]
+        } else {
+            ip
+        }
+        return InternalLookups(mainIp: main, answers: routeAnswers(split, peers), dnsOff: tailscaleDnsOff)
+    }
+
     func readSplitDns(_ ip: String) -> SplitDns {
         guard let nameservers = splitDnsNameservers() else { return .unreadable }
         if nameservers.isEmpty {
@@ -128,42 +126,6 @@ extension Context {
             deviceName(nameserver).map { "\(nameserver), the Tailscale IP of \($0)" }
                 ?? "\(nameserver), another device's Tailscale IP"
         })
-    }
-
-    /// `security` with no -w prints the item's attributes and never the password, so this check keeps the secret out of the output and shows no prompt.
-    func secretState() -> SecretState {
-        let found = exec(
-            "security", ["find-generic-password"] + secretArgs, seconds: TimeLimit.read,
-        )
-        guard found.status == 0 else { return .missing }
-        return found.out.contains("\"icmt\"<blob>=\"\(secretComment)\"") ? .devsiteApp : .anyProgram
-    }
-
-    private func secretCheck(_ state: SecretState) -> Check {
-        switch state {
-        case .devsiteApp:
-            .green(.tailscaleSecret, secretLabel)
-        case .anyProgram:
-            .red(
-                .tailscaleSecret, secretLabel,
-                "stored the old way: the node cannot read it, and any program can",
-                fix: """
-                run `bunx devsite init`. It stores the secret again, \
-                so only devsite.app reads it with no prompt.
-                """,
-                hasStep: true,
-            )
-        case .missing:
-            .red(
-                .tailscaleSecret, secretLabel,
-                "no secret",
-                fix: """
-                run `bunx devsite init`. \
-                It asks for a Tailscale OAuth client secret and tells you where to create one.
-                """,
-                hasStep: true,
-            )
-        }
     }
 
     private func splitDnsCheck(_ ip: String, _ split: SplitDns, _ peers: [PeerState], secretHeld: Bool) -> Check {
@@ -246,7 +208,7 @@ private func mainMachine(_ split: SplitDns, _ peers: [PeerState]) -> PeerState? 
 }
 
 /// The green cases of the split DNS check.
-func routeAnswers(_ split: SplitDns, _ peers: [PeerState]) -> Bool {
+private func routeAnswers(_ split: SplitDns, _ peers: [PeerState]) -> Bool {
     if case .thisMachine = split {
         return true
     }

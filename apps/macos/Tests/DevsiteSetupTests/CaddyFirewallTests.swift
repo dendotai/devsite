@@ -1,4 +1,5 @@
 // The macOS firewall and Homebrew's Caddy (#250): the firewall keys an entry on the Cellar path, which a `brew upgrade` changes, and it drops every connection from another machine to a Caddy it does not list, with no prompt under launchd.
+@testable import DevsiteDaemons
 import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation

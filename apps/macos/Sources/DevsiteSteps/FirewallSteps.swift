@@ -1,8 +1,25 @@
 // What the setup and `doctor` check in the macOS firewall's list, the root commands that change it, and the removal of each entry devsite added.
 import DevsiteMachine
-import DevsiteSteps
 
-extension Context {
+/// One root step of uninstall. files: what it removes, which the plan names.
+package struct RootRemoval {
+    package let text: String
+    package var files: [String]
+    package var commands: [RootCommand]
+
+    package init(text: String, files: [String], commands: [RootCommand]) {
+        self.text = text
+        self.files = files
+        self.commands = commands
+    }
+}
+
+/// The directory of devsite's root-owned files, which a root step makes before it writes there.
+package func makeRootFilesDir(_ env: [String: String]) -> RootCommand {
+    RootCommand(["install", "-d", "-m", "755", rootFilesDir(env)])
+}
+
+package extension Context {
     var firewall: Firewall {
         Firewall(env: env)
     }
@@ -26,7 +43,7 @@ extension Context {
         guard !firewall.list.contains(where: { $0.path == real }) else { return [allow] }
         let record = FirewallRecord.setup.path(env)
         return [
-            RootCommand(["install", "-d", "-m", "755", rootFilesDir(env)]),
+            makeRootFilesDir(env),
             RootCommand([firewall.program, "--add", program]),
             RootCommand(
                 ["sh", "-c", #"printf '%s\n' "$1" >> "$2""#, "sh", real, record],
@@ -49,9 +66,4 @@ extension Context {
             commands: added.map { RootCommand([firewall.program, "--remove", $0]) },
         )
     }
-}
-
-/// The path itself when it does not exist.
-func resolvedPath(_ path: String) -> String {
-    realpath(path) ?? path
 }

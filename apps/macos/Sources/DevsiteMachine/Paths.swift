@@ -45,6 +45,11 @@ package func realpath(_ path: String) -> String? {
     return String(cString: resolved)
 }
 
+/// As above; the path itself when it does not exist.
+package func resolvedPath(_ path: String) -> String {
+    realpath(path) ?? path
+}
+
 /// A file's text, or nil when it cannot be read.
 package func readText(_ path: String) -> String? {
     try? String(contentsOfFile: path, encoding: .utf8)

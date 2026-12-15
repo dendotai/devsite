@@ -100,6 +100,11 @@ package func manualNote(_ key: String) -> String {
     "\(key) is manual in your devsite settings"
 }
 
+/// 0.3 for 300 ms, 5 for 5000 ms.
+package func formatSeconds(_ seconds: Double) -> String {
+    seconds == seconds.rounded() ? String(Int(seconds)) : String(seconds)
+}
+
 package func plural(_ count: Int, _ one: String, _ many: String) -> String {
     "\(count) \(count == 1 ? one : many)"
 }

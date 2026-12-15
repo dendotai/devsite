@@ -1,4 +1,5 @@
 // The scratch machine's parts for the tests of the setup's dnsmasq, CA, and Tailscale secret steps: a sudo that runs its script, Tailscale and dig as the run changes them, devsite's dnsmasq files, and devsite.app's `store-secret`.
+@testable import DevsiteDaemons
 import DevsiteMachine
 @testable import DevsiteSetup
 import DevsiteSteps
@@ -74,10 +75,7 @@ extension Machine {
             write(renderDnsmasqWatcher(), to: dnsmasqWatcher)
         }
         write(
-            renderDnsmasqPlist(
-                binary: binary, conf: dnsmasqConf, watcher: dnsmasqWatcher,
-                socketfilterfw: socketfilterfw,
-            ),
+            dnsmasqDaemon.renderPlist(watcher: dnsmasqWatcher, args: [binary, dnsmasqConf, socketfilterfw]),
             to: dnsmasqPlist,
         )
     }
@@ -254,7 +252,7 @@ extension Machine {
     func caddyFirewallWatcherFiles() {
         write(renderCaddyFirewallWatcher(), to: caddyFirewallWatcher)
         write(
-            renderCaddyFirewallPlist(prefix: prefix, watcher: caddyFirewallWatcher, socketfilterfw: socketfilterfw),
+            caddyFirewallDaemon.renderPlist(watcher: caddyFirewallWatcher, args: [prefix, socketfilterfw]),
             to: caddyFirewallPlist,
         )
     }

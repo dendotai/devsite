@@ -1,4 +1,4 @@
-// The setup's Tailscale secret steps (#110, #180): the OAuth client secret (`dns` scope) that lets the devsite node write the split DNS route. devsite.app stores it in the login Keychain, so only devsite.app reads it with no prompt; the user keeps a copy in their secret store.
+// The Tailscale OAuth client secret (`dns` scope) that lets the devsite node write the split DNS route (#110, #180): its check, the setup's steps, its read for `uninstall`, and its removal. devsite.app stores it in the login Keychain, so only devsite.app reads it with no prompt; the user keeps a copy in their secret store.
 import DevsiteMachine
 import DevsiteSteps
 import Foundation
@@ -9,7 +9,11 @@ func isOauthSecret(_ text: String) -> Bool {
 }
 
 let trustCredentialsUrl = "https://console.tailscale.com/admin/settings/trust-credentials"
+let secretItem = "login Keychain, service \(secretService), account \(secretAccount)"
 
+private let secretLabel = """
+the login Keychain holds the Tailscale OAuth client secret, so the devsite node can write the split DNS route
+"""
 private let secretStep = """
 store the Tailscale OAuth client secret in the login Keychain, so the devsite node writes the split DNS route
 """
@@ -25,6 +29,73 @@ private struct RouteAnswer: Decodable {
     let ip: String?
     let machine: String?
     let why: String?
+}
+
+extension CheckId {
+    static let tailscaleSecret = CheckId("tailscale-secret")
+}
+
+/// missing: the Keychain holds no secret. anyProgram: it holds one stored before #180, which any program reads with no prompt. devsiteApp: it holds one only devsite.app reads with no prompt.
+enum SecretState {
+    case missing
+    case anyProgram
+    case devsiteApp
+}
+
+enum RouteSecret {
+    case storedByApp
+    case readBySecurity(String)
+}
+
+extension Context {
+    /// `security` with no -w prints the item's attributes and never the password, so this check keeps the secret out of the output and shows no prompt.
+    func secretState() -> SecretState {
+        let found = exec(
+            "security", ["find-generic-password"] + secretArgs, seconds: TimeLimit.read,
+        )
+        guard found.status == 0 else { return .missing }
+        return found.out.contains("\"icmt\"<blob>=\"\(secretComment)\"") ? .devsiteApp : .anyProgram
+    }
+
+    func secretCheck(_ state: SecretState) -> Check {
+        switch state {
+        case .devsiteApp:
+            .green(.tailscaleSecret, secretLabel)
+        case .anyProgram:
+            .red(
+                .tailscaleSecret, secretLabel,
+                "stored the old way: the node cannot read it, and any program can",
+                fix: """
+                run `bunx devsite init`. It stores the secret again, \
+                so only devsite.app reads it with no prompt.
+                """,
+                hasStep: true,
+            )
+        case .missing:
+            .red(
+                .tailscaleSecret, secretLabel,
+                "no secret",
+                fix: """
+                run `bunx devsite init`. \
+                It asks for a Tailscale OAuth client secret and tells you where to create one.
+                """,
+                hasStep: true,
+            )
+        }
+    }
+
+    /// The secret the route calls need: nil when the Keychain holds none uninstall can read; an empty secret reads the one devsite.app stored, which this binary alone reads; one stored before #180 trusts `security`, which reads it with no prompt.
+    func routeSecret() -> RouteSecret? {
+        switch secretState() {
+        case .missing:
+            return nil
+        case .devsiteApp:
+            return .storedByApp
+        case .anyProgram:
+            let read = exec("security", ["find-generic-password"] + secretArgs + ["-w"], seconds: TimeLimit.prompt)
+            return read.status == 0 && !read.out.isEmpty ? .readBySecurity(read.out) : nil
+        }
+    }
 }
 
 extension Context {
@@ -161,5 +232,23 @@ extension Context {
             }
             write("  That doesn't look like an OAuth client secret. It should start with tskey-client-.\n")
         }
+    }
+
+    /// Runs after the root steps, and after the route's deletion, which needs the secret; nil with none stored.
+    func removeSecretStep() -> Step? {
+        if case .missing = secretState() {
+            return nil
+        }
+        return Step(
+            text: "delete the Tailscale OAuth client secret from the login Keychain", details: [secretItem], fixes: [],
+            action: .afterRoot {
+                let deleted = exec(
+                    "security", ["delete-generic-password"] + secretArgs, seconds: TimeLimit.prompt,
+                )
+                guard deleted.status == 0 else {
+                    throw StepFailure("`security` could not delete the secret from the login Keychain")
+                }
+            },
+        )
     }
 }

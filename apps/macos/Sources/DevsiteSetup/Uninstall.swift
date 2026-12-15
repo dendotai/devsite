@@ -1,4 +1,5 @@
 // `devsite uninstall`: removes what the setup wrote on this machine (ADR 0007), then asks before it changes the Caddy config or a thing the user or other machines also use. `bunx devsite uninstall` runs it.
+import DevsiteDaemons
 import DevsiteMachine
 import DevsiteSteps
 import Foundation
@@ -20,13 +21,6 @@ enum CaddyRemovalPlan {
     case nothing
     case unreadable(String)
     case plan(CaddyRemoval)
-}
-
-/// One root step of uninstall. files: what it removes, which the plan names.
-struct RootRemoval {
-    let text: String
-    var files: [String]
-    var commands: [RootCommand]
 }
 
 /// One question about a thing the user or other machines also use. The question carries no [Y/n]: the prompt adds it from defaultYes.
@@ -170,17 +164,7 @@ extension Context {
 
     /// What the setup wrote that is devsite's alone; one y removes all of it.
     private func ownSteps() -> [Step] {
-        var steps: [Step] = []
-        if exists(appPath) || exists(launchAgentPlist) {
-            steps.append(Step(
-                text: "stop the devsite node, unregister it, and remove devsite.app",
-                details: [appPath, launchAgentPlist].filter(exists), fixes: [],
-                action: .run { [self] in
-                    try await stopNode(rerun: "`bunx devsite uninstall`")
-                    try? FileManager.default.removeItem(atPath: appPath)
-                },
-            ))
-        }
+        var steps = [removeNodeStep()].compactMap(\.self)
         let homeDirs = [supportDir, (nodeLog as NSString).deletingLastPathComponent].filter(exists)
         if !homeDirs.isEmpty {
             steps.append(Step(
@@ -194,25 +178,13 @@ extension Context {
             ))
         }
         steps += rootFileSteps()
-        if case .missing = secretState() {} else {
-            steps.append(Step(
-                text: "delete the Tailscale OAuth client secret from the login Keychain",
-                details: [secretItem], fixes: [],
-                action: .afterRoot { [self] in
-                    guard exec("security", ["delete-generic-password"] + secretArgs, seconds: TimeLimit.prompt)
-                        .status == 0
-                    else {
-                        throw StepFailure("`security` could not delete the secret from the login Keychain")
-                    }
-                },
-            ))
-        }
+        steps += [removeSecretStep()].compactMap(\.self)
         return sortSteps(steps)
     }
 
     /// devsite's root LaunchDaemons and files, removed in the one sudo call. The directory both daemons' files share goes in the last step, whichever that is.
     private func rootFileSteps() -> [Step] {
-        var removals = [removeCaddyFirewall(), removeDnsmasq(), removeFirewallEntries()].compactMap(\.self)
+        var removals = [removeCaddyFirewallWatcher(), removeDnsmasq(), removeFirewallEntries()].compactMap(\.self)
         let dir = rootFilesDir(env)
         if exists(dir) {
             var last = removals.popLast() ?? RootRemoval(text: "remove devsite's root files", files: [], commands: [])

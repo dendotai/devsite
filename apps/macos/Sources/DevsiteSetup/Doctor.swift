@@ -1,4 +1,5 @@
 // `devsite doctor`: checks the devsite node first, prints how this machine is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
+import DevsiteDaemons
 import DevsiteMachine
 import DevsiteNodeApi
 import DevsiteSteps
@@ -34,8 +35,9 @@ extension Context {
         }
         func rootLines() {
             let (paths, watcher) = (dnsmasqPaths, caddyFirewallPaths)
-            line("dnsmasq: \(describeDnsmasq(reading.dns))")
-            let rootFiles = [paths.conf, paths.watcher, watcher.watcher] + FirewallRecord.allCases.map { $0.path(env) }
+            line("dnsmasq: \(describe(reading.dns))")
+            let rootFiles = [dnsmasqConf(env), paths.watcher, watcher.watcher]
+                + FirewallRecord.allCases.map { $0.path(env) }
             line("devsite's root files: \(rootFiles.map(pathOrNotWritten).joined(separator: ", "))")
             line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(paths.plist))")
             line("devsite's Caddy firewall LaunchDaemon: \(pathOrNotWritten(watcher.plist))")

@@ -4,11 +4,6 @@ import DevsiteSteps
 
 private let dnsAdminUrl = "https://login.tailscale.com/admin/dns"
 
-private enum RouteSecret {
-    case storedByApp
-    case readBySecurity(String)
-}
-
 extension Context {
     func planShared(_ temps: TempFiles) async -> SharedPlan {
         var plan = SharedPlan()
@@ -26,19 +21,6 @@ extension Context {
         }
         planBrew(install, caddyManual: settings?.caddyRunManual ?? false, &plan)
         return plan
-    }
-
-    /// The secret the route calls need: nil when the Keychain holds none uninstall can read; an empty secret reads the one devsite.app stored, which this binary alone reads; one stored before #180 trusts `security`, which reads it with no prompt.
-    private func routeSecret() -> RouteSecret? {
-        switch secretState() {
-        case .missing:
-            return nil
-        case .devsiteApp:
-            return .storedByApp
-        case .anyProgram:
-            let read = exec("security", ["find-generic-password"] + secretArgs + ["-w"], seconds: TimeLimit.prompt)
-            return read.status == 0 && !read.out.isEmpty ? .readBySecurity(read.out) : nil
-        }
     }
 
     private func planRoute(_ plan: inout SharedPlan) async {
