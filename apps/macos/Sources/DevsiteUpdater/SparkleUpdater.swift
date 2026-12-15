@@ -4,6 +4,8 @@ import DevsiteNode
 import Foundation
 import Sparkle
 
+// Only a build with PUBLISHED_RELEASE uses it (main.swift), and the analyzer reads one without.
+// swiftlint:disable:next unused_declaration
 package final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
     /// Held to keep Sparkle running, and for a check at once.
     private var updater: SPUUpdater?
