@@ -72,9 +72,9 @@ export function sleepEvents() {
   };
 }
 
-export async function until(check: () => boolean, ms: number): Promise<number> {
+export async function until(check: () => boolean | Promise<boolean>, ms: number): Promise<number> {
   const start = Date.now();
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() - start > ms) throw new Error(`not within ${ms} ms`);
     await Bun.sleep(20);
   }

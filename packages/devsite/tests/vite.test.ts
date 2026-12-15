@@ -8,7 +8,7 @@ import { join } from "node:path";
 import pkg from "../package.json";
 import { devsite } from "../src/vite.mjs";
 import { fakeViteServer, makeViteRoot, viteConfigHook, viteConfigureServerHook } from "./helpers";
-import { startDevServer, startTestNode, status, useNodes, viaNode } from "./node-helpers";
+import { register, startDevServer, startTestNode, status, useNodes, viaNode } from "./node-helpers";
 
 useNodes();
 
@@ -108,6 +108,19 @@ test("a node older than the project's devsite: bun dev says the node updates now
     `devsite: https://web.internal and https://web.localhost → 127.0.0.1:${dev.port}`,
   ]);
   expect(fake.warns).toEqual([]);
+});
+
+test("a second dev server of one name: bun dev names the directory of the first, which gets the name back @devsite-node", async () => {
+  const node = await startTestNode();
+  process.env.DEVSITE_NODE = node.url;
+  const first = await startDevServer("first");
+  await register(node, "web", { port: first.port, folder: join(node.home, "Projects/wéb") });
+  const second = await startDevServer("second");
+  const { fake } = await start({ name: "web", devSite: { name: "web" } }, second.port);
+  expect(fake.infos).toEqual([
+    "devsite: web also runs from ~/Projects/wéb; its names open this dev server until it stops",
+    `devsite: https://web.internal and https://web.localhost → 127.0.0.1:${second.port}`,
+  ]);
 });
 
 test("a mixed-case devSite.name registers the lowercase name @devsite-node", async () => {

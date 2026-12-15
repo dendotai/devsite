@@ -1,23 +1,25 @@
 // The node's state.json, at the path devsite's TypeScript node wrote, so a machine that ran that node keeps its projects; a file from before the `mac` key became `machine` reads each machine name as empty.
 import Foundation
 
-struct Project: Codable {
+struct Project: Codable, Equatable {
     /// The package.json name of the project, for the offline page.
     var project: String
     var port: Int
     var folder: String
     var machine: String
     var live: Bool
-    /// UTC date of the last start, YYYY-MM-DD.
+    /// The moment of the last start, in UTC (`2026-01-31T09:00:00Z`); a day (`2026-01-31`) from an older devsite. Both sort as text.
     var lastUsed: String
     var devsiteVersion: String
     /// Absent when the node could not find it, and from an older devsite.
     var startCommand: StartCommand?
+    /// The dev server's process; absent when an older devsite started it, and then only its port tells whether it runs.
+    var process: DevServerProcess?
 
     init(
         project: String, port: Int, folder: String, machine: String, live: Bool, lastUsed: String,
         devsiteVersion: String,
-        startCommand: StartCommand?,
+        startCommand: StartCommand?, process: DevServerProcess?,
     ) {
         self.project = project
         self.port = port
@@ -27,6 +29,7 @@ struct Project: Codable {
         self.lastUsed = lastUsed
         self.devsiteVersion = devsiteVersion
         self.startCommand = startCommand
+        self.process = process
     }
 
     /// A field an older node left out reads as empty.
@@ -40,6 +43,7 @@ struct Project: Codable {
         lastUsed = try fields.decodeIfPresent(String.self, forKey: .lastUsed) ?? ""
         devsiteVersion = try fields.decodeIfPresent(String.self, forKey: .devsiteVersion) ?? ""
         startCommand = try? fields.decodeIfPresent(StartCommand.self, forKey: .startCommand)
+        process = try? fields.decodeIfPresent(DevServerProcess.self, forKey: .process)
     }
 }
 
@@ -52,9 +56,10 @@ private struct Lenient<Value: Decodable>: Decodable {
     }
 }
 
-/// fallbackPort: the port the OS last gave this node's listener for other machines, which it asks for again first. peerPorts: the port each other machine's node told, by that machine's Tailscale IP.
+/// earlier: the dev servers of a name that still run behind a newer one, oldest first. fallbackPort: the port the OS last gave this node's listener for other machines, which it asks for again first. peerPorts: the port each other machine's node told, by that machine's Tailscale IP.
 struct NodeState: Codable {
     var projects: [String: Project] = [:]
+    var earlier: [String: [Project]] = [:]
     var fallbackPort: Int?
     var peerPorts: [String: Int] = [:]
 
@@ -65,6 +70,8 @@ struct NodeState: Codable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         projects = try fields.decodeIfPresent([String: Lenient<Project>].self, forKey: .projects)?
             .compactMapValues(\.value) ?? [:]
+        earlier = ((try? fields.decodeIfPresent([String: [Lenient<Project>]].self, forKey: .earlier)) ?? nil)?
+            .mapValues { $0.compactMap(\.value) }.filter { projects[$0.key] != nil && !$0.value.isEmpty } ?? [:]
         fallbackPort = (try? fields.decodeIfPresent(Int.self, forKey: .fallbackPort)).flatMap(\.self)
             .flatMap { isPort($0) ? $0 : nil }
         peerPorts = ((try? fields.decodeIfPresent([String: Int].self, forKey: .peerPorts)) ?? nil)?
@@ -136,19 +143,16 @@ func writeState(_ file: String, _ state: NodeState) throws {
     guard rename(tmp.path, file) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 }
 
-func daysAgo(_ days: Int) -> String {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = TimeZone(identifier: "UTC")
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.string(from: Date().addingTimeInterval(-Double(days) * 86400))
+/// A moment as `lastUsed` holds it: UTC, to the second.
+func moment(_ date: Date) -> String {
+    date.ISO8601Format()
 }
 
 let unusedDays = 90
 
 /// An unused project leaves the state, so its name leaves the offline page and Caddy's certificate ask; its next start writes the entry again. lastUsed changes only at a start, so a live project stays whatever its date.
 func removeUnused(_ state: inout NodeState) -> Bool {
-    let cutoff = daysAgo(unusedDays)
+    let cutoff = moment(Date().addingTimeInterval(-Double(unusedDays) * 86400))
     let before = state.projects.count
     state.projects = state.projects.filter { $0.value.live || $0.value.lastUsed > cutoff }
     return state.projects.count != before

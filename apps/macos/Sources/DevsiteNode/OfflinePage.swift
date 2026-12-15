@@ -63,6 +63,11 @@ private func html(_ text: String) -> String {
     return out
 }
 
+/// The page's script writes a moment in the viewer's local time; a day, from an older devsite, stays as it is.
+private func lastUsedHtml(_ lastUsed: String) -> String {
+    lastUsed.contains("T") ? "<time datetime=\"\(html(lastUsed))\">\(html(lastUsed))</time>" : html(lastUsed)
+}
+
 private let template: String = {
     // The file is UTF-8 HTML, so the decode never fails.
     let page = String(bytes: PackageResources.offline_html, encoding: .utf8) ?? ""
@@ -83,7 +88,7 @@ func renderOfflinePage(host: String, run: LastRun?, noList: Bool) -> String {
             "<dt>last ran in</dt><dd>\(html(run.folder))</dd>",
         ] + (run.startLine.map { ["<dt>started with</dt><dd>\(html($0))</dd>"] } ?? []) + [
             "<dt>on</dt><dd>\(html(run.machine))</dd>",
-            "<dt>last used</dt><dd>\(html(run.lastUsed))</dd>",
+            "<dt>last used</dt><dd>\(lastUsedHtml(run.lastUsed))</dd>",
             "<dt>live</dt><dd>\(run.live ? "yes" : "no")</dd>",
             "</dl>",
         ]).joined(separator: "\n    ")

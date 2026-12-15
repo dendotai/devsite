@@ -139,7 +139,7 @@ export async function startTestNode(
 }
 
 // A dev server: answers each request with `<name> <path>`, and echoes each WebSocket-style upgrade back as raw bytes.
-export async function startDevServer(name = "web") {
+export async function startDevServer(name = "web", onPort = 0) {
   const server = createServer((req, res) => {
     res.setHeader("content-type", "text/plain");
     res.end(`${name} ${req.url} host=${req.headers.host}`);
@@ -152,7 +152,7 @@ export async function startDevServer(name = "web") {
     socket.on("data", (d) => socket.write(d));
   });
   servers.push(server);
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => server.listen(onPort, "127.0.0.1", r));
   const port = (server.address() as AddressInfo).port;
   return {
     port,
@@ -161,6 +161,39 @@ export async function startDevServer(name = "web") {
         server.closeAllConnections();
         server.close(() => r());
       }),
+  };
+}
+
+// A dev server in a process of its own, as `bun dev` runs one: crash() ends it with no stop request.
+export async function startDevServerProcess(
+  name: string,
+): Promise<{ port: number; pid: number; crash: () => Promise<void> }> {
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("${name}") }); console.log("port " + s.port);`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  children.push(child);
+  const port = await new Promise<number>((resolve, reject) => {
+    let out = "";
+    child.stdout?.on("data", (d) => {
+      out += d;
+      const m = out.match(/port (\d+)\n/);
+      if (m) resolve(Number(m[1]));
+    });
+    child.once("exit", (code) => reject(new Error(`the dev server exited ${code}: ${out}`)));
+  });
+  const ended = new Promise<void>((r) => child.once("exit", () => r()));
+  return {
+    port,
+    pid: child.pid ?? 0,
+    crash: () => {
+      child.kill("SIGKILL");
+      return ended;
+    },
   };
 }
 
