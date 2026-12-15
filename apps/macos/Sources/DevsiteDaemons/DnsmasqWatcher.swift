@@ -1,4 +1,5 @@
 // The zsh script of devsite's dnsmasq watcher (ADR 0003), which its root LaunchDaemon runs.
+import DevsiteMachine
 
 // The script is one string, longer than a function body may be.
 // swiftlint:disable line_length function_body_length
@@ -10,7 +11,7 @@ func renderDnsmasqWatcher() -> String {
     # Usage: dnsmasq-watcher.zsh <dnsmasq binary> <dnsmasq config> <socketfilterfw>
     zmodload zsh/parameter
     dnsmasq=$1 conf=$2 fw=$3
-    added=${conf:h}/dnsmasq-firewall-added
+    added=${conf:h}/\#(FirewallRecord.dnsmasqWatcher.rawValue)
     # Seconds with no notification before the watcher acts: one change sends a burst of them. DEVSITE_WATCHER_SETTLE is for tests.
     settle=${DEVSITE_WATCHER_SETTLE:-0.5}
     child= notifier=
@@ -40,7 +41,7 @@ func renderDnsmasqWatcher() -> String {
 
     # A coprocess keeps scutil's stdin open, so it watches until the watcher stops it. DEVSITE_NOTIFYUTIL is for tests.
     coproc {
-      ${DEVSITE_NOTIFYUTIL:-/usr/bin/notifyutil} -R -w ai.den.devsite.dnsmasq & n=$!
+      ${DEVSITE_NOTIFYUTIL:-/usr/bin/notifyutil} -R -w \#(dnsmasqLabel) & n=$!
       scutil <&0 & s=$!
       trap 'kill $s $n 2>/dev/null; exit 0' TERM
       wait $s
@@ -51,11 +52,11 @@ func renderDnsmasqWatcher() -> String {
     print -p 'n.add State:/Network/Interface/[^/]+/IPv4 pattern'
     print -p 'n.watch'
     apply
-    # A line ai.den.devsite.dnsmasq asks for a restart, after a `brew upgrade`; any other line is a network notification. The state is read after the burst ends.
+    # A line \#(dnsmasqLabel) asks for a restart, after a `brew upgrade`; any other line is a network notification. The state is read after the burst ends.
     while read -p -r line; do
       restart=
-      [[ $line == ai.den.devsite.dnsmasq ]] && restart=1
-      while read -p -r -t $settle line; do [[ $line == ai.den.devsite.dnsmasq ]] && restart=1; done
+      [[ $line == \#(dnsmasqLabel) ]] && restart=1
+      while read -p -r -t $settle line; do [[ $line == \#(dnsmasqLabel) ]] && restart=1; done
       [[ -n $restart ]] && stop
       apply
     done

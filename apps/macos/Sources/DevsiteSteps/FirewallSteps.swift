@@ -1,24 +1,6 @@
 // What the setup and `doctor` check in the macOS firewall's list, the root commands that change it, and the removal of each entry devsite added.
 import DevsiteMachine
 
-/// One root step of uninstall. files: what it removes, which the plan names.
-package struct RootRemoval {
-    package let text: String
-    package var files: [String]
-    package var commands: [RootCommand]
-
-    package init(text: String, files: [String], commands: [RootCommand]) {
-        self.text = text
-        self.files = files
-        self.commands = commands
-    }
-}
-
-/// The directory of devsite's root-owned files, which a root step makes before it writes there.
-package func makeRootFilesDir(_ env: [String: String]) -> RootCommand {
-    RootCommand(["install", "-d", "-m", "755", rootFilesDir(env)])
-}
-
 package extension Context {
     var firewall: Firewall {
         Firewall(env: env)
@@ -36,7 +18,7 @@ package extension Context {
         }
     }
 
-    /// The root commands that let `program` take incoming connections: `--unblockapp` changes an entry and adds none, and the firewall keys an entry on the resolved path (#252). An entry the setup adds goes to its record, for `uninstall`; one the list already holds is the user's.
+    /// The root commands that let `program` take incoming connections: `--unblockapp` changes an entry and adds none, and the firewall keys an entry on the resolved path (#252). An entry the list already holds is the user's; one the setup adds goes to its record, for `uninstall`, before it is added, because a later run would take an entry with no record for the user's.
     func firewallAllowCommands(_ program: String) -> [RootCommand] {
         let real = resolvedPath(program)
         let allow = RootCommand([firewall.program, "--unblockapp", program])
@@ -44,11 +26,11 @@ package extension Context {
         let record = FirewallRecord.setup.path(env)
         return [
             makeRootFilesDir(env),
-            RootCommand([firewall.program, "--add", program]),
             RootCommand(
                 ["sh", "-c", #"printf '%s\n' "$1" >> "$2""#, "sh", real, record],
                 shown: "record the entry in \(record), so `devsite uninstall` removes it",
             ),
+            RootCommand([firewall.program, "--add", program]),
             allow,
         ]
     }

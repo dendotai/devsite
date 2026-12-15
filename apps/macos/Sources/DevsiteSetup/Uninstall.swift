@@ -182,9 +182,9 @@ extension Context {
         return sortSteps(steps)
     }
 
-    /// devsite's root LaunchDaemons and files, then the firewall entries devsite added, removed in the one sudo call. The directory both daemons' files share goes in the last step that deletes files, whichever that is.
+    /// devsite's root LaunchDaemons and files, then the firewall entries devsite added, removed in the one sudo call. The directory of the root files holds the records of those entries, so it goes last in the last step: a removal that fails ends that step's chain and keeps the records for the next run.
     private func rootFileSteps() -> [Step] {
-        var removals = [removeCaddyFirewallWatcher(), removeDnsmasq()].compactMap(\.self)
+        var removals = [removeCaddyFirewallWatcher(), removeDnsmasq(), removeFirewallEntries()].compactMap(\.self)
         let dir = rootFilesDir(env)
         if exists(dir) {
             var last = removals.popLast() ?? RootRemoval(text: "remove devsite's root files", files: [], commands: [])
@@ -192,7 +192,6 @@ extension Context {
             last.commands.append(RootCommand(["rm", "-rf", dir]))
             removals.append(last)
         }
-        removals += [removeFirewallEntries()].compactMap(\.self)
         return removals.map { removal in
             Step(text: removal.text, details: removal.files, fixes: [], action: .root(removal.commands))
         }

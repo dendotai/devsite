@@ -2,9 +2,11 @@
 import DevsiteMachine
 import DevsiteSteps
 
+private let label = "ai.den.devsite.caddy-firewall"
+
 let caddyFirewallDaemon = RootDaemon(
-    label: "ai.den.devsite.caddy-firewall", title: "devsite's Caddy firewall", job: "devsite's Caddy firewall watcher",
-    scriptName: "caddy-firewall.zsh", script: renderCaddyFirewallWatcher(), record: .caddyWatcher,
+    label: label, title: "devsite's Caddy firewall", job: "devsite's Caddy firewall watcher",
+    scriptName: "caddy-firewall.zsh", script: renderCaddyFirewallWatcher(),
 )
 
 // The script is one string, longer than a function body may be.
@@ -16,7 +18,7 @@ func renderCaddyFirewallWatcher() -> String {
     # devsite's Caddy firewall watcher (ADR 0009): lets Homebrew's Caddy through the macOS firewall. `devsite init` writes this file.
     # Usage: caddy-firewall.zsh <Homebrew prefix> <socketfilterfw>
     prefix=$1 fw=$2
-    added=${0:A:h}/caddy-firewall-added
+    added=${0:A:h}/\#(FirewallRecord.caddyWatcher.rawValue)
     notifier=
     trap '[[ -n $notifier ]] && kill $notifier 2>/dev/null; exit 0' TERM INT
 
@@ -30,7 +32,7 @@ func renderCaddyFirewallWatcher() -> String {
     }
 
     # DEVSITE_NOTIFYUTIL is for tests.
-    coproc ${DEVSITE_NOTIFYUTIL:-/usr/bin/notifyutil} -R -w ai.den.devsite.caddy-firewall
+    coproc ${DEVSITE_NOTIFYUTIL:-/usr/bin/notifyutil} -R -w \#(label)
     notifier=$!
     allow_caddy
     while read -p -r _; do

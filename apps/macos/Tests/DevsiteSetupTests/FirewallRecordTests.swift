@@ -65,3 +65,18 @@ private let other = "/Applications/Other.app"
     #expect(!uninstall.stdout.contains("firewall entries"))
     #expect(readText(machine.firewallList) == allowed)
 }
+
+@Test func `a removal of a firewall entry that fails keeps the record, so a second uninstall removes the entry`(
+) throws {
+    let machine = try blockedMachine { _ in [(other, "Allow")] }
+    #expect(machine.run(["setup"], typing: "y").status == 0)
+    write("", to: machine.firewallRemoveFails)
+    let first = machine.uninstall()
+    #expect(first.status == 1)
+    #expect(first.stderr.contains("the sudo call failed. Run `bunx devsite uninstall` again."))
+    #expect(readText(machine.setupRecord) == "\(machine.nodeProgram)\n\(machine.caddyProgram)\n")
+    try FileManager.default.removeItem(atPath: machine.firewallRemoveFails)
+    #expect(machine.uninstall().status == 0)
+    #expect(readText(machine.firewallList) == "\(other)\tAllow\n")
+    #expect(!exists((machine.setupRecord as NSString).deletingLastPathComponent))
+}

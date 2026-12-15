@@ -3,9 +3,11 @@ import DevsiteMachine
 import DevsiteSteps
 import Foundation
 
+let dnsmasqLabel = "ai.den.devsite.dnsmasq"
+
 let dnsmasqDaemon = RootDaemon(
-    label: "ai.den.devsite.dnsmasq", title: "devsite's dnsmasq", job: "devsite's dnsmasq",
-    scriptName: "dnsmasq-watcher.zsh", script: renderDnsmasqWatcher(), record: .dnsmasqWatcher,
+    label: dnsmasqLabel, title: "devsite's dnsmasq", job: "devsite's dnsmasq",
+    scriptName: "dnsmasq-watcher.zsh", script: renderDnsmasqWatcher(),
 )
 
 /// binary: Homebrew's dnsmasq, nil with no Homebrew on this machine. confNow: devsite's config as it is on disk. staleIp: the listen address of that config, when it names another IP.

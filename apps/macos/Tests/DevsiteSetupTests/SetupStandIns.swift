@@ -264,6 +264,11 @@ extension Machine {
         "\(dir)/firewall-list"
     }
 
+    /// While this file is there, the stand-in firewall's `--remove` fails.
+    var firewallRemoveFails: String {
+        "\(dir)/firewall-remove-fails"
+    }
+
     /// A macOS firewall that is on and lists `entries`, each a path and Allow or Block; `--add` lists a path as blocked, `--unblockapp` allows a listed one, and `--remove` drops one. `--getappblocked` names a program as blocked until the list allows it, as for a node no other machine reaches.
     func firewall(_ entries: [(String, String)]) {
         write(entries.map { "\($0.0)\t\($0.1)\n" }.joined(), to: firewallList)
@@ -286,7 +291,7 @@ extension Machine {
           [ -n "$allowed" ] || echo "Incoming connection to $2 is blocked " ;;
         --add) printf '%s\\tBlock\\n' "$2" >> "$list" ;;
         --unblockapp) edit '$1 == p { $2 = "Allow" } 1' "$2" ;;
-        --remove) edit '$1 != p' "$2" ;;
+        --remove) [ -e '\(firewallRemoveFails)' ] && exit 1; edit '$1 != p' "$2" ;;
         esac
         """)
     }

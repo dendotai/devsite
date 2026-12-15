@@ -10,7 +10,6 @@ struct RootDaemon {
     let job: String
     let scriptName: String
     let script: String
-    let record: FirewallRecord
 }
 
 /// Where the daemon's root-owned files are.
@@ -122,10 +121,10 @@ extension RootDaemon {
             + [RootCommand(["launchctl", "bootstrap", "system", plist])]
     }
 
-    /// Stops the daemon and deletes its files, for `uninstall`; nil when none of them is left. otherFiles: what it holds beside the files every daemon has.
+    /// Stops the daemon and deletes its files, for `uninstall`; nil when none of them is left. The record of the firewall entries its watcher added stays, for their removal. otherFiles: what it holds beside the files every daemon has.
     func removal(_ context: Context, otherFiles: [String]) -> RootRemoval? {
         let paths = paths(context.env)
-        let files = ([paths.plist, paths.watcher] + otherFiles + [record.path(context.env)]).filter(exists)
+        let files = ([paths.plist, paths.watcher] + otherFiles).filter(exists)
         let loaded = isLoaded(context)
         guard loaded || !files.isEmpty else { return nil }
         return RootRemoval(
@@ -136,7 +135,7 @@ extension RootDaemon {
     }
 }
 
-/// The zsh function both watchers let a program through the macOS firewall with. The firewall keys an entry on the program's resolved path, which a `brew upgrade` changes, and `--unblockapp` alone adds no entry (#252, #250); an added path goes to the watcher's record, for `uninstall`. The script sets fw, socketfilterfw's path, and added, the record.
+/// The zsh function both watchers let a program through the macOS firewall with. The firewall keys an entry on the program's resolved path, which a `brew upgrade` changes, and `--unblockapp` alone adds no entry (#252, #250); a path goes to the watcher's record, for `uninstall`, before it is added, so no entry lacks a record. The script sets fw, socketfilterfw's path, and added, the record.
 let letThroughFirewallLines = #"""
 # let_through_firewall <formula> <program>: allows the program, when one is given,
 # and removes the entries of the formula's Cellar paths that no longer exist.
@@ -150,7 +149,7 @@ let_through_firewall() {
     [[ $entry == */Cellar/$formula/* && ! -e $entry ]] && $fw --remove $entry >/dev/null
   done
   [[ -z $real ]] && return 0
-  [[ -z $listed ]] && $fw --add $real >/dev/null && print -r -- $real >> $added
+  [[ -z $listed ]] && { print -r -- $real >> $added; $fw --add $real >/dev/null }
   $fw --unblockapp $real >/dev/null
 }
 

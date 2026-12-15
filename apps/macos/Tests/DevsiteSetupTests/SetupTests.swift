@@ -159,10 +159,11 @@ private func firewallBlocks(_ machine: Machine, listed: Bool = false) {
     #expect(readText("\(dir)/setup-firewall-added") == "\(machine.nodeProgram)\n")
     let script = try #require(machine.sudoScripts(result).first)
     #expect(script.hasPrefix(
-        "{ install -d -m 755 '\(dir)' && \(socketfilterfw) --add \(machine.nodeProgram) && sh -c ",
+        "{ install -d -m 755 '\(dir)' && sh -c ",
     ))
     #expect(script.hasSuffix(
-        " && \(socketfilterfw) --unblockapp \(machine.nodeProgram); } || failed=1; exit ${failed:-0}",
+        " && \(socketfilterfw) --add \(machine.nodeProgram) && "
+            + "\(socketfilterfw) --unblockapp \(machine.nodeProgram); } || failed=1; exit ${failed:-0}",
     ))
     #expect(result.programs.count { $0 == "sudo" } == 1)
     let after = try #require(result.stdout.components(separatedBy: "Checks after this run").last)

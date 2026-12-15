@@ -84,7 +84,7 @@ extension Context {
         }
     }
 
-    /// The secret the route calls need: nil when the Keychain holds none uninstall can read; an empty secret reads the one devsite.app stored, which this binary alone reads; one stored before #180 trusts `security`, which reads it with no prompt.
+    /// The secret the route calls need: nil when the Keychain holds none uninstall can read; this binary alone reads the one devsite.app stored; one stored before #180 trusts `security`, which reads it with no prompt.
     func routeSecret() -> RouteSecret? {
         switch secretState() {
         case .missing:

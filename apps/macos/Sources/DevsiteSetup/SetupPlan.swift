@@ -141,15 +141,16 @@ extension Context {
         let dnsmasq = input.read.dns.dnsmasq
         let dnsmasqPlan = needed.contains(anyOf: .dnsmasqRun) ? dnsmasq.map { planDnsmasq($0, temps) } : nil
         let node = nodeSteps(needed, runtime: input.read.nodeRuntime)
-        let watcher: DaemonPlan? = if needed.contains(.caddyFirewallWatcher),
-                                      case let .homebrew(prefix) = input.caddy?.install.kind
+        let caddyFirewallPlan: DaemonPlan? = if needed.contains(.caddyFirewallWatcher),
+                                                case let .homebrew(prefix) = input.caddy?.install.kind
         {
             planCaddyFirewallWatcher(prefix: prefix, temps)
         } else {
             nil
         }
         let steps = node.filter { !$0.isRoot } + caddy.steps + (caddy.trust.map { [$0.step] } ?? [])
-            + node.filter(\.isRoot) + caddyFirewallSteps(needed, input.caddy?.install) + (watcher?.steps ?? [])
+            + node
+            .filter(\.isRoot) + caddyFirewallSteps(needed, input.caddy?.install) + (caddyFirewallPlan?.steps ?? [])
             + (dnsmasqPlan?.steps ?? []) + secretSteps(
                 needed,
                 input.read.secret,
@@ -157,7 +158,7 @@ extension Context {
                 terminal: input.terminal,
             )
         return SetupPlan(
-            steps: sortSteps(steps), rootFileChanges: (watcher?.changes ?? []) + (dnsmasqPlan?.changes ?? []),
+            steps: sortSteps(steps), rootFileChanges: (caddyFirewallPlan?.changes ?? []) + (dnsmasqPlan?.changes ?? []),
             dnsmasqIp: dnsmasqPlan == nil ? nil : dnsmasq?.ip, trustRefusedMarker: caddy.trust?.refusedMarker,
         )
     }

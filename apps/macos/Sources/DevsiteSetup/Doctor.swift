@@ -34,13 +34,13 @@ extension Context {
             write("  \(text)\n")
         }
         func rootLines() {
-            let (paths, watcher) = (dnsmasqPaths, caddyFirewallPaths)
+            let (dnsmasq, caddyFirewall) = (dnsmasqPaths, caddyFirewallPaths)
             line("dnsmasq: \(describe(reading.dns))")
-            let rootFiles = [dnsmasqConf(env), paths.watcher, watcher.watcher]
+            let rootFiles = [dnsmasqConf(env), dnsmasq.watcher, caddyFirewall.watcher]
                 + FirewallRecord.allCases.map { $0.path(env) }
             line("devsite's root files: \(rootFiles.map(pathOrNotWritten).joined(separator: ", "))")
-            line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(paths.plist))")
-            line("devsite's Caddy firewall LaunchDaemon: \(pathOrNotWritten(watcher.plist))")
+            line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(dnsmasq.plist))")
+            line("devsite's Caddy firewall LaunchDaemon: \(pathOrNotWritten(caddyFirewall.plist))")
         }
         write("\n\(paint(.bold, "Setup"))\n")
         line("devsite's files: \(supportDir)")
