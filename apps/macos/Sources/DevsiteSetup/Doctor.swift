@@ -22,25 +22,19 @@ private func pathOrNotWritten(_ path: String) -> String {
     pathOrMissing(path, "not written")
 }
 
-/// Caddy's install with the storage devsite found for it.
-private enum FoundCaddy {
-    case unknown(why: String)
-    case known(KnownInstall, Storage)
-}
-
 extension Context {
     /// As root, `doctor` would check the wrong user: `security verify-cert` reads the trust settings of the user who runs it, and with no `storage` line the storage path comes from root's home. A script that runs `doctor` under sudo gets exit 1, not a gate on the wrong keychain.
     private func refuseRoot() -> Bool {
         refuseRoot("doctor", sudoNote: "it never needs sudo", rerun: "bunx devsite doctor")
     }
 
-    private func printSetup(_ caddy: FoundCaddy, _ dns: DnsmasqProbe) {
+    private func printSetup(_ reading: MachineReading) {
         func line(_ text: String) {
             write("  \(text)\n")
         }
         func dnsmasqLines() {
             let paths = dnsmasqPaths
-            line("dnsmasq: \(describeDnsmasq(dns))")
+            line("dnsmasq: \(describeDnsmasq(reading.dns))")
             let rootFiles = [paths.conf, paths.watcher, paths.firewallAdded].map(pathOrNotWritten)
             line("devsite's root files: \(rootFiles.joined(separator: ", "))")
             line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(paths.plist))")
@@ -50,13 +44,13 @@ extension Context {
         line("devsite's settings: \(settingsFile)")
         line("devsite.app: \(pathOrMissing(appPath, "not installed"))")
         line("devsite node log: \(nodeLog)")
-        if case .missing = secretState() {
+        if case .missing = reading.secret {
             line("Tailscale secret: \(secretItem) (not stored)")
         } else {
             line("Tailscale secret: \(secretItem)")
         }
-        guard case let .known(install, storage) = caddy else {
-            if case let .unknown(why) = caddy {
+        guard case let .known(install, storage) = reading.caddy else {
+            if case let .unknown(why) = reading.caddy {
                 line("Caddy: an install devsite does not know (\(why))")
             }
             dnsmasqLines()
@@ -128,34 +122,21 @@ extension Context {
         }
         write("\(paint(.bold, "devsite doctor"))\n")
 
-        let node = await readNode()
-        var checks = nodeSectionChecks(node)
-
-        let caddy: FoundCaddy = switch findCaddy(settings) {
-        case let .unknown(why):
-            .unknown(why: why)
-        case let .known(install):
-            await .known(install, findStorage(install))
+        let reading = await readMachine(settings, for: .doctor)
+        var checks = reading.checks
+        printSection(reading.nodeSection.heading, reading.nodeSection.checks)
+        printSetup(reading)
+        for section in reading.sections {
+            printSection(section.heading, section.checks)
         }
-        var peers: [PeerState] = []
-        if case .answered = node {
-            peers = await readPeers()
+        if case let .answered(status) = reading.node {
+            let others = otherMachineChecks(status, reading.peers)
+            if !others.isEmpty {
+                printSection("Other machines", others)
+            }
+            checks += others
         }
-        let dns = probeDnsmasq(settings, peers)
-        printSetup(caddy, dns)
-
-        var caddyChecks = await caddySectionChecks(caddy, node, settings)
-        let caddyUp = caddyChecks.contains { $0.id == .caddyAdmin && !$0.isRed }
-        caddyChecks += tailnetHttpsChecks(node, dns.tailscale, caddyUp: caddyUp)
-        printSection("Caddy", caddyChecks)
-        checks += caddyChecks
-
-        checks += printedWhenNotEmpty("Tailscale", tailscaleChecks(dns.tailscale, peers))
-        checks += printedWhenNotEmpty("dnsmasq", dns.checks)
-        if case let .answered(status) = node {
-            checks += printedWhenNotEmpty("Other machines", otherMachineChecks(status, peers))
-        }
-        checks += thisRepoChecks(node)
+        checks += thisRepoChecks(reading.node)
 
         let redCount = checks.count(where: \.isRed)
         write(redCount == 0
@@ -164,38 +145,8 @@ extension Context {
         return redCount == 0 ? 0 : 1
     }
 
-    private func nodeSectionChecks(_ node: NodeAnswer) -> [Check] {
-        var checks = nodeChecks(node)
-        if case let .answered(status) = node {
-            checks += tailnetListenerChecks(status.tailnetListeners ?? [])
-        }
-        printSection("devsite node (\(nodeAddress))", checks)
-        return checks
-    }
-
-    private func caddySectionChecks(_ caddy: FoundCaddy, _ node: NodeAnswer, _ settings: Settings) async -> [Check] {
-        switch caddy {
-        case let .unknown(why):
-            [.red(.caddyKnown, "devsite knows this machine's Caddy install", why, fix: unknownFix())]
-        case let .known(install, storage):
-            await caddyChecks(
-                install, storage,
-                cert: certTarget(node),
-                runManual: settings.caddyRunManual,
-                loadFix: setupPrintsJson(install, settings) ? jsonFix : nil,
-            )
-        }
-    }
-
     private func otherMachineChecks(_ status: Status, _ peers: [PeerState]) -> [Check] {
         let peerPort = status.tailnetListeners?.first.map { portOf($0.address) } ?? nodePort
         return peerChecks(peers, peerPort: peerPort, osFallbackPort: osFallbackPortOf(status, peerPort: peerPort))
-    }
-
-    private func printedWhenNotEmpty(_ title: String, _ checks: [Check]) -> [Check] {
-        if !checks.isEmpty {
-            printSection(title, checks)
-        }
-        return checks
     }
 }

@@ -164,3 +164,14 @@ private let apiPaths: [String: (Int, String)] = [
     #expect(machine.adminRequests.allSatisfy { $0.hasPrefix("GET") })
     #expect(result.status == 0)
 }
+
+@Test func `a JSON config and a stopped Caddy: the fix is a start of your own, not another run of the setup`() throws {
+    let (machine, path) = try jsonMachine()
+    machine.settings(["caddy": ["config": path]])
+    machine.fake("ps", "exit 0")
+    machine.env["DEVSITE_CADDY_ADMIN"] = closedUrl
+    let result = machine.run(["setup", "--dry-run"])
+    #expect(result.stdout.contains(
+        "✗ Caddy's admin API answers — no answer\n      fix: start Caddy the way you run it\n",
+    ))
+}

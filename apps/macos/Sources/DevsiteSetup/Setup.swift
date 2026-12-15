@@ -1,6 +1,5 @@
 // `devsite setup`: runs the checks `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
 import DevsiteMachine
-import DevsiteNodeApi
 import DevsiteSteps
 
 struct SetupOptions {
@@ -84,45 +83,6 @@ extension Context {
         refuseRoot("setup", sudoNote: "it calls sudo itself for the steps that need it", rerun: "bunx devsite init")
     }
 
-    /// The checks `doctor` runs, without this repo's. before: the install read before the plan. readAgain: read the install again, as after the run, which can install and start Caddy; an install that then reads as unknown keeps the one read before.
-    func readChecks(_ settings: Settings, before: PlannedCaddy?, readAgain: Bool) async -> ChecksRead {
-        let node = await readNode()
-        var checks = nodeChecks(node)
-        var caddy = readAgain ? nil : before.map { ($0.install, $0.storage) }
-        if caddy == nil {
-            switch findCaddy(settings) {
-            case let .unknown(why):
-                if readAgain, let before {
-                    caddy = await (before.install, findStorage(before.install))
-                } else {
-                    checks.append(.red(
-                        .caddyKnown,
-                        "devsite knows this machine's Caddy install",
-                        why,
-                        fix: unknownFix(),
-                    ))
-                }
-            case let .known(install):
-                caddy = await (install, findStorage(install))
-            }
-        }
-        if let (install, storage) = caddy {
-            await checks += caddyChecks(
-                install, storage, cert: certTarget(node), runManual: settings.caddyRunManual,
-                loadFix: setupPrintsJson(install, settings) ? jsonFixInSetup : nil,
-            )
-        }
-        var peers: [PeerState] = []
-        var runtime: String?
-        if case let .answered(status) = node {
-            peers = await readPeers()
-            runtime = status.runtime
-        }
-        let dns = probeDnsmasq(settings, peers)
-        checks += tailscaleChecks(dns.tailscale, peers) + dns.checks
-        return ChecksRead(checks: checks, runtime: runtime, dnsmasq: dns.dnsmasq)
-    }
-
     func setup(_ options: SetupOptions) async -> Int32 {
         if refuseRoot() {
             return 1
@@ -137,10 +97,9 @@ extension Context {
         }
     }
 
-    /// Read before the header, so a Caddyfile the setup cannot edit stops it before it prints anything.
-    private func findCaddyToPlan(_ settings: Settings) async throws -> PlannedCaddy? {
-        guard case let .known(install) = findCaddy(settings) else { return nil }
-        let storage = await findStorage(install)
+    /// Planned before the header, so a Caddyfile the setup cannot edit stops it before it prints anything.
+    private func planFoundCaddy(_ found: FoundCaddy, _ settings: Settings) async throws -> PlannedCaddy? {
+        guard case let .known(install, storage) = found else { return nil }
         return try await PlannedCaddy(install: install, storage: storage, plan: planCaddy(install, storage, settings))
     }
 
@@ -150,12 +109,13 @@ extension Context {
         let peer = try await peerToSaveLater(options)
         removeDeadRunsTempFiles()
         let settings = try readSettings().get()
-        let caddy = try await findCaddyToPlan(settings)
+        let found = await findCaddyAndStorage(settings)
+        let caddy = try await planFoundCaddy(found, settings)
         let caImport = try planImport(piped.caRoot, caddy, settings)
         let terminal = askTerminal(stdinPiped: options.pipedFlag != nil)
         defer { closeAskTerminal(terminal) }
         write("\(paint(.bold, "devsite setup"))\n")
-        let read = await readChecks(settings, before: caddy, readAgain: false)
+        let read = await readMachine(settings, found, for: .setup)
         printSection("Checks", read.checks)
         let input = PlanInput(
             read: read, caddy: caddy, settings: settings, piped: piped, caImport: caImport, terminal: terminal,
@@ -167,7 +127,7 @@ extension Context {
         let jsonHelp = try caddy.map { $0.plan.printsJson && (!$0.plan.changes.isEmpty || routeMissing) } == true
             ? adaptedJson() : ""
         if options.dryRun {
-            try printDryRun(plan.steps, caddy, changes, temps)
+            try printDryRun(plan.steps, changes, input, temps)
             write(jsonHelp)
             return true
         }
@@ -193,7 +153,10 @@ extension Context {
         _ steps: [Step], _ changes: [FileChange], _ input: PlanInput, pipedFlag: String?, _ temps: TempFiles,
     ) throws -> Bool {
         guard !steps.isEmpty else {
-            write("\n\(paint(.green, "Nothing to do: the setup changed nothing."))\n")
+            let red = input.read.checks.count(where: \.isRed)
+            write(red == 0
+                ? "\n\(paint(.green, "Nothing to do: the setup changed nothing."))\n"
+                : "\nThe setup changed nothing: \(noStepNote(red))\n")
             return false
         }
         printSteps("Plan", steps)
@@ -224,11 +187,12 @@ extension Context {
     }
 
     /// changes: Caddy's files and devsite's dnsmasq files.
-    private func printDryRun(_ steps: [Step], _ caddy: PlannedCaddy?, _ changes: [FileChange],
-                             _ temps: TempFiles) throws
-    {
+    private func printDryRun(
+        _ steps: [Step], _ changes: [FileChange], _ input: PlanInput, _ temps: TempFiles,
+    ) throws {
         if steps.isEmpty {
-            write("\n--dry-run: nothing to do.\n")
+            let red = input.read.checks.count(where: \.isRed)
+            write("\n--dry-run: \(red == 0 ? "nothing to do." : noStepNote(red))\n")
         } else {
             printSteps("Plan", steps)
         }
@@ -237,7 +201,7 @@ extension Context {
             try printDiff(changes, temps)
             return
         }
-        guard let caddy else { return }
+        guard let caddy = input.caddy else { return }
         if let caddyfile = caddy.plan.caddyfile {
             write("\n--dry-run: \(caddyfile) and devsite.d are already up to date; nothing to write.\n")
         } else {
@@ -305,7 +269,12 @@ extension Context {
     private func printChecksAfter(
         _ steps: [Step], _ settings: Settings, before: PlannedCaddy?, phoneSteps: KnownInstall?,
     ) async -> Bool {
-        let after = await readChecks(settings, before: before, readAgain: true).checks
+        var found = await findCaddyAndStorage(settings)
+        // The run can install and start Caddy; an install that then reads as unknown keeps the one read before.
+        if case .unknown = found, let before {
+            found = await .known(before.install, findStorage(before.install))
+        }
+        let after = await readMachine(settings, found, for: .setup).checks
         func step(for check: Check, where matches: (Step) -> Bool) -> Int? {
             check.hasStep ? steps.firstIndex { matches($0) && $0.fixes.contains(check.id) } : nil
         }
@@ -333,9 +302,23 @@ extension Context {
             await printPhoneSteps(findStorage(install))
         }
         let waits = steps.contains { $0.handedLine != nil && !$0.fixes.isEmpty }
-        if !waits, !checksAfter.contains(where: \.isRed) {
-            write("\nFrom now on, run `bun dev` in any project; it needs no sudo.\n")
+        let red = checksAfter.filter(\.isRed)
+        if waits {
+            return red.contains { handedStep($0) != nil }
         }
-        return checksAfter.contains { $0.isRed && handedStep($0) != nil }
+        if red.isEmpty {
+            write("\nFrom now on, run `bun dev` in any project; it needs no sudo.\n")
+        } else if !red.contains(where: { step(for: $0) { _ in true } != nil }) {
+            // A red check can follow from one whose step failed or was skipped, so the note waits until no red check has a step.
+            write("\nThe steps are done, but \(noStepNote(red.count))\n")
+        }
+        return false
     }
+}
+
+/// What the setup says of the checks that stay red with no step of its own for them.
+private func noStepNote(_ red: Int) -> String {
+    red == 1
+        ? "no step fixes the red check above. Follow the fix shown under it."
+        : "no step fixes the \(red) red checks above. Follow the fix shown under each."
 }

@@ -16,16 +16,9 @@ struct PlannedCaddy {
     let plan: CaddyPlan
 }
 
-/// The checks `doctor` runs, the program the node runs on, for the firewall step, and devsite's dnsmasq, for its step.
-struct ChecksRead {
-    let checks: [Check]
-    let runtime: String?
-    let dnsmasq: Dnsmasq?
-}
-
 /// What the plan is made from. terminal: where a manual step asks.
 struct PlanInput {
-    let read: ChecksRead
+    let read: MachineReading
     let caddy: PlannedCaddy?
     let settings: Settings
     let piped: Piped
@@ -110,13 +103,10 @@ extension Context {
         return needed
     }
 
-    /// A start would run Homebrew's Caddyfile, so a Caddy with no Caddyfile gets none; one the setup prints the JSON for gets no load either. `--ca -` restarts a running Caddy after an import, and again on a rerun while Caddy still serves another root. A start handed to the user leaves Caddy down, so the trust waits for the next run.
+    /// A Caddy the setup prints the JSON for gets no load. `--ca -` restarts a running Caddy after an import, and again on a rerun while Caddy still serves another root. A start handed to the user leaves Caddy down, so the trust waits for the next run.
     private func caddyPart(
         _ caddy: PlannedCaddy, _ input: PlanInput, _ needed: inout Set<CheckId>, _ temps: TempFiles,
     ) async -> (steps: [Step], trust: TrustStep?) {
-        if caddy.install.config.caddyfilePath == nil {
-            needed.remove(.caddyAdmin)
-        }
         if caddy.plan.printsJson {
             needed.subtract(.caddyLoad)
         }
@@ -147,13 +137,18 @@ extension Context {
         if let found = input.caddy {
             caddy = await caddyPart(found, input, &needed, temps)
         }
-        let dnsmasq = input.read.dnsmasq
+        let dnsmasq = input.read.dns.dnsmasq
         let dnsmasqPlan = needed.contains(anyOf: .dnsmasqRun) ? dnsmasq.map { planDnsmasq($0, temps) } : nil
-        let node = nodeSteps(needed, runtime: input.read.runtime)
+        let node = nodeSteps(needed, runtime: input.read.nodeRuntime)
         let watcher = caddyFirewallWatcherSteps(needed, input.caddy?.install, temps)
         let steps = node.filter { !$0.isRoot } + caddy.steps + (caddy.trust.map { [$0.step] } ?? [])
             + node.filter(\.isRoot) + caddyFirewallSteps(needed, input.caddy?.install) + watcher.steps
-            + (dnsmasqPlan?.steps ?? []) + secretSteps(needed, piped: input.piped.secret, terminal: input.terminal)
+            + (dnsmasqPlan?.steps ?? []) + secretSteps(
+                needed,
+                input.read.secret,
+                piped: input.piped.secret,
+                terminal: input.terminal,
+            )
         return SetupPlan(
             steps: sortSteps(steps), rootFileChanges: watcher.changes + (dnsmasqPlan?.changes ?? []),
             dnsmasqIp: dnsmasqPlan == nil ? nil : dnsmasq?.ip, trustRefusedMarker: caddy.trust?.refusedMarker,

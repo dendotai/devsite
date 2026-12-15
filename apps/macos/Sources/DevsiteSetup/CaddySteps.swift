@@ -215,16 +215,16 @@ extension Context {
         if manual {
             return Step(
                 text: "start Caddy yourself, so it reads devsite's files", details: [handedDetail("start")],
-                fixes: [.caddyAdmin], action: .handed("make Caddy's admin API answer on \(adminBase)"),
+                fixes: .caddyStart, action: .handed("make Caddy's admin API answer on \(adminBase)"),
             )
         }
         if install.user == .root {
-            return Step(text: "start Caddy as root", fixes: [.caddyAdmin], action: .root([
+            return Step(text: "start Caddy as root", fixes: .caddyStart, action: .root([
                 RootCommand(["brew", "services", "start", "caddy"]), waitForAdminCommand(),
             ]))
         }
         let log = install.log ?? "Caddy's log"
-        return Step(text: "start Caddy as you", fixes: [.caddyAdmin], action: .run {
+        return Step(text: "start Caddy as you", fixes: .caddyStart, action: .run {
             try runOrFail("brew", ["services", "start", "caddy"])
             guard await waitForCaddyAdmin() else {
                 // `brew services start` does nothing for a service launchd still has loaded after Caddy crashed.

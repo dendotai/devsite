@@ -139,8 +139,8 @@ extension Context {
         return found.out.contains("\"icmt\"<blob>=\"\(secretComment)\"") ? .devsiteApp : .anyProgram
     }
 
-    private func secretCheck() -> Check {
-        switch secretState() {
+    private func secretCheck(_ state: SecretState) -> Check {
+        switch state {
         case .devsiteApp:
             .green(.tailscaleSecret, secretLabel)
         case .anyProgram:
@@ -206,7 +206,7 @@ extension Context {
     }
 
     /// A machine with no Tailscale gets none: devsite runs no dnsmasq there. peers: the other machines' nodes, as this machine's node reaches them.
-    func tailscaleChecks(_ tailscale: TailscaleIp, _ peers: [PeerState]) -> [Check] {
+    func tailscaleChecks(_ tailscale: TailscaleIp, _ secretState: SecretState, _ peers: [PeerState]) -> [Check] {
         let upLabel = "Tailscale is up"
         switch tailscale {
         case .absent:
@@ -215,16 +215,11 @@ extension Context {
             return [.red(.tailscaleUp, upLabel, why, fix: fix), .skipped(.splitDnsRoute, splitDnsLabel, why)]
         case let .ip(ip):
             let split = readSplitDns(ip)
-            let secret = secretCheck()
-            let held = if case .green = secret.state {
-                true
-            } else {
-                false
-            }
+            let secret = secretCheck(secretState)
             return [
                 .green(.tailscaleUp, "\(upLabel), with IP \(ip)"),
                 secret,
-                splitDnsCheck(ip, split, peers, secretHeld: held),
+                splitDnsCheck(ip, split, peers, secretHeld: secret.isGreen),
             ]
         }
     }

@@ -19,6 +19,8 @@ extension CheckId {
 extension Set<CheckId> {
     /// What a load of devsite's config into Caddy changes.
     static let caddyLoad: Set = [.caddyRoute, .caddyGuard, .caddyShadow, .caddyChain]
+    /// What a start of Caddy changes: it reads the config a load would bring.
+    static let caddyStart: Set = caddyLoad.union([.caddyAdmin])
 }
 
 // MARK: - Caddy's route
@@ -207,7 +209,7 @@ extension Context {
         return checks
     }
 
-    /// Who starts a Caddy whose admin API is down: the setup, for a Homebrew Caddy that does not run; the user, for a Caddy that runs (its admin API sits elsewhere or is off), one of a kind devsite does not know, or one the caddy.run setting hands over.
+    /// Who starts a Caddy whose admin API is down: the setup, for a Homebrew Caddy that does not run and has a Caddyfile; the user, for a Caddy that runs (its admin API sits elsewhere or is off), one of a kind devsite does not know, or one the caddy.run setting hands over.
     private func adminDown(_ install: KnownInstall, why: String, runManual: Bool) -> Check {
         let label = adminLabel
         if let running = install.running {
@@ -218,12 +220,10 @@ extension Context {
                 fix: "make Caddy's admin API listen on \(adminBase): the admin option in \(config)",
             )
         }
-        guard case .homebrew = install.kind else { return .red(
-            .caddyAdmin,
-            label,
-            why,
-            fix: "start Caddy the way you run it",
-        ) }
+        // A start runs Homebrew's Caddyfile, so a Caddy with another config is the user's to start.
+        guard case .homebrew = install.kind, install.config.caddyfilePath != nil else {
+            return .red(.caddyAdmin, label, why, fix: "start Caddy the way you run it")
+        }
         let fix = runManual
             ? """
             start Caddy the way you run it, with its admin API on \(adminBase); \(manualNote("caddy.run")), \

@@ -15,7 +15,7 @@ extension Context {
     func openedFromFinder() async -> Int32 {
         let red = switch readSettings() {
         case let .success(settings):
-            await readChecks(settings, before: nil, readAgain: false).checks.contains(where: \.isRed)
+            await readMachine(settings, for: .setup).checks.contains(where: \.isRed)
         case .failure:
             true
         }

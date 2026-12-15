@@ -9,7 +9,9 @@ extension CheckId {
 
 extension Context {
     /// None with no Tailscale. Skipped while Tailscale is down, the node or Caddy's admin API does not answer (their own checks are red), or no project runs, since Caddy signs a certificate only for a name the node knows.
-    func tailnetHttpsChecks(_ node: NodeAnswer, _ tailscale: TailscaleIp, caddyUp: Bool) -> [Check] {
+    func tailnetHttpsChecks(_ node: NodeAnswer, _ tailscale: TailscaleIp, caddyUp: Bool, for printer: ChecksPrinter)
+        -> [Check]
+    {
         guard case let .answered(status) = node else {
             let skipped = Check.skipped(.tailnetHttps, anyProjectLabel, "the devsite node does not answer")
             return tailscale.isAbsent ? [] : [skipped]
@@ -25,11 +27,11 @@ extension Context {
         case let .ip(ip):
             guard let running else { return [.skipped(.tailnetHttps, label, "no project runs on this machine")] }
             guard caddyUp else { return [.skipped(.tailnetHttps, label, "Caddy's admin API does not answer")] }
-            return [tailnetHttpsCheck(label, host: "\(running).internal", ip: ip)]
+            return [tailnetHttpsCheck(label, host: "\(running).internal", ip: ip, for: printer)]
         }
     }
 
-    private func tailnetHttpsCheck(_ label: String, host: String, ip: String) -> Check {
+    private func tailnetHttpsCheck(_ label: String, host: String, ip: String, for printer: ChecksPrinter) -> Check {
         let url = "https://\(host)/"
         let resolve = "\(host):443:\(ip)"
         let seconds = formatSeconds(requestSeconds)
@@ -48,9 +50,10 @@ extension Context {
         case 35: "the connection to \(ip):443 closed during the TLS handshake"
         default: "no HTTP answer from \(ip):443 (curl exit \(result.status))"
         }
+        let shows = "`curl -vk --resolve \(resolve) \(url)` shows where the request stops"
         return .red(
             .tailnetHttps, label, why,
-            fix: "\(initFix); if this stays red, `curl -vk --resolve \(resolve) \(url)` shows where the request stops",
+            fix: printer == .setup ? shows : "\(initFix); if this stays red, \(shows)",
         )
     }
 }

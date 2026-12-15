@@ -95,6 +95,8 @@ import Testing
     #expect(result.calls.contains { $0.hasPrefix("security add-trusted-cert") })
     #expect(afterRun(result).contains("✓ Caddy is installed — Homebrew at \(machine.prefix)"))
     #expect(afterRun(result).contains("✓ Caddy's admin API answers"))
+    // The start reads the config, so a certificate check that stays red names that step, not another run of the setup.
+    #expect(afterRun(result).contains("fix: read the output of the step \"start Caddy as you\" above"))
     #expect(result.calls.filter { $0.hasPrefix("brew") && !$0.hasPrefix("brew services info") } == [
         "brew install caddy", "brew services start caddy",
     ])
@@ -153,7 +155,7 @@ import Testing
     let result = machine.run(["setup"])
     #expect(result.stdout.contains("✗ no route before devsite's takes its names"))
     #expect(result.stdout.contains("fix: delete that route from Caddy's config"))
-    #expect(result.stdout.contains("Nothing to do: the setup changed nothing."))
+    #expect(result.stdout.contains("The setup changed nothing: no step fixes the red check above."))
     #expect(result.status == 0)
 }
 

@@ -106,12 +106,12 @@ extension Context {
     }
 
     /// piped: the secret from `--tailscale-secret -`, stored before the root steps and reported after them, since the node takes the route only once dnsmasq answers. With none, a manual step asks for it at a prompt that shows nothing typed. terminal: where that prompt reads.
-    func secretSteps(_ needed: Set<CheckId>, piped: String?, terminal: Int32?) -> [Step] {
+    func secretSteps(_ needed: Set<CheckId>, _ state: SecretState, piped: String?, terminal: Int32?) -> [Step] {
         if let piped {
             return [Step(text: secretStep, fixes: [.tailscaleSecret], action: .run { try storeOrFail(piped) })]
         }
         guard needed.contains(.tailscaleSecret) else { return [] }
-        if case .missing = secretState() {
+        if case .missing = state {
             let ask = Step(
                 text: secretStep,
                 details: [

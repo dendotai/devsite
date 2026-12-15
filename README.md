@@ -114,14 +114,14 @@ Each additional project needs only steps 1 to 3. Because no project declares a p
 
 `bunx devsite init` installs devsite.app from the newest GitHub release when it is missing or older, and never replaces a newer devsite node with an older one. It checks that devsite's Team ID signed the download. Then it runs the app's `devsite setup` in the same terminal, with `init`'s flags, in this order:
 
-- **Checks.** It runs every check `doctor` runs and prints each one green (`✓`), red (`✗`), or skipped (`–`).
+- **Checks.** It runs every check of this machine that `doctor` runs (the checks of your other machines and of the repo stay in `doctor`) and prints each one green (`✓`), red (`✗`), or skipped (`–`).
 - **Plan.** For the red checks it can fix, it prints a numbered plan and the diff of each file it would change, except the files devsite writes whole (Caddy's route to the devsite node and the dnsmasq files), which show as one line; `--dry-run` prints their diff too. A step that needs root is tagged `[sudo]`; a step only you can do is tagged `[manual]`.
 - **One prompt.** `Apply these changes? [Y/n]`. `--dry-run` stops before this prompt and writes nothing.
 - **One `sudo` password.** Every root step runs in one `sudo` call, right after your `y`, so you type your password at most once per run. A root step that fails leaves the root steps after it to run. Your password goes only to `sudo`, never through devsite.
 - **Manual steps.** Each says what to do and waits for your input. A skipped step leaves `doctor` red; `init` still finishes.
 - **Checks after this run.** The same checks again, with the fix for each one still red.
 
-On a set-up machine the setup prints the checks, then `Nothing to do: the setup changed nothing.` It leaves Caddy and the node alone, so your running dev servers keep their routes. It registers the devsite node as devsite.app's login item when the node does not answer, runs an older devsite, or does not run from the signed app.
+On a set-up machine the setup prints the checks, then `Nothing to do: the setup changed nothing.` When a check is red and no step fixes it, the setup says so, and the fix shown under that check is yours to do. It leaves Caddy and the node alone, so your running dev servers keep their routes. It registers the devsite node as devsite.app's login item when the node does not answer, runs an older devsite, or does not run from the signed app.
 
 Opening devsite.app from Finder runs the same checks. When every check is green, it only registers the devsite node; when one is red, it opens a Terminal window that runs the app's `devsite setup`. A setup over SSH hands the trust of Caddy's local CA to this step, because macOS changes certificate trust only for someone at the machine's screen: its Next steps say `Open devsite.app at this machine's screen`.
 

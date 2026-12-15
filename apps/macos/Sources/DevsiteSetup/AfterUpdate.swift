@@ -22,7 +22,7 @@ extension Context {
         // The setup plans a step only for a red check that has one; a settings file it cannot read is one step too, where the setup says why.
         let steps: [CheckId] = switch readSettings() {
         case let .success(settings):
-            await readChecks(settings, before: nil, readAgain: false).checks
+            await readMachine(settings, for: .setup).checks
                 .filter { $0.isRed && $0.hasStep }.map(\.id)
         case .failure:
             [.settingsFile]
