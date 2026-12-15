@@ -19,7 +19,7 @@ private let adminSession = {
     return URLSession(configuration: config)
 }()
 
-/// A machine that sleeps or left the tailnet drops the packets, so a relay whose TLS handshake does not end in this time gives up. The answer has no limit: a dev server can take long to build a page. The connect, TLS, and the first SETTINGS frame take 3 round trips, about 0.6 s when Tailscale carries the path through a relay server, and a lost SYN adds 1 s (#271).
+/// A machine that sleeps or left the tailnet drops the packets, so a relay whose TLS handshake does not end in this time gives up. The answer has no limit, as a dev server can take long to build a page, while that machine answers (SilenceWatch). The connect, TLS, and the first SETTINGS frame take 3 round trips, about 0.6 s when Tailscale carries the path through a relay server, and a lost SYN adds 1 s (#271).
 private let connectMilliseconds: Int64 = 2500
 
 /// noRoot: the node cannot read this machine's CA root. root: another CA root signed the certificate. tls: the handshake failed for another reason (a name the certificate does not hold, an alert from that Caddy). unreachable: no answer. gone: that machine closed its heartbeat connection while the request waited.
@@ -71,11 +71,13 @@ private let http2Stream = {
 /// The HTTP/2 connection a page's requests for one name share (#269), so a page's burst costs one TLS handshake, not one for each request. A request past that Caddy's stream limit waits in NIOHTTP2 for a free stream.
 private final class Link: @unchecked Sendable {
     let ip: String
+    let watch: SilenceWatch
     /// Set once, under the lock of `links`, before any other thread reads it.
     var connecting: Task<Result<(channel: Channel, streams: NIOHTTP2Handler.StreamMultiplexer), RelayFailure>, Never>!
 
-    init(ip: String) {
+    init(ip: String, watch: SilenceWatch) {
         self.ip = ip
+        self.watch = watch
     }
 }
 
@@ -121,6 +123,11 @@ final class Relay: Sendable {
         env["DEVSITE_PEER_CADDY_PORT"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil } ?? 443
     }
 
+    /// DEVSITE_RELAY_SILENCE_MS shortens it in tests.
+    private var silence: TimeAmount {
+        .milliseconds(env["DEVSITE_RELAY_SILENCE_MS"].flatMap(Int64.init) ?? relaySilenceMilliseconds)
+    }
+
     private func readRoot() async -> Data? {
         if let kept = root.withLockedValue({ $0 }) {
             return kept
@@ -147,7 +154,7 @@ final class Relay: Sendable {
             if let link = links[key] {
                 return link
             }
-            let link = Link(ip: peer.ip)
+            let link = Link(ip: peer.ip, watch: SilenceWatch(silence: silence))
             link.connecting = Task { await self.connectHttp2(to: peer, host: host, link: link, key: key) }
             links[key] = link
             return link
@@ -159,7 +166,8 @@ final class Relay: Sendable {
         case let .success((_, multiplexer)):
             do {
                 let stream = try await multiplexer.createStreamChannel { stream in
-                    stream.eventLoop.makeCompletedFuture {
+                    link.watch.opened(stream)
+                    return stream.eventLoop.makeCompletedFuture {
                         try stream.pipeline.syncOperations
                             .addHandler(HTTP2FramePayloadToHTTP1ClientCodec(httpProtocol: .https))
                     }
@@ -183,6 +191,7 @@ final class Relay: Sendable {
         let made = NIOLockedValueBox<(NIOHTTP2Handler.StreamMultiplexer, EventLoopPromise<Void>)?>(nil)
         let opened = await connect(to: peer, host: host, http2: true) { channel in
             channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHandler(link.watch)
                 let streams = try channel.pipeline.syncOperations.configureHTTP2Pipeline(
                     mode: .client, connectionConfiguration: http2Connection, streamConfiguration: http2Stream,
                 ) { $0.eventLoop.makeSucceededVoidFuture() }
@@ -246,6 +255,7 @@ final class Relay: Sendable {
             // A failed handshake ends the connect at once, where Network.framework would wait for a better network.
             .channelOption(NIOTSChannelOptions.waitForActivity, value: false)
             .tlsOptions(tls)
+            .tcpOptions(http2 ? NWProtocolTCP.Options() : keptAliveTcp())
             .channelInitializer(initializer)
             .connect(to: address)
         do {

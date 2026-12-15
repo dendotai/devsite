@@ -413,6 +413,68 @@ test("the other machine's Caddy accepts the connection and then says nothing: th
   expect(res.body).toContain("its Caddy does not answer at [::1]:");
 }, 30_000);
 
+// The network between the relay and the other machine's Caddy: lose() drops everything from then on and closes nothing, as when a machine crashes or loses its network.
+async function network(port: number, to: number) {
+  let lost = false;
+  const pass = (from: Socket, into: Socket) => {
+    sockets.add(from);
+    from.on("data", (d) => {
+      if (!lost) into.write(d);
+    });
+    from.on("close", () => {
+      if (!lost) into.destroy();
+    });
+    from.on("error", () => {});
+  };
+  const s = createTcpServer((near) => {
+    const far = connect({ host: "::1", port: to });
+    pass(near, far);
+    pass(far, near);
+  });
+  await new Promise<void>((r) => s.listen(port, "::1", r));
+  return {
+    lose: () => {
+      lost = true;
+    },
+    close: () => s.close(),
+  };
+}
+
+test("the other machine crashes or loses its network: a relayed request that waits on it ends with the page that names it, and the next request reaches it once it is back @devsite-node", async () => {
+  const [linePort, caddyPort] = [await freePort(), await freePort()];
+  const { here, there } = await twoMachines({
+    hereEnv: {
+      DEVSITE_PEER_CADDY_PORT: String(linePort),
+      DEVSITE_CADDY_ADMIN: await adminWithRoot(cas.shared.root),
+      DEVSITE_RELAY_SILENCE_MS: "300",
+    },
+  });
+  await otherCaddy(caddyPort, cas.shared, there);
+  const line = await network(linePort, caddyPort);
+  const slow = createServer((req, res) => {
+    setTimeout(() => res.end("built"), req.url === "/slow" ? 1500 : 0);
+  });
+  servers.push(slow);
+  await new Promise<void>((r) => slow.listen(0, "127.0.0.1", r));
+  await register(there, "web", { port: (slow.address() as AddressInfo).port });
+  // A build longer than the silence limit: the machine still answers the PING.
+  expect((await viaNode(here, "web.internal", "/slow")).body).toBe("built");
+  const page = viaNode(here, "web.internal", "/slow");
+  await Bun.sleep(200);
+  line.lose();
+  const start = Date.now();
+  const res = await page;
+  expect(Date.now() - start).toBeLessThan(1300);
+  expect(res.status).toBe(502);
+  expect(res.body).toContain(
+    "web.internal runs on Mac mini, and its Caddy does not answer at [::1]:",
+  );
+  line.close();
+  const back = await network(linePort, caddyPort);
+  expect((await viaNode(here, "web.internal")).body).toBe("built");
+  back.close();
+}, 20_000);
+
 test("the other machine closes its heartbeat connection, as before it sleeps: a relayed request that waits on it ends at once with the page that names it @devsite-node", async () => {
   const { here, there, peerPort } = await relayMachines();
   // A dev server that never answers.
