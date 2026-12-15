@@ -1,4 +1,5 @@
 // The setup's steps for the devsite node (ADR 0005, ADR 0007): devsite.app registers the node as its own login item, the macOS firewall lets other machines reach it, and the node as devsite 2.0 installed it goes.
+import DevsiteMachine
 import Foundation
 
 /// devsite 2.0 ran a copy of the CLI in Application Support, started by this LaunchAgent.
@@ -15,9 +16,8 @@ extension Context {
         "\(supportDir)/node"
     }
 
-    /// DEVSITE_NODE_WAIT_MS shortens the wait in tests.
     private var nodeWait: Double {
-        env["DEVSITE_NODE_WAIT_MS"].flatMap(Double.init).map { $0 / 1000 } ?? nodeWaitSeconds
+        env.devsite.nodeWait ?? nodeWaitSeconds
     }
 
     /// Polls the node until it answers or stops answering, as `answering` asks, or the wait ends; the last answer.
@@ -34,12 +34,12 @@ extension Context {
 
     /// macOS refuses SMAppService's register from a program a shell started, so the app's launcher runs through `open`; -W waits until it exits.
     private func launchApp(_ args: [String]) {
-        _ = exec("open", ["-W", "-a", appPath, "--args"] + args)
+        _ = exec("open", ["-W", "-a", appPath, "--args"] + args, seconds: TimeLimit.slow)
     }
 
     /// launchctl and the app's launcher stop a node by SIGTERM, which closes it and tells each follower it is going, so a follower starts a takeover (ADR 0005). A node that still answers after both is no node devsite started. Then devsite 2.0's LaunchAgent goes. rerun: the command the user runs again once they stop that node.
     func stopNode(rerun: String) async throws {
-        _ = exec("launchctl", ["bootout", "gui/\(userId)/\(launchAgentLabel)"])
+        _ = exec("launchctl", ["bootout", "gui/\(userId)/\(launchAgentLabel)"], seconds: TimeLimit.slow)
         if exists(appPath) {
             launchApp(["unregister"])
         }

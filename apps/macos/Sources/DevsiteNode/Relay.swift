@@ -1,4 +1,5 @@
 // The relay (#109): a request for a name live on another machine goes over HTTPS to that machine's Caddy, never to its dev server, which stays on 127.0.0.1 behind the LAN guard (ADR 0002). Every machine serves from one CA root (#104), so this machine's root checks the other machine's certificate. Network.framework makes the TLS connection (ADR 0006).
+import DevsiteMachine
 import Foundation
 import Network
 import NIOConcurrencyHelpers
@@ -8,7 +9,7 @@ import NIOTransportServices
 import Security
 
 /// The receiving node serves a request with this header from its own projects only, so two nodes never pass one request back and forth.
-public let relayedHeader = "devsite-relayed"
+package let relayedHeader = "devsite-relayed"
 
 /// This machine's own Caddy answers in 3–12 ms; the limit only ends the wait on a hung Caddy.
 private let adminSeconds = 2.0
@@ -119,22 +120,20 @@ final class Relay: Sendable {
         self.env = env
     }
 
-    /// Every machine's Caddy listens on 443; DEVSITE_PEER_CADDY_PORT gives the test's stand-in Caddy its port.
+    /// Every machine's Caddy listens on 443.
     var caddyPort: Int {
-        env["DEVSITE_PEER_CADDY_PORT"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil } ?? 443
+        env.devsite.peerCaddyPort ?? 443
     }
 
-    /// DEVSITE_RELAY_SILENCE_MS shortens it in tests.
     private var silence: TimeAmount {
-        .milliseconds(env["DEVSITE_RELAY_SILENCE_MS"].flatMap(Int64.init) ?? relaySilenceMilliseconds)
+        .milliseconds(env.devsite.relaySilence.map { Int64(($0 * 1000).rounded()) } ?? relaySilenceMilliseconds)
     }
 
     private func readRoot() async -> Data? {
         if let kept = root.withLockedValue({ $0 }) {
             return kept
         }
-        // DEVSITE_CADDY_ADMIN points at a mock of the admin API in tests.
-        let admin = env["DEVSITE_CADDY_ADMIN"] ?? "http://localhost:2019"
+        let admin = caddyAdminUrl(env)
         guard let url = URL(string: "\(admin)/pki/ca/local") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: adminSeconds)
         // Caddy's admin API answers 403 to a request with an empty origin.

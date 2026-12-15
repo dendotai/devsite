@@ -1,4 +1,5 @@
 // devsite's part of a Caddy JSON config, for a Caddy with no Caddyfile: the route to the node and its error route (the "node not running" page and the pass to the main machine) first in each server that listens on 443, the TLS policy, and the on-demand ask. Each carries an `@id` tag, so a rerun replaces devsite's own objects by tag and never touches an object of the user's (#86).
+import DevsiteMachine
 import Foundation
 
 /// What `caddy adapt` makes of devsite's route and the ask, untagged.

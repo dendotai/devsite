@@ -1,4 +1,5 @@
 // `devsite setup`: runs the checks `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
+import DevsiteMachine
 
 struct SetupOptions {
     var dryRun = false
@@ -64,7 +65,7 @@ struct SetupOptions {
 }
 
 /// Prints to the process's stdout and stderr; 1 when the setup stopped or a step failed.
-public func setupCommand(args: [String], env: [String: String], cwd: String) async -> Int32 {
+package func setupCommand(args: [String], env: [String: String], cwd: String) async -> Int32 {
     let context = Context(env: env, cwd: cwd)
     switch SetupOptions.parse(args) {
     case let .success(options):
@@ -141,7 +142,7 @@ extension Context {
         let piped = try readPiped(options)
         let peer = try await peerToSaveLater(options)
         removeDeadRunsTempFiles()
-        let settings = try readSettings(self).get()
+        let settings = try readSettings().get()
         let caddy = try await findCaddyToPlan(settings)
         let caImport = try planImport(piped.caRoot, caddy, settings)
         let terminal = askTerminal(stdinPiped: options.pipedFlag != nil)

@@ -1,4 +1,5 @@
 // `devsite uninstall`'s part for the user's Caddy config: the diff and the steps that delete devsite's part of it (CaddyRemoval.swift), asked about after devsite's own files.
+import DevsiteMachine
 import Foundation
 
 /// The user's config file as it is and without devsite's part. details: the objects a JSON file loses, for the plan. firstBackup: Caddyfile.pre-devsite, when the setup saved one.
@@ -13,7 +14,7 @@ extension Context {
     /// Planned before devsite's own files go, because the settings that say where Caddy's config is go with them.
     func planCaddyRemoval(_ temps: TempFiles) async -> CaddyRemovalPlan {
         let settings: Settings
-        switch readSettings(self) {
+        switch readSettings() {
         case let .success(read): settings = read
         case let .failure(error): return .unreadable(error.message)
         }

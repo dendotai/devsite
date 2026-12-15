@@ -1,5 +1,5 @@
 // The marker the node writes before the updater installs (ADR 0008), which its start after the update reads.
-@testable import DevsiteNode
+import DevsiteMachine
 import Foundation
 import Testing
 

@@ -1,4 +1,5 @@
 // The storage Caddy already uses, so devsite never moves Caddy to a new CA the user's devices do not trust: the user's own `storage` line, else the running Caddy's data dir, else the data dir Caddy starts with.
+import DevsiteMachine
 import Foundation
 
 /// root is nil when devsite cannot read the storage: a kind other than file_system, or a running Caddy whose environment ps does not show (one of another user). fromConfig is true when the config names the storage, so the setup writes no pin.
@@ -11,9 +12,8 @@ struct Storage {
 private let adminSeconds = 2.0
 
 extension Context {
-    /// DEVSITE_CADDY_ADMIN points the admin API at a test's stand-in.
     var adminBase: String {
-        env["DEVSITE_CADDY_ADMIN"] ?? "http://localhost:2019"
+        caddyAdminUrl(env)
     }
 
     /// Caddy's admin API answers 403 to a request whose Origin header it does not expect; the pinned header passes its origin check.
@@ -60,7 +60,7 @@ extension Context {
 
     /// Caddy's AppDataDir (storage.go): $XDG_DATA_HOME/caddy, else $HOME/Library/Application Support/Caddy on macOS. ps shows the environment only of the user's own processes.
     private func runningDataDir(_ pid: Int) -> String? {
-        let environment = exec("ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)])
+        let environment = exec("ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], seconds: TimeLimit.read)
         guard environment.status == 0 else { return nil }
         if let xdg = environment.out.firstMatch(of: /(?:^|\s)XDG_DATA_HOME=(\S+)/) {
             return "\(xdg.1)/caddy"

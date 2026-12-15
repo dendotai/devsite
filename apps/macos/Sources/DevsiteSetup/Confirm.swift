@@ -1,4 +1,5 @@
 // The y/n question the setup asks before it changes anything, on the terminal, as the yeah-no package asks it: one key answers, Enter takes the default, and Ctrl-C ends the process as it always does.
+import DevsiteMachine
 import Foundation
 
 /// The letters the Y and N keys type on the macOS layouts in yeah-no's table (src/tables.generated.ts, from Unicode CLDR release-43, which does not change), so the keys answer on every layout there: `н` and `т` on Russian.
@@ -123,10 +124,10 @@ func readHidden(_ question: String, terminal: Int32) -> String? {
 }
 
 extension Context {
-    /// The terminal the setup asks on: stdin, or, when stdin was a pipe a flag read (`--ca -`), the process's controlling terminal. DEVSITE_TTY names a test's terminal. nil when there is none.
+    /// The terminal the setup asks on: stdin, or, when stdin was a pipe a flag read (`--ca -`), the process's controlling terminal. nil when there is none.
     func askTerminal(stdinPiped: Bool) -> Int32? {
         guard stdinPiped else { return stdinIsTerminal() ? STDIN_FILENO : nil }
-        let path = env["DEVSITE_TTY"].flatMap { $0.isEmpty ? nil : $0 } ?? "/dev/tty"
+        let path = env.devsite.tty ?? "/dev/tty"
         let terminal = open(path, O_RDWR | O_NOCTTY)
         guard terminal >= 0 else { return nil }
         guard isatty(terminal) == 1 else {

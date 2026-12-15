@@ -1,4 +1,5 @@
 // devsite's Caddy firewall watcher (ADR 0009): a root LaunchDaemon that lets Homebrew's Caddy through the macOS firewall at its start and on each notification the node posts after a `brew upgrade`, as the firewall keys an entry on the Cellar path the upgrade changes (#250). The setup writes and loads it in its one sudo call, `doctor` checks its files, and `uninstall` removes it.
+import DevsiteMachine
 import Foundation
 
 let caddyFirewallLabel = "ai.den.devsite.caddy-firewall"
@@ -101,13 +102,13 @@ extension Context {
 
     /// `launchctl print` reads the system domain without root: exit 0 loaded, 113 not.
     private var caddyFirewallLoaded: Bool {
-        exec("launchctl", ["print", "system/\(caddyFirewallLabel)"]).status == 0
+        exec("launchctl", ["print", "system/\(caddyFirewallLabel)"], seconds: TimeLimit.read).status == 0
     }
 
     /// The watcher's files that differ from what this devsite writes for the Homebrew prefix. Absolute paths, as for the dnsmasq files.
     func caddyFirewallChanges(prefix: String) -> [FileChange] {
         let paths = caddyFirewallPaths
-        let plist = renderCaddyFirewallPlist(prefix: prefix, watcher: paths.watcher, socketfilterfw: socketfilterfw)
+        let plist = renderCaddyFirewallPlist(prefix: prefix, watcher: paths.watcher, socketfilterfw: firewall.program)
         let wanted = [
             (paths.watcher, "devsite's Caddy firewall watcher", renderCaddyFirewallWatcher()),
             (paths.plist, "devsite's Caddy firewall LaunchDaemon", plist),

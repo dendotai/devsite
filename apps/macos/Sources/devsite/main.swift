@@ -1,5 +1,6 @@
-// The app's devsite program. `devsite setup` sets up this machine, `devsite doctor` checks it, `devsite ca export` prints its CA root, and `devsite uninstall` removes what the setup wrote (Sources/DevsiteSetup). `devsite node` runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave. DEVSITE_PEER_PORT gives two test nodes on one machine their shared port for each other.
+// The app's devsite program. `devsite setup` sets up this machine, `devsite doctor` checks it, `devsite ca export` prints its CA root, and `devsite uninstall` removes what the setup wrote (Sources/DevsiteSetup). `devsite node` runs the node until launchd stops it (ADR 0005). Its first line on stdout names the port it listens on, so a test that asks for port 0 learns the port the OS gave.
 // --log appends stdout and stderr to ~/Library/Logs/devsite/node.log: the app's agent plist passes it, because a plist inside the app cannot name the user's home folder.
+import DevsiteMachine
 import DevsiteNode
 import DevsiteSetup
 import Foundation
@@ -127,19 +128,11 @@ if toLog {
     close(log)
 }
 
-var peerPort: Int?
-if let peerText = env["DEVSITE_PEER_PORT"] {
-    guard let number = Int(peerText), (1 ... 65535).contains(number) else {
-        fail("DEVSITE_PEER_PORT must be a port number, not \"\(peerText)\"")
-    }
-    peerPort = number
-}
-
 // apps/macos/build.sh --published-release sets PUBLISHED_RELEASE.
 #if PUBLISHED_RELEASE
     let updater: (any NodeUpdater)? = SparkleUpdater()
 #else
-    let updater: (any NodeUpdater)? = env["DEVSITE_UPDATER_LOG"].map { RecordingUpdater(log: $0) }
+    let updater: (any NodeUpdater)? = env.devsite.updaterLog.map { RecordingUpdater(log: $0) }
 #endif
 
 /// The start after an update (ADR 0008): the app's launcher runs `devsite after-update` in the user's login shell, as a Finder launch does, because launchd gives the node no shell PATH and the checks need brew, Caddy, and dnsmasq. The node does not wait for it.
@@ -160,7 +153,7 @@ func runAfterUpdate() {
 }
 
 do {
-    let node = try startNode(port: port, peerPort: peerPort, env: env, updater: updater)
+    let node = try startNode(port: port, peerPort: env.devsite.peerPort, env: env, updater: updater)
     print("devsite node: listening on 127.0.0.1:\(node.port)")
     fflush(stdout)
     if hasUpdateMarker(env) {

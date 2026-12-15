@@ -1,6 +1,5 @@
 // `devsite uninstall`'s questions about things the user or other machines also use: the split DNS route, the trust of Caddy's local CA, and Caddy's and dnsmasq's Homebrew installs.
-import DevsiteNode
-import Foundation
+import DevsiteMachine
 
 private let dnsAdminUrl = "https://login.tailscale.com/admin/dns"
 
@@ -13,7 +12,7 @@ extension Context {
     func planShared(_ temps: TempFiles) async -> SharedPlan {
         var plan = SharedPlan()
         await planRoute(&plan)
-        let settings = try? readSettings(self).get()
+        let settings = try? readSettings().get()
         let install: KnownInstall? = settings.flatMap {
             if case let .known(install) = findCaddy($0) {
                 install
@@ -36,7 +35,7 @@ extension Context {
         case .devsiteApp:
             return .storedByApp
         case .anyProgram:
-            let read = exec("security", ["find-generic-password"] + secretArgs + ["-w"])
+            let read = exec("security", ["find-generic-password"] + secretArgs + ["-w"], seconds: TimeLimit.prompt)
             return read.status == 0 && !read.out.isEmpty ? .readBySecurity(read.out) : nil
         }
     }
@@ -103,7 +102,8 @@ extension Context {
 
     private func planTrust(_ install: KnownInstall, _ temps: TempFiles, _ plan: inout SharedPlan) async {
         guard let root = await caRootFile(findStorage(install), fallback: temps.write("")),
-              exec("security", ["verify-cert", "-c", root, "-p", "ssl"]).status == 0 else { return }
+              exec("security", ["verify-cert", "-c", root, "-p", "ssl"], seconds: TimeLimit.slow).status == 0
+        else { return }
         plan.items.append(SharedItem(
             heading: "Caddy's local CA",
             details: [
@@ -118,21 +118,11 @@ extension Context {
         ))
     }
 
-    private func caddyServiceLoaded() -> Bool {
-        let brew = exec("brew", ["services", "info", "caddy", "--json"])
-        guard brew.status == 0,
-              let list = try? JSONSerialization.jsonObject(with: Data(brew.out.utf8)) as? [[String: Any]]
-        else {
-            return false
-        }
-        return list.first?["loaded"] as? Bool == true
-    }
-
     /// devsite does not record whether it installed these, so each one stays unless the user answers y. caddy.run manual hands every action on the Caddy process to the user, so uninstall asks nothing about its service.
     private func planBrew(_ install: KnownInstall?, caddyManual: Bool, _ plan: inout SharedPlan) {
         guard let prefix = brewPrefix() else { return }
         let caddyInstalled = exists("\(prefix)/opt/caddy")
-        if caddyInstalled, !caddyManual, caddyServiceLoaded() {
+        if caddyInstalled, !caddyManual, caddyBrewService(env)?.loaded == true {
             let stop = ["brew", "services", "stop", "caddy"]
             plan.items.append(SharedItem(
                 heading: "Caddy's Homebrew service",

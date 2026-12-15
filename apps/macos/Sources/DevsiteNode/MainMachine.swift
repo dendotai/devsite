@@ -1,4 +1,5 @@
 // Which machine is the main machine (#110): the one the `internal` split DNS route names. Its node writes the route; every other node follows it over one open connection that carries a heartbeat each interval, and takes over when the main machine says it is going or misses 3 heartbeats.
+import DevsiteMachine
 import Foundation
 import NIOCore
 import NIOHTTP1
@@ -73,8 +74,7 @@ actor MainMachine {
         self.env = env
         self.tailnet = tailnet
         self.caller = caller
-        // DEVSITE_HEARTBEAT_MS shortens the interval in tests.
-        heartbeat = (env["DEVSITE_HEARTBEAT_MS"].flatMap(Double.init) ?? 2000) / 1000
+        heartbeat = env.devsite.heartbeat ?? 2
     }
 
     func start() {

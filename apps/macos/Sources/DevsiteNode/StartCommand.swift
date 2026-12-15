@@ -1,4 +1,5 @@
 // The start command (#96): the line that last started a project's dev server, in the folder it ran in, for the offline page. The node finds it from the dev server's pid, so a client that is not the Vite plugin gets it too (ADR 0005).
+import DevsiteMachine
 import Foundation
 
 struct StartCommand: Codable, Equatable, Sendable {
@@ -162,22 +163,9 @@ func pickStartCommand(ps psText: String, comms commText: String, pid: Int, env: 
     return Picked(pid: typed.pid, command: command)
 }
 
-/// The program's stdout, or nil when it fails or runs past the time limit.
+/// For macOS's own programs, called by their full path: they need nothing from the node's environment.
 private func run(_ program: String, _ args: [String]) -> String? {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: program)
-    process.arguments = args
-    let out = Pipe()
-    process.standardOutput = out
-    process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { return nil }
-    let timer = DispatchWorkItem { process.terminate() }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 2, execute: timer)
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    timer.cancel()
-    guard process.terminationReason == .exit, process.terminationStatus == 0 else { return nil }
-    return String(bytes: data, encoding: .utf8)
+    ProgramCall(program, args, env: ProcessInfo.processInfo.environment, seconds: 2).runNow().succeeded
 }
 
 private func cwd(of pid: Int) -> String? {

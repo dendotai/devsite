@@ -1,4 +1,5 @@
 // devsite's Caddy files: devsite owns the `devsite.d/` directory next to the Caddyfile, with the route for every devsite name (`node.caddy`) and the guard snippet a site of the user's own can import (`guard.caddy`). The user's Caddyfile gets one `import devsite.d/*.caddy # devsite` line, once. devsite keeps the storage Caddy already uses: with no `storage` line it pins that storage in the Caddyfile's global options block, beside the `on_demand_tls` ask that lets Caddy sign a certificate only for a name the node knows. A block the user has touched is never rewritten; a block that is purely devsite's own rendering is rendered again.
+import DevsiteMachine
 import DevsiteNode
 import Foundation
 
@@ -298,7 +299,7 @@ func planCaddyfile(_ existing: String, pinRoot: String?, dropBinds: Bool) -> (ne
 }
 
 /// `devsite caddy-files <dir> [--page <file>]`: writes guard.caddy and node.caddy into dir as the setup writes them, with the page of the file given, for the npm package's tests that run a real Caddy on devsite's route; 1 on a page the route refuses.
-public func caddyFilesCommand(args: [String]) -> Int32 {
+package func caddyFilesCommand(args: [String]) -> Int32 {
     var rest = args[...]
     guard let dir = rest.popFirst() else {
         FileHandle.standardError.write(Data("usage: devsite caddy-files <dir> [--page <file>]\n".utf8))

@@ -1,4 +1,5 @@
 // The routes a load drops: a load replaces Caddy's live config with the config file as the write leaves it, so the plan names each live route that file does not hold.
+import DevsiteMachine
 import Foundation
 
 extension Context {
@@ -10,7 +11,11 @@ extension Context {
         if let caddyfile = plan.caddyfile {
             let staged = stageAfterWrite(caddyfile, plan.changes)
             defer { try? FileManager.default.removeItem(atPath: staged.dir) }
-            let result = exec("caddy", ["adapt", "--config", staged.file, "--adapter", "caddyfile"])
+            let result = exec(
+                "caddy",
+                ["adapt", "--config", staged.file, "--adapter", "caddyfile"],
+                seconds: TimeLimit.slow,
+            )
             guard result.status == 0, let json = Json.parse(result.out) else {
                 return [
                     """

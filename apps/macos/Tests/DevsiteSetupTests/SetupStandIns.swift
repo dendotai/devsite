@@ -1,4 +1,5 @@
 // The scratch machine's parts for the tests of the setup's dnsmasq, CA, and Tailscale secret steps: a sudo that runs its script, Tailscale and dig as the run changes them, devsite's dnsmasq files, and devsite.app's `store-secret`.
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 

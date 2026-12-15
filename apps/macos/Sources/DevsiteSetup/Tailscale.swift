@@ -1,16 +1,13 @@
 // Tailscale as the setup and `doctor` read it: this machine's Tailscale IP, and the split DNS route that sends the phone's `.internal` lookups to the main machine's dnsmasq. The node writes the route; the setup and `doctor` only read it.
-import DevsiteNode
+import DevsiteMachine
 import Foundation
 
-private let splitDnsDomain = "internal"
 private let splitDnsLabel = "the Tailscale split DNS route for .internal points to a machine whose node answers"
 private let secretLabel = """
 the login Keychain holds the Tailscale OAuth client secret, so the devsite node can write the split DNS route
 """
 
 let secretItem = "login Keychain, service \(secretService), account \(secretAccount)"
-/// The comment devsite.app's node gives the item it stores (apps/macos/Sources/DevsiteNode/Keychain.swift); an item with no such comment was stored before #180, through `security`, which it trusts.
-private let secretComment = "Only devsite.app reads this secret with no prompt."
 
 /// why and fix: the detail every check that needs the IP prints, and the fix line of the "Tailscale is up" check.
 enum TailscaleIp {
@@ -35,12 +32,8 @@ enum SplitDns {
 }
 
 extension Context {
-    /// The Tailscale apps from the Mac App Store and Tailscale's site put no `tailscale` on PATH; their CLI sits inside the app. TAILSCALE_BE_CLI=1 makes that CLI act as the CLI with no terminal.
-    func tailscale(_ args: [String]) -> CommandResult {
-        let onPath = exec("tailscale", args, extraEnv: ["TAILSCALE_BE_CLI": "1"])
-        guard onPath.missing else { return onPath }
-        let appCli = systemPath("Applications", "Tailscale.app", "Contents", "MacOS", "Tailscale")
-        return exec(appCli, args, extraEnv: ["TAILSCALE_BE_CLI": "1"])
+    func tailscale(_ args: [String]) -> ProgramResult {
+        tailscaleCall(args, env: env, seconds: TimeLimit.read).runNow()
     }
 
     /// A Tailscale switched off with `tailscale down` still reports its IP (`tailscale ip -4` too), so only BackendState "Running" counts as an IP in use.
@@ -132,7 +125,7 @@ extension Context {
     /// `security` with no -w prints the item's attributes and never the password, so this check keeps the secret out of the output and shows no prompt.
     func secretState() -> SecretState {
         let found = exec(
-            "security", ["find-generic-password"] + secretArgs,
+            "security", ["find-generic-password"] + secretArgs, seconds: TimeLimit.read,
         )
         guard found.status == 0 else { return .missing }
         return found.out.contains("\"icmt\"<blob>=\"\(secretComment)\"") ? .devsiteApp : .anyProgram

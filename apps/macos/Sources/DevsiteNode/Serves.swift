@@ -1,18 +1,11 @@
 // Whether this machine can serve `.internal` names (#110): a machine whose node answers but whose dnsmasq or Caddy does not would take every name down by taking the route.
-import Foundation
+import Darwin
+import DevsiteMachine
+import Dispatch
 import NIOCore
 
-/// The name dnsmasq answers with this machine's own IP, as `doctor` asks it (Sources/DevsiteSetup/Dnsmasq.swift).
-private let probeName = "devsite-check.internal"
 private let dnsSeconds = 0.5
 private let caddySeconds = 0.5
-
-/// host and port of DEVSITE_DNSMASQ_AT or DEVSITE_CADDY_AT, which name stand-ins in tests.
-private func standIn(_ value: String?) -> (String, Int)? {
-    guard let value, let colon = value.lastIndex(of: ":"), let port = Int(value[value.index(after: colon)...])
-    else { return nil }
-    return (String(value[..<colon]).trimmingCharacters(in: CharacterSet(charactersIn: "[]")), port)
-}
 
 /// The 4 or 16 bytes of an IP address.
 private func bytes(of ip: String) -> [UInt8]? {
@@ -29,7 +22,7 @@ private func bytes(of ip: String) -> [UInt8]? {
 
 /// One DNS query over UDP, as a blocking call with a short limit.
 private func dnsmasqAnswers(_ ip: String, env: [String: String]) -> Bool {
-    let (host, port) = standIn(env["DEVSITE_DNSMASQ_AT"]) ?? (ip, 53)
+    let (host, port) = env.devsite.dnsmasqAt ?? (ip, 53)
     guard let want = bytes(of: ip), let server = try? SocketAddress(ipAddress: host, port: port) else { return false }
     let queryType: UInt8 = want.count == 16 ? 28 : 1
     var query: [UInt8] = [0x64, 0x76, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]
@@ -93,7 +86,7 @@ private func records(in reply: [UInt8], type: UInt8) -> [[UInt8]] {
 }
 
 private func caddyAccepts(_ ip: String, on loop: EventLoop, env: [String: String]) async -> Bool {
-    let (host, port) = standIn(env["DEVSITE_CADDY_AT"]) ?? (ip, 443)
+    let (host, port) = env.devsite.caddyAt ?? (ip, 443)
     return await connects(on: loop, ip: host, port: port, seconds: caddySeconds)
 }
 

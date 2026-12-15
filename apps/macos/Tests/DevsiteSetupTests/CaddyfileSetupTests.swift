@@ -1,4 +1,5 @@
 // `devsite setup`'s Caddyfile steps: the edit and its backups, devsite.d, the storage pin, default_bind, and the routes a load drops. The built program run over a scratch machine (Tests/DevsiteSetupTests/Machine.swift).
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 import Testing

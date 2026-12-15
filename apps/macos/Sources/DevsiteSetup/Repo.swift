@@ -1,4 +1,5 @@
 // The devSite names a repo declares, which `doctor` checks, by the rule of packages/devsite/src/names.mjs, the Vite plugin's one place that reads a name.
+import DevsiteMachine
 import Foundation
 
 struct RepoProject {

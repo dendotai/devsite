@@ -1,15 +1,15 @@
 // The node's part of the tailnet (#66): this machine's Tailscale IPs and user, the other machines' nodes, and the check on each call a node answers.
+import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
 
 /// Each call between nodes carries this number, and each answer carries the answering node's; a node on another number shows in `doctor`.
-public let peerProtocol = 1
+package let peerProtocol = 1
 let protocolHeader = "devsite-protocol"
 
 /// A machine that is asleep or off drops the packets, so a call waits this long for no answer. During a page's burst on the other machine, over a tailnet path through a Tailscale relay server, the slowest answer took 1.56 s, and a lost SYN adds 1 s (#271).
 let peerSeconds = 2.5
 private let tailscaleSeconds = 3.0
-private let tailscaleAppCli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
 struct Peer: Sendable, Equatable {
     let machine: String
@@ -30,16 +30,6 @@ struct Tailnet: Sendable {
     }
 }
 
-/// A dotted IPv4 address, as Tailscale lists one beside its IPv6 address.
-public func isIpv4(_ address: String) -> Bool {
-    address.wholeMatch(of: /\d{1,3}(?:\.\d{1,3}){3}/) != nil
-}
-
-/// The one Tailscale IP of a machine that other nodes call and key it by.
-public func peerIp(of ips: [String]) -> String? {
-    ips.first(where: isIpv4) ?? ips.first
-}
-
 /// An IPv6 address takes brackets before its port.
 func addressOf(_ ip: String, _ port: Int) -> String {
     ip.contains(":") ? "[\(ip)]:\(port)" : "\(ip):\(port)"
@@ -50,15 +40,8 @@ func fallbackPorts(_ port: Int) -> [Int] {
     (1 ... 4).map { port + $0 }
 }
 
-/// DEVSITE_TAILSCALE names the CLI for a stand-in in tests. The machine App Store and standalone Tailscale apps put no `tailscale` on PATH; their CLI sits inside the app. That CLI, run with no terminal as launchd runs the node, starts the Tailscale GUI and prints no answer; TAILSCALE_BE_CLI=1 makes it act as the CLI.
 func tailscale(_ args: [String], env: [String: String]) async -> String? {
-    var cliEnv = env
-    cliEnv["TAILSCALE_BE_CLI"] = "1"
-    if let standIn = env["DEVSITE_TAILSCALE"], !standIn.isEmpty {
-        return await run(standIn, args, env: cliEnv, seconds: tailscaleSeconds)
-    }
-    let cli = programPath("tailscale", env: env) ?? tailscaleAppCli
-    return await run(cli, args, env: cliEnv, seconds: tailscaleSeconds)
+    await tailscaleCall(args, env: env, seconds: tailscaleSeconds).run().succeeded
 }
 
 private func ips(of device: [String: Any]) -> [String] {
@@ -125,7 +108,7 @@ private let localApiKept = NIOLockedValueBox<LocalApi?>(nil)
 
 /// The answer of `tailscale whois --json`, from the LocalAPI the CLI itself calls: 2–4 ms, where a run of the CLI took 60 ms and once 1.24 s during a page's burst (#271). nil when this Tailscale publishes no LocalAPI port or a test stands in for the CLI, which then answers.
 private func localApiWhois(_ ip: String, env: [String: String]) async -> String? {
-    guard env["DEVSITE_TAILSCALE"]?.isEmpty ?? true else { return nil }
+    guard env.devsite.tailscale == nil else { return nil }
     for fresh in [false, true] {
         let kept = localApiKept.withLockedValue { $0 }
         guard let api = fresh || kept == nil ? await findLocalApi(env: env) : kept else { return nil }
@@ -158,7 +141,8 @@ private func findLocalApi(env: [String: String]) async -> LocalApi? {
         return LocalApi(port: port, token: token)
     }
     let args = ["-n", "-a", "-u\(getuid())", "-c", "IPNExtension", "-F"]
-    guard let out = await run("/usr/sbin/lsof", args, env: env, seconds: tailscaleSeconds) else { return nil }
+    let lsof = await ProgramCall("/usr/sbin/lsof", args, env: env, seconds: tailscaleSeconds).run()
+    guard let out = lsof.succeeded else { return nil }
     for line in out.split(separator: "\n") where line.hasPrefix("n") {
         let parts = (String(line) as NSString).lastPathComponent.split(separator: "-")
         if parts.count == 3, parts[0] == "sameuserproof", let port = Int(parts[1]) {

@@ -1,4 +1,5 @@
 // The checks of the devsite node (ADR 0005), which `doctor` runs first, and of the other machines' nodes as this one reaches them.
+import DevsiteMachine
 import DevsiteNode
 import Foundation
 
@@ -49,15 +50,15 @@ extension Context {
 
     /// The macOS firewall lists a program it blocks as "Block incoming connections", and a program nobody answered its prompt for stays listed that way, as under launchd (#126). The node then still answers on 127.0.0.1, and no other machine reaches it. A path the firewall does not list reads as permitted, and so does a signed program the firewall lets through while it lists it as blocked, which is why the check also needs the failed call.
     private func firewallChecks(_ runtime: String) -> [Check] {
-        guard firewallOn else { return [] }
+        guard firewall.isOn else { return [] }
         let label = "the macOS firewall lets other machines reach the devsite node"
-        let blocked = exec(socketfilterfw, ["--getappblocked", runtime]).out.contains("is blocked")
+        let blocked = firewall.blocks(runtime)
         return [blocked ? .red(label, "it blocks \(runtime)", fix: initFix, repair: .unblockNode) : .green(label)]
     }
 
     /// The program lsof names as listening on a port: its command, and its command with its pid for the detail line.
     private func holderOf(_ port: Int) -> (name: String, command: String)? {
-        let lsof = exec("lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fpc"])
+        let lsof = exec("lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fpc"], seconds: TimeLimit.read)
         guard let pid = lsof.out.firstMatch(of: /^p(\d+)$/.anchorsMatchLineEndings())?.1,
               let command = lsof.out.firstMatch(of: /^c(.+)$/.anchorsMatchLineEndings())?.1 else { return nil }
         return ("\(command) (pid \(pid))", String(command))

@@ -1,8 +1,9 @@
 // `devsite uninstall`: removes what the setup wrote on this machine (ADR 0007), then asks before it changes the Caddy config or a thing the user or other machines also use. `bunx devsite uninstall` runs it.
+import DevsiteMachine
 import Foundation
 
 /// Prints to the process's stdout and stderr; 1 when it stopped, a change failed, or it could not read the Caddy config.
-public func uninstallCommand(env: [String: String], cwd: String) async -> Int32 {
+package func uninstallCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).uninstall()
 }
 
@@ -190,7 +191,9 @@ extension Context {
                 text: "delete the Tailscale OAuth client secret from the login Keychain",
                 details: [secretItem], repair: nil,
                 action: .afterRoot { [self] in
-                    guard exec("security", ["delete-generic-password"] + secretArgs).status == 0 else {
+                    guard exec("security", ["delete-generic-password"] + secretArgs, seconds: TimeLimit.prompt)
+                        .status == 0
+                    else {
                         throw StepFailure("`security` could not delete the secret from the login Keychain")
                     }
                 },

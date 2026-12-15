@@ -1,4 +1,5 @@
 // devsite's root Caddy firewall watcher (#250, ADR 0009): the script runs under zsh with a scratch Homebrew prefix, a stand-in socketfilterfw that keeps a list in a file and logs each change, and a stand-in notifyutil that prints the notification each time the test asks for one.
+import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation
 import Testing

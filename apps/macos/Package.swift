@@ -14,22 +14,28 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
     ],
     targets: [
-        .executableTarget(name: "devsite", dependencies: ["DevsiteNode", "DevsiteSetup", "DevsiteUpdater"]),
+        .executableTarget(
+            name: "devsite",
+            dependencies: ["DevsiteMachine", "DevsiteNode", "DevsiteSetup", "DevsiteUpdater"],
+        ),
         // Sparkle for the node (ADR 0008), apart from DevsiteNode so its tests link no Sparkle.
         .target(
             name: "DevsiteUpdater",
-            dependencies: ["DevsiteNode", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["DevsiteMachine", "DevsiteNode", .product(name: "Sparkle", package: "Sparkle")],
         ),
         // The machine commands (ADR 0007): the setup, the checks `doctor` runs, `uninstall`, and `ca`.
         .target(
             name: "DevsiteSetup",
-            dependencies: ["DevsiteNode"],
+            dependencies: ["DevsiteMachine", "DevsiteNode"],
             // A link to the npm package's page, as DevsiteNode's offline.html: the "node not running" page Caddy answers.
             resources: [.embedInCode("node-down.html")],
         ),
+        // The facts of this Mac for the node and the setup: paths, settings, programs, Homebrew, the firewall, Tailscale, the Keychain.
+        .target(name: "DevsiteMachine"),
         .target(
             name: "DevsiteNode",
             dependencies: [
+                "DevsiteMachine",
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -40,9 +46,13 @@ let package = Package(
             // A link to the npm package's page, so both nodes serve one file and the binary carries it with no resource bundle.
             resources: [.embedInCode("offline.html")],
         ),
+        .testTarget(name: "DevsiteMachineTests", dependencies: ["DevsiteMachine"]),
+        // Package.swift and the imports against the module map in CLAUDE.md.
+        .testTarget(name: "ModuleMapTests", dependencies: ["DevsiteMachine"]),
         .testTarget(
             name: "DevsiteNodeTests",
             dependencies: [
+                "DevsiteMachine",
                 "DevsiteNode",
                 // For the stand-in dev server and the browser's connections in the proxy tests.
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
@@ -56,6 +66,7 @@ let package = Package(
             name: "DevsiteSetupTests",
             dependencies: [
                 "devsite",
+                "DevsiteMachine",
                 // For the sudo script of the root steps, which a test runs without sudo.
                 "DevsiteSetup",
                 .product(name: "NIOCore", package: "swift-nio"),

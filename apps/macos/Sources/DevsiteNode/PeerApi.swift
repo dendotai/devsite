@@ -1,4 +1,5 @@
 // The routes another machine's node calls on this machine's Tailscale IPs: `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
+import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore

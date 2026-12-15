@@ -1,5 +1,5 @@
 // The setup's Tailscale secret steps (#110, #180): the OAuth client secret (`dns` scope) that lets the devsite node write the split DNS route. devsite.app stores it in the login Keychain, so only devsite.app reads it with no prompt; the user keeps a copy in their secret store.
-import DevsiteNode
+import DevsiteMachine
 import Foundation
 
 /// Tailscale prints an OAuth client secret as `tskey-client-<client ID>-<secret>`.
@@ -16,9 +16,7 @@ private let storeFailed = """
 devsite.app could not store the secret, so it stays in the login Keychain the old way, which any program reads
 """
 /// The exit status of devsite.app's `store-secret` for a locked login Keychain.
-public let keychainLockedStatus: Int32 = 3
-
-let secretArgs = ["-s", secretService, "-a", secretAccount]
+package let keychainLockedStatus: Int32 = 3
 
 /// What the node's `POST /route` answers (apps/macos/Sources/DevsiteNode/MainMachine.swift).
 private struct RouteAnswer: Decodable {
@@ -31,7 +29,7 @@ private struct RouteAnswer: Decodable {
 extension Context {
     /// devsite.app reads the secret from stdin, so it never shows in the process list. devsite.app replaces an item it stored; one stored before #180, which it may not delete (its exit 1), `security` deletes first, but only once the Keychain is unlocked, so a secret read from the Keychain is never deleted while nothing can store it again. Over SSH the login Keychain is locked, and `security unlock-keychain` asks for its password in the terminal (#122). When devsite.app still fails, `security` stores the secret the old way, so the user keeps it.
     private func storeSecret(_ secret: String) throws(StepFailure) -> Bool {
-        let store = { exec(appNode, ["store-secret"], input: "\(secret)\n") }
+        let store = { exec(appNode, ["store-secret"], input: "\(secret)\n", seconds: TimeLimit.prompt) }
         var stored = store()
         if stored.status == keychainLockedStatus {
             write("  The login Keychain is locked; `security unlock-keychain` asks for your login password.\n")
@@ -42,16 +40,16 @@ extension Context {
             throw StepFailure("the login Keychain is still locked, so the secret was not stored; nothing changed")
         }
         if stored.status != 0 {
-            _ = exec("security", ["delete-generic-password"] + secretArgs)
+            _ = exec("security", ["delete-generic-password"] + secretArgs, seconds: TimeLimit.prompt)
             stored = store()
         }
         if stored.status == 0, case .devsiteApp = secretState() {
             return true
         }
-        _ = exec("security", ["delete-generic-password"] + secretArgs)
+        _ = exec("security", ["delete-generic-password"] + secretArgs, seconds: TimeLimit.prompt)
         // `security -i` reads its command from stdin, so the secret stays out of the process list.
         let line = shellLine(["add-generic-password"] + secretArgs + ["-w", secret])
-        _ = exec("security", ["-i"], input: "\(line)\n")
+        _ = exec("security", ["-i"], input: "\(line)\n", seconds: TimeLimit.prompt)
         return false
     }
 
@@ -60,9 +58,9 @@ extension Context {
         write("  Stored in the login Keychain.\n")
     }
 
-    /// Tailscale hands a new route to each device within seconds, and the checks at the end of the run read it there. DEVSITE_ROUTE_WAIT_MS shortens the wait in tests.
+    /// Tailscale hands a new route to each device within seconds, and the checks at the end of the run read it there.
     private func waitForRoute(_ ip: String) async {
-        let wait = env["DEVSITE_ROUTE_WAIT_MS"].flatMap(Double.init).map { $0 / 1000 } ?? 10
+        let wait = env.devsite.routeWait ?? 10
         let deadline = Date().addingTimeInterval(wait)
         while Date() < deadline {
             if case .thisMachine = readSplitDns(ip) {
@@ -130,7 +128,11 @@ extension Context {
                 repair: .limitSecret,
                 action: .run {
                     // `security` reads the old item with no prompt, because the item trusts it.
-                    let old = exec("security", ["find-generic-password"] + secretArgs + ["-w"])
+                    let old = exec(
+                        "security",
+                        ["find-generic-password"] + secretArgs + ["-w"],
+                        seconds: TimeLimit.prompt,
+                    )
                     guard old.status == 0, !old.out.isEmpty else { throw StepFailure(storeFailed) }
                     try storeOrFail(old.out)
                     await reportRoute()

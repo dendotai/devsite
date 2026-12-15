@@ -1,8 +1,9 @@
 // `devsite doctor`: checks the devsite node first, prints how this machine is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
+import DevsiteMachine
 import DevsiteNode
 
 /// Prints to the process's stdout and stderr; returns 1 on any red check.
-public func doctorCommand(env: [String: String], cwd: String) async -> Int32 {
+package func doctorCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).doctor()
 }
 
@@ -112,7 +113,7 @@ extension Context {
             return 1
         }
         let settings: Settings
-        switch readSettings(self) {
+        switch readSettings() {
         case let .success(read):
             settings = read
         case let .failure(error):

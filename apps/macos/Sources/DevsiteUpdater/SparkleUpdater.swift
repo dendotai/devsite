@@ -1,17 +1,20 @@
 // Sparkle in the devsite node (ADR 0008): a found update installs with no prompt, as devsite.app has no window to show one.
+import DevsiteMachine
 import DevsiteNode
 import Foundation
 import Sparkle
 
-public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
+// Only a build with PUBLISHED_RELEASE uses it (main.swift), and the analyzer reads one without.
+// swiftlint:disable:next unused_declaration
+package final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
     /// Held to keep Sparkle running, and for a check at once.
     private var updater: SPUUpdater?
     private var installing: (() -> Void)?
     private var restart: (() -> Void)?
 
-    override public init() {}
+    override package init() {}
 
-    public func start(installing: @escaping () -> Void, restart: @escaping () -> Void) {
+    package func start(installing: @escaping () -> Void, restart: @escaping () -> Void) {
         self.installing = installing
         self.restart = restart
         let sparkle = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: nil)
@@ -24,17 +27,17 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
     }
 
     /// Sparkle skips a check while one runs or an update installs.
-    public func checkNow() {
+    package func checkNow() {
         updater?.checkForUpdatesInBackground()
     }
 
-    public func show(_: SPUUpdatePermissionRequest, reply: (SUUpdatePermissionResponse) -> Void) {
+    package func show(_: SPUUpdatePermissionRequest, reply: (SUUpdatePermissionResponse) -> Void) {
         reply(SUUpdatePermissionResponse(automaticUpdateChecks: true, sendSystemProfile: false))
     }
 
-    public func showUserInitiatedUpdateCheck(cancellation _: () -> Void) {}
+    package func showUserInitiatedUpdateCheck(cancellation _: () -> Void) {}
 
-    public func showUpdateFound(
+    package func showUpdateFound(
         with appcastItem: SUAppcastItem,
         state _: SPUUserUpdateState,
         reply: (SPUUserUpdateChoice) -> Void,
@@ -48,36 +51,36 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
         }
     }
 
-    public func showUpdateReleaseNotes(with _: SPUDownloadData) {}
+    package func showUpdateReleaseNotes(with _: SPUDownloadData) {}
 
-    public func showUpdateReleaseNotesFailedToDownloadWithError(_: any Error) {}
+    package func showUpdateReleaseNotesFailedToDownloadWithError(_: any Error) {}
 
-    public func showUpdateNotFoundWithError(_: any Error, acknowledgement: () -> Void) {
+    package func showUpdateNotFoundWithError(_: any Error, acknowledgement: () -> Void) {
         acknowledgement()
     }
 
     /// The next daily check tries again.
-    public func showUpdaterError(_ error: any Error, acknowledgement: () -> Void) {
+    package func showUpdaterError(_ error: any Error, acknowledgement: () -> Void) {
         logError("the update failed: \(error)")
         acknowledgement()
     }
 
-    public func showDownloadInitiated(cancellation _: () -> Void) {}
+    package func showDownloadInitiated(cancellation _: () -> Void) {}
 
-    public func showDownloadDidReceiveExpectedContentLength(_: UInt64) {}
+    package func showDownloadDidReceiveExpectedContentLength(_: UInt64) {}
 
-    public func showDownloadDidReceiveData(ofLength _: UInt64) {}
+    package func showDownloadDidReceiveData(ofLength _: UInt64) {}
 
-    public func showDownloadDidStartExtractingUpdate() {}
+    package func showDownloadDidStartExtractingUpdate() {}
 
-    public func showExtractionReceivedProgress(_: Double) {}
+    package func showExtractionReceivedProgress(_: Double) {}
 
-    public func showReady(toInstallAndRelaunch reply: (SPUUserUpdateChoice) -> Void) {
+    package func showReady(toInstallAndRelaunch reply: (SPUUserUpdateChoice) -> Void) {
         logError("update ready, install")
         reply(.install)
     }
 
-    public func showInstallingUpdate(
+    package func showInstallingUpdate(
         withApplicationTerminated terminated: Bool,
         retryTerminatingApplication _: () -> Void,
     ) {
@@ -85,11 +88,11 @@ public final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
         installing?()
     }
 
-    public func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: () -> Void) {
+    package func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: () -> Void) {
         logError("update installed, relaunched: \(relaunched); the node restarts")
         acknowledgement()
         restart?()
     }
 
-    public func dismissUpdateInstallation() {}
+    package func dismissUpdateInstallation() {}
 }

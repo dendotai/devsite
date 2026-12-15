@@ -1,4 +1,5 @@
 // The other machines' nodes (#66): the listeners on this machine's Tailscale IPs, the routes other nodes call there, and the asks this node sends them.
+import DevsiteMachine
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -352,13 +353,12 @@ extension NodeCore {
         }
     }
 
-    /// The macOS firewall closes every call to a program it blocks, from this machine too, except on loopback (#126). DEVSITE_SELF_AT (host:port) names the address to call in tests, where every node listens on loopback.
+    /// The macOS firewall closes every call to a program it blocks, from this machine too, except on loopback (#126).
     func answersOnTailnet() async -> Bool? {
         let ip: String
         let port: Int
-        if let selfAt = env["DEVSITE_SELF_AT"], let colon = selfAt.lastIndex(of: ":") {
-            ip = String(selfAt[..<colon])
-            port = Int(selfAt[selfAt.index(after: colon)...]) ?? 0
+        if let selfAt = env.devsite.selfAt {
+            (ip, port) = selfAt
         } else {
             let failed = failedIps.withLockedValue { $0 }
             guard let found = tailnet?.ips.first(where: { failed[$0] == nil }) else { return nil }

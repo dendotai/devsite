@@ -1,4 +1,5 @@
 // The setup's plan: what `--ca -` and `--tailscale-secret -` read from stdin, and the steps for the checks that are not green, in the order they run.
+import DevsiteMachine
 import Foundation
 
 /// What `--ca -` or `--tailscale-secret -` read from stdin.
@@ -104,7 +105,7 @@ extension Context {
         }
         if let caImport = input.caImport {
             let cert = temps.write(caImport.root.certPem)
-            if exec("security", ["verify-cert", "-c", cert, "-p", "ssl"]).status == 0 {
+            if exec("security", ["verify-cert", "-c", cert, "-p", "ssl"], seconds: TimeLimit.slow).status == 0 {
                 repairs.remove(.trust)
             } else {
                 repairs.insert(.trust)

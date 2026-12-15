@@ -1,5 +1,5 @@
 // The install seam: where this machine's Caddy lives and how it runs, so the setup and `doctor` never assume one install. This file knows the Homebrew kind; another kind with no config file it can find (no caddy.config setting, no running Caddy's --config) stops the setup with a message that names the caddy.config setting.
-import DevsiteNode
+import DevsiteMachine
 import Foundation
 
 struct CaddyProcess {
@@ -61,7 +61,7 @@ enum CaddyInstall {
 extension Context {
     /// `caddy run` is the process every way of starting Caddy leaves behind (`caddy start` forks one). ps joins argv with spaces, so --config is read up to the next flag, which keeps a path with spaces whole.
     func findCaddyProcess() -> CaddyProcess? {
-        let processes = exec("ps", ["-axo", "pid=,ppid=,user=,args="])
+        let processes = exec("ps", ["-axo", "pid=,ppid=,user=,args="], seconds: TimeLimit.read)
         guard processes.status == 0 else { return nil }
         for line in processes.out.split(separator: "\n") {
             let row = line.trimmingCharacters(in: .whitespaces)
@@ -81,17 +81,8 @@ extension Context {
         return nil
     }
 
-    /// The service `brew services` runs for Caddy: its pid and its log; nil when brew gives no answer.
-    func brewService() -> (pid: Int?, log: String?)? {
-        let brew = exec("brew", ["services", "info", "caddy", "--json"])
-        guard brew.status == 0,
-              let list = try? JSONSerialization.jsonObject(with: Data(brew.out.utf8)) as? [[String: Any]],
-              let first = list.first else { return nil }
-        return ((first["pid"] as? NSNumber)?.intValue, first["log_path"] as? String)
-    }
-
     func brewPrefix() -> String? {
-        DevsiteNode.brewPrefix(env)
+        DevsiteMachine.brewPrefix(env)
     }
 
     func findCaddy(_ settings: Settings) -> CaddyInstall {
@@ -121,7 +112,7 @@ extension Context {
             return .unknown(why: why)
         }
 
-        let service = homebrewPrefix != nil && process != nil ? brewService() : nil
+        let service = homebrewPrefix != nil && process != nil ? caddyBrewService(env) : nil
         return .known(KnownInstall(
             kind: homebrewPrefix.map { .homebrew(prefix: $0) } ?? .other,
             installed: process != nil || formula != nil || homebrewPrefix == nil,
@@ -148,7 +139,7 @@ extension Context {
         }
     }
 
-    private func serviceManager(_ process: CaddyProcess?, _ service: (pid: Int?, log: String?)?) -> String? {
+    private func serviceManager(_ process: CaddyProcess?, _ service: BrewService?) -> String? {
         process.map { process in
             if service?.pid == process.pid {
                 "brew services"
