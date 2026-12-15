@@ -215,7 +215,11 @@ typealias PeerPorts = NIOLockedValueBox<[String: Int]>
 
 /// Calls to the other nodes: at the port the peer's node told, then at the peer port; after a refusal or another program's answer there, at the fallback ports, all at once.
 final class PeerCaller: Sendable {
-    let loop: EventLoop
+    /// Another one for each call, so a slow machine's calls never hold up the others'.
+    var loop: EventLoop {
+        peerGroup.next()
+    }
+
     let ports: PeerPorts
     /// Called on any thread after a change to `ports`, so the state file keeps it.
     let save: @Sendable () -> Void
@@ -223,8 +227,7 @@ final class PeerCaller: Sendable {
     private let found = NIOLockedValueBox<[String: Int]>([:])
     private let peerPort = NIOLockedValueBox(0)
 
-    init(loop: EventLoop, ports: PeerPorts, save: @escaping @Sendable () -> Void) {
-        self.loop = loop
+    init(ports: PeerPorts, save: @escaping @Sendable () -> Void) {
         self.ports = ports
         self.save = save
     }

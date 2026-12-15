@@ -106,7 +106,8 @@ private final class FirstSettings: ChannelInboundHandler, @unchecked Sendable {
 
 final class Relay: Sendable {
     private let env: [String: String]
-    private let group = NIOTSEventLoopGroup(loopCount: 1)
+    /// Each name's connection runs on the next loop, so the pages of two sites do not share a core (#278).
+    private let group = NIOTSEventLoopGroup(loopCount: System.coreCount)
     /// Read once and kept until another root signs a certificate, as `init --ca -` can replace this machine's root.
     private let root = NIOLockedValueBox<Data?>(nil)
     /// The HTTP/2 connection to each Caddy, by IP and name, which every request for that name shares until that Caddy closes it.

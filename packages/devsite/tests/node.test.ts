@@ -319,6 +319,22 @@ test("the state lives in Application Support and outlives the node @devsite-node
   expect((await viaNode(again, "web.internal")).body).toStartWith("web ");
 });
 
+test("a node that stops right after many changes leaves the last of each in its state file @devsite-node", async () => {
+  const node = await startTestNode();
+  const dev = await startDevServer();
+  const names = Array.from({ length: 40 }, (_, i) => `web-${i}`);
+  await Promise.all(names.map((name, i) => register(node, name, { port: 1000 + i })));
+  await register(node, "last", { port: dev.port });
+  // The stops answer before they are on disk.
+  await Promise.all(names.map((name, i) => stop(node, name, 1000 + i)));
+  await node.stop();
+  const file = join(node.home, "Library", "Application Support", "devsite", "state.json");
+  const { projects } = JSON.parse(readFileSync(file, "utf8"));
+  const live = Object.keys(projects).filter((name) => projects[name].live);
+  expect(live).toEqual(["last"]);
+  expect(Object.keys(projects)).toHaveLength(41);
+});
+
 const daysAgo = (days: number) =>
   new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 

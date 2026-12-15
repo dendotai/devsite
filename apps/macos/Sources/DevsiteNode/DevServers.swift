@@ -71,14 +71,16 @@ extension NodeState {
 }
 
 extension NodeCore {
-    func register(_ name: String, _ project: Project) {
+    /// The answer completes once the start is on disk.
+    @discardableResult
+    func register(_ name: String, _ project: Project) -> EventLoopFuture<Void> {
         var next = state
         next.start(name, project)
         _ = removeUnused(&next)
         state = next
         loggedOffline.withLockedValue { _ = $0.remove(name) }
-        save()
         watchProcesses()
+        return save()
     }
 
     /// A dev server of the name that stopped, or that a request or a check could not reach.

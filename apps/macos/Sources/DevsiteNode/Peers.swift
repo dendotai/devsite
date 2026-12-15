@@ -45,8 +45,8 @@ struct TailnetListener: Encodable {
     let fallback: String?
 }
 
-/// The thread that accepts and reads the other nodes' questions, for as long as the process runs. On the node's own loop, which carries every request of a page's burst, a question waited in the accept queue for over a second (#271).
-let peerListenerGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+/// The loops of the calls between nodes, both ways, for as long as the process runs. On the loops that carry a page's burst, a question waited in the accept queue for over a second (#271).
+let peerGroup = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
 
 /// A listener for the other nodes on one Tailscale IP, and the connections it took, which a stop closes too.
 final class PeerListener: Sendable {
@@ -228,7 +228,7 @@ extension NodeCore {
     private func bindPeer(_ ip: String, _ port: Int) async throws -> PeerListener {
         let address = try SocketAddress(ipAddress: ip, port: port)
         let children = NIOLockedValueBox<[ObjectIdentifier: Channel]>([:])
-        let channel = try await ServerBootstrap(group: peerListenerGroup)
+        let channel = try await ServerBootstrap(group: peerGroup)
             .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { channel in
                 children.withLockedValue { $0[ObjectIdentifier(channel)] = channel }
@@ -368,6 +368,6 @@ extension NodeCore {
             ip = found
             port = caller.peersAt
         }
-        return await askPeer(on: loop, ip: ip, port: port, path: "/hello", body: nil).fromNode
+        return await askPeer(on: caller.loop, ip: ip, port: port, path: "/hello", body: nil).fromNode
     }
 }
