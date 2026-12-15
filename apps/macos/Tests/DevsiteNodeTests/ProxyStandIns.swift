@@ -35,7 +35,7 @@ final class TestNode {
         try core.loop.submit { [core] in
             core.register(name, Project(
                 project: name, port: port, folder: "/Users/me/\(name)", machine: core.machine, live: true,
-                lastUsed: String(today), devsiteVersion: "0.0.0", startCommand: nil,
+                lastUsed: String(today), devsiteVersion: "0.0.0", startCommand: nil, process: nil,
             ))
         }.wait()
     }

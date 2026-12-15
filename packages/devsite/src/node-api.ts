@@ -15,7 +15,7 @@ export type Project = {
   folder: string;
   machine: string;
   live: boolean;
-  // UTC date of the last start, YYYY-MM-DD.
+  // The moment of the last start, in UTC (2026-01-31T09:00:00Z); a day (2026-01-31) from an older node.
   lastUsed: string;
   devsiteVersion: string;
   // Absent when the node could not find it, and from an older devsite.

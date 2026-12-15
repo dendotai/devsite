@@ -270,6 +270,13 @@
 
 <script>
   (() => {
+    var lastUsed = document.querySelector("time");
+    if (lastUsed) {
+      lastUsed.textContent = new Date(lastUsed.dateTime).toLocaleString([], {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+    }
     var tries = 0;
     var label = document.getElementById("tries");
     var dot = document.querySelector(".dot");
