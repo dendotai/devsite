@@ -54,4 +54,4 @@ Default five-role vocabulary, plus `tracking`, `in-progress`, and priority label
 
 ### Domain docs
 
-Single-context: one `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.

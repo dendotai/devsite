@@ -1,14 +1,10 @@
 // The CLI's contact surface with the process (io, and every external command it runs), as one injectable value. run() and the command handlers read and write only through this — tests pass buffers and plain objects instead of spying on console or mutating process state. Production uses processContext(), the real thing.
 import { spawnSync } from "node:child_process";
-import { openSync } from "node:fs";
-import { ReadStream } from "node:tty";
 
 export type Writer = { write(chunk: string): unknown };
 
 // capture: the child's stdout comes back in `stdout` and its stderr is dropped; otherwise the child shares the terminal (a sudo password prompt needs it) and `stdout` is "".
-// timeoutMs: the child is stopped after it, and the run reads as failed.
-// input: written to the child's stdin, for a value that must stay out of its arguments.
-export type CommandOptions = { capture: boolean; timeoutMs?: number; input?: string };
+export type CommandOptions = { capture: boolean };
 // error is set when the command could not start at all (not on PATH); status is then 1.
 export type CommandResult = { status: number; stdout: string; error?: Error };
 export type CommandRunner = (cmd: string, args: string[], opts: CommandOptions) => CommandResult;
@@ -16,15 +12,9 @@ export type CommandRunner = (cmd: string, args: string[], opts: CommandOptions) 
 export type CliContext = {
   stdout: Writer;
   stderr: Writer;
-  // A y/n prompt reads the answer here; isTTY decides whether asking is possible.
-  stdin: NodeJS.ReadableStream & { isTTY?: boolean };
-  // The terminal, opened apart from stdin: `init --ca -` reads the CA root from stdin and asks its questions here. null with no terminal (a CI run, a launchd job).
-  terminal: () => (NodeJS.ReadableStream & { isTTY?: boolean }) | null;
-  cwd: string;
   // The named keys are the full set of env vars the CLI reads; the index signature is what lets process.env (and test env objects) assign.
   env: {
     DEVSITE_UID?: string;
-    DEVSITE_USER_HOME?: string;
     DEVSITE_SYSTEM_ROOT?: string;
     DEVSITE_RELEASE_URL?: string;
     [key: string]: string | undefined;
@@ -33,12 +23,10 @@ export type CliContext = {
   runCommand: CommandRunner;
 };
 
-export const processRunner: CommandRunner = (cmd, args, { capture, timeoutMs, input }) => {
+export const processRunner: CommandRunner = (cmd, args, { capture }) => {
   const r = spawnSync(cmd, args, {
-    stdio: capture ? [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] : "inherit",
-    input,
+    stdio: capture ? ["ignore", "pipe", "pipe"] : "inherit",
     encoding: "utf8",
-    timeout: timeoutMs,
   });
   return { status: r.status ?? 1, stdout: r.stdout ?? "", error: r.error };
 };
@@ -47,18 +35,7 @@ export function processContext(): CliContext {
   return {
     stdout: process.stdout,
     stderr: process.stderr,
-    stdin: process.stdin,
-    terminal: openTerminal,
-    cwd: process.cwd(),
     env: process.env,
     runCommand: processRunner,
   };
-}
-
-function openTerminal(): ReadStream | null {
-  try {
-    return new ReadStream(openSync("/dev/tty", "r"));
-  } catch {
-    return null;
-  }
 }

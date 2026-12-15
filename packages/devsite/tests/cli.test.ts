@@ -22,9 +22,9 @@ function devsite(args: string[], opts: { cwd?: string } = {}) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-async function dryRun(opts: { cwd: string; caddyfile?: string; uid?: string }) {
-  const { ctx, stdout, stderr } = makeIo({ cwd: opts.cwd, caddyfile: opts.caddyfile });
-  if (opts.uid !== undefined) ctx.env.DEVSITE_UID = opts.uid;
+async function dryRun(opts: { uid: string }) {
+  const { ctx, stdout, stderr } = makeIo();
+  ctx.env.DEVSITE_UID = opts.uid;
   const status = await run(["init", "--dry-run"], ctx);
   return { status, stdout: stdout.text(), stderr: stderr.text() };
 }
@@ -67,14 +67,14 @@ test("unknown flag prints usage and exits 1 — a typo'd --dry-run must not appl
 // DEVSITE_UID pretends the uid so these run without actually being root.
 
 test("init as root refuses", async () => {
-  const r = await dryRun({ cwd: makeRepo(), uid: "0" });
+  const r = await dryRun({ uid: "0" });
   expect(r.status).toBe(1);
   expect(r.stderr).toContain("devsite init is running as root");
   expect(r.stderr).toContain("without sudo");
 });
 
 test("an empty DEVSITE_UID export is not uid 0: the run stays a normal-user run", async () => {
-  const r = await dryRun({ cwd: makeRepo(), uid: "" });
+  const r = await dryRun({ uid: "" });
   expect(r.stderr).not.toContain("running as root");
 });
 

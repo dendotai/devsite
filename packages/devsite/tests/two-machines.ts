@@ -4,7 +4,6 @@ import { createServer } from "node:http";
 import { connect, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { stateFile } from "../src/paths";
 import { fallbackPorts, startTestNode } from "./node-helpers";
 
 export const ME = 1001;
@@ -96,19 +95,22 @@ export async function holdAllPorts(port: number, ip: string) {
   return () => Promise.all(releases.map((release) => release()));
 }
 
+const stateFile = (home: string) =>
+  join(home, "Library", "Application Support", "devsite", "state.json");
+
 // The state file of the node with this home; empty before the node writes one.
 export function savedState(home: string): {
   fallbackPort?: number;
   peerPorts?: Record<string, number>;
 } {
-  const file = stateFile({ DEVSITE_USER_HOME: home });
+  const file = stateFile(home);
   return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
 }
 
 // A home whose state file holds the ports other machines' nodes told, as an earlier node left them.
 export function homeWithPeerPorts(peerPorts: Record<string, number>): string {
   const home = mkdtempSync(join(tmpdir(), "devsite-home-"));
-  const file = stateFile({ DEVSITE_USER_HOME: home });
+  const file = stateFile(home);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ projects: {}, peerPorts }));
   return home;

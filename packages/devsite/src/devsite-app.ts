@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { callNode } from "./client.mjs";
 import type { CliContext } from "./context";
-import { exec } from "./io";
 import type { Status } from "./node-api";
 import { systemPath } from "./paths";
 import { isOlder } from "./version";
@@ -58,8 +57,9 @@ export function appVersion(ctx: CliContext): string | null {
 
 export function signedByDevsite(app: string, ctx: CliContext): boolean {
   return (
-    exec("codesign", ["--verify", "--deep", "--strict", `-R${SIGNED_BY_DEVSITE}`, app], ctx, true)
-      .status === 0
+    ctx.runCommand("codesign", ["--verify", "--deep", "--strict", `-R${SIGNED_BY_DEVSITE}`, app], {
+      capture: true,
+    }).status === 0
   );
 }
 
@@ -110,7 +110,9 @@ async function downloadApp(release: Release, ctx: CliContext): Promise<string> {
     const res = await fetch(release.archive, { signal: AbortSignal.timeout(120_000) });
     if (!res.ok) throw new Error(`the download of ${release.archive} answered HTTP ${res.status}`);
     writeFileSync(archive, Buffer.from(await res.arrayBuffer()));
-    if (exec("tar", ["-x", "-z", "-f", archive, "-C", dir], ctx, true).status !== 0) {
+    if (
+      ctx.runCommand("tar", ["-x", "-z", "-f", archive, "-C", dir], { capture: true }).status !== 0
+    ) {
       throw new Error(`\`tar -x -z -f ${archive} -C ${dir}\` could not unpack the app`);
     }
     const app = join(dir, "devsite.app");

@@ -1,9 +1,9 @@
 // In-process tests of the CLI surface: run(argv, ctx) → exit code (#9).
-// The io context (#26) makes these pure: output lands in in-memory sinks, cwd and env are plain values, stdin is a pre-loaded stream — no console spies, no chdir, no env mutation. Spawn-based end-to-end coverage of the bin shim stays in cli.test.ts.
+// The io context (#26) makes these pure: output lands in in-memory sinks, env is a plain value — no console spies, no env mutation. Spawn-based end-to-end coverage of the bin shim stays in cli.test.ts.
 import { expect, test } from "bun:test";
 
 import { join } from "node:path";
-import { cli, makeRepo } from "./helpers";
+import { cli } from "./helpers";
 
 test("--help prints help to stdout and exits 0", async () => {
   const r = await cli(["--help"]);
@@ -80,7 +80,7 @@ test("an extra positional after init exits 1 with usage", async () => {
   expect(r.stderr).toContain("Usage: devsite");
 });
 test("--dry-run without a command is not an init: usage, exit 1", async () => {
-  const r = await cli(["--dry-run"], { cwd: makeRepo() });
+  const r = await cli(["--dry-run"]);
   expect(r.status).toBe(1);
   expect(r.stderr).toContain("Usage: devsite");
 });
