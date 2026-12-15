@@ -116,11 +116,11 @@ extension Context {
         defer { closeAskTerminal(terminal) }
         write("\(paint(.bold, "devsite setup"))\n")
         let read = await readMachine(settings, found, for: .setup)
-        printSection("Checks", read.checks)
         let input = PlanInput(
             read: read, caddy: caddy, settings: settings, piped: piped, caImport: caImport, terminal: terminal,
         )
         let plan = await planSteps(input, temps)
+        printSection("Checks", read.checks.map { withoutRerun($0, plan.steps) })
         let changes = (caddy?.plan.changes ?? []) + plan.rootFileChanges
         // Printed until Caddy has the route, so a set-up machine prints nothing.
         let routeMissing = read.checks.contains { $0.isRed && $0.hasStep && Set.caddyLoad.contains($0.id) }
@@ -294,7 +294,7 @@ extension Context {
                 let text = steps[index].text
                 changed.state = .red(fix: "read the output of the step \"\(text)\" above: it ran and this is still red")
             }
-            return changed
+            return withoutRerun(changed, steps)
         }
         printSection("Checks after this run", checksAfter)
         printNextSteps(steps)
@@ -314,6 +314,17 @@ extension Context {
         }
         return false
     }
+}
+
+/// A certificate check that no step of the plan fixes, as with a Caddy that already holds devsite's route and has no config file to load: its fix line would send the user back to this same setup.
+private func withoutRerun(_ check: Check, _ steps: [Step]) -> Check {
+    guard check.id == .caddyChain, case .red(initFix) = check.state,
+          !steps.contains(where: { $0.fixes.contains(check.id) }) else { return check }
+    var changed = check
+    changed.state = .red(
+        fix: "make Caddy serve port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that holds it",
+    )
+    return changed
 }
 
 /// What the setup says of the checks that stay red with no step of its own for them.

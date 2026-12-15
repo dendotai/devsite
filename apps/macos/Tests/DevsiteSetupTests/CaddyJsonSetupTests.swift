@@ -175,3 +175,19 @@ private let apiPaths: [String: (Int, String)] = [
         "✗ Caddy's admin API answers — no answer\n      fix: start Caddy the way you run it\n",
     ))
 }
+
+@Test func `a Caddy with no config file that holds devsite's route but serves no certificate: the fix is not a rerun`(
+) throws {
+    let machine = Machine(caddyfile: "")
+    try machine.adminAnswers(routes: [nodeRoute()])
+    machine.caddyProcess("\(machine.prefix)/opt/caddy/bin/caddy run --resume")
+    try machine.nodeAnswers()
+    machine.caddyAnswers(routes: [])
+    machine.fake("openssl", "exit 1")
+    let result = machine.run(["setup"])
+    #expect(result.stdout.contains("""
+    — no certificate served for web.internal on 127.0.0.1:443
+          fix: make Caddy serve port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that holds it
+    """))
+    #expect(result.stdout.contains("The setup changed nothing: no step fixes the red check above."))
+}
