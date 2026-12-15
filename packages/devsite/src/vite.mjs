@@ -41,8 +41,12 @@ async function register(name, project) {
   }
   if (!res.ok)
     throw new Error(`the devsite node answered HTTP ${res.status} — run bunx devsite doctor`);
-  // Only a node that started its update check names its version here (ADR 0008).
-  return res.headers.get("devsite-update");
+  return {
+    // Only a node that started its update check names its version here (ADR 0008).
+    nodeVersion: res.headers.get("devsite-update"),
+    // The directory of an earlier dev server of this name that still runs on this machine.
+    alsoIn: res.headers.get("devsite-also-in"),
+  };
 }
 
 /**
@@ -115,10 +119,14 @@ export function devsite() {
         });
         register(n, { port, folder, project })
           .then(
-            (nodeVersion) => {
+            ({ nodeVersion, alsoIn }) => {
               if (nodeVersion)
                 server.config.logger.info(
                   `devsite: the devsite node ${nodeVersion} is older than this project's devsite ${VERSION}; it updates now`,
+                );
+              if (alsoIn)
+                server.config.logger.info(
+                  `devsite: ${n} also runs from ${decodeURIComponent(alsoIn)}; its names open this dev server until it stops`,
                 );
               server.config.logger.info(
                 `devsite: https://${internal} and https://${localhost} → 127.0.0.1:${port}`,

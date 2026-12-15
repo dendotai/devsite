@@ -32,6 +32,8 @@ final class NodeCore: @unchecked Sendable {
     private let publishedProjects = NIOLockedValueBox<[String: Project]>([:])
     /// The connections to each live project's dev server, by its port.
     private let pools = NIOLockedValueBox<[Int: DevServerPool]>([:])
+    /// The watch on each dev server's process. On the loop.
+    var processWatches: [DevServerProcess: any DispatchSourceProcess] = [:]
     private let boundPortBox = NIOLockedValueBox(0)
 
     /// The port the loopback listener binds; it differs from the port asked for only when that is 0.
@@ -108,29 +110,6 @@ final class NodeCore: @unchecked Sendable {
     func save() {
         state.peerPorts = peerPorts.withLockedValue { $0 }
         do { try writeState(file, state) } catch { logError("cannot write \(file): \(error)") }
-    }
-
-    /// A start of a project's dev server. A port the OS gave a dead dev server can go to the next one, so the project that held it is no longer live.
-    func register(_ name: String, _ project: Project) {
-        var next = state
-        for (other, var held) in next.projects where held.port == project.port {
-            held.live = false
-            next.projects[other] = held
-        }
-        next.projects[name] = project
-        _ = removeUnused(&next)
-        state = next
-        loggedOffline.withLockedValue { _ = $0.remove(name) }
-        save()
-    }
-
-    /// A dev server that stopped with no stop request (Ctrl-C, a crash) is found here, at the first request that cannot reach it.
-    func markNotLive(_ name: String, port: Int, because reason: String) {
-        guard var project = state.projects[name], project.live, project.port == port else { return }
-        logError("\(name) is not live: \(reason)")
-        project.live = false
-        state.projects[name] = project
-        save()
     }
 
     var home: String {
@@ -335,6 +314,7 @@ public func startNode(
     }
     // Read before the first request: with no list of the other machines, a name live on one of them would get the offline page.
     let net = blocking { await readTailnet(env: env) }
+    try core.loop.submit { core.endStoppedProcesses() }.wait()
     core.tailnetBox.withLockedValue { $0 = net }
     let channel: Channel
     do {

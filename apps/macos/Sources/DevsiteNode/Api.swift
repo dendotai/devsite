@@ -1,5 +1,6 @@
 // The API on the node's own address: `GET /status`, `GET /peers`, `POST /peer-ports`, `POST /route`, `PUT /projects/<name>`, `POST /projects/<name>/stop`, and Caddy's certificate ask.
 import Foundation
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 
@@ -184,16 +185,36 @@ extension RequestHandler {
             let project = Project(
                 project: fields["project"] as? String ?? name, port: port, folder: folder, machine: core.machine,
                 live: true,
-                lastUsed: daysAgo(0), devsiteVersion: projectVersion,
-                startCommand: startCommand,
+                lastUsed: moment(Date()), devsiteVersion: projectVersion,
+                startCommand: startCommand, process: pid.flatMap { DevServerProcess(pid: $0) },
             )
-            self.afterChange(context: context) { core.register(name, project) } answer: {
-                // The answer names the node's version, so `bun dev` says the node updates now (ADR 0008).
-                let updating = core.startUpdateCheck(forProjectVersion: projectVersion)
-                let headers: HTTPHeaders = updating ? ["devsite-update": devsiteVersion] : [:]
+            let first = NIOLockedValueBox<Project?>(nil)
+            self.afterChange(context: context) {
+                core.register(name, project)
+                first.withLockedValue { $0 = core.state.earlier[name]?.last }
+            } answer: {
+                let headers = self.headers(forStartOf: projectVersion, first: first.withLockedValue { $0 })
                 self.respondJson(context: context, head: head, status: .ok, core.project(name), headers: headers)
             }
         }
+    }
+}
+
+extension RequestHandler {
+    /// What `bun dev` tells its user after a start. first: the dev server that gets the name back when this one ends.
+    private func headers(forStartOf projectVersion: String, first: Project?) -> HTTPHeaders {
+        var headers = HTTPHeaders()
+        // The node's version, so `bun dev` says the node updates now (ADR 0008).
+        if core.startUpdateCheck(forProjectVersion: projectVersion) {
+            headers.add(name: "devsite-update", value: devsiteVersion)
+        }
+        // Percent-encoded, as a header holds ASCII only.
+        if let path = (first?.folder).map(core.shownFolder)?
+            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+        {
+            headers.add(name: "devsite-also-in", value: path)
+        }
+        return headers
     }
 }
 
