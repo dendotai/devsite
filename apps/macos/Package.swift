@@ -34,7 +34,7 @@ let package = Package(
         .target(name: "DevsiteMachine"),
         // What the node and its clients agree on: the answers, the ports, the headers, the name rule, the version comparison.
         .target(name: "DevsiteNodeApi"),
-        // What the machine commands share: a check, a step, the one sudo call, the questions, the diff.
+        // What the machine commands share: a check, a step, the one sudo call, the questions, the diff, and how a command runs and prints.
         .target(name: "DevsiteSteps", dependencies: ["DevsiteMachine"]),
         .target(
             name: "DevsiteNode",

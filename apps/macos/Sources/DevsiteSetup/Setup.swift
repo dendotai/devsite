@@ -1,4 +1,4 @@
-// `devsite setup`: runs the checks `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
+// `devsite setup`: runs the checks of this machine `doctor` runs, plans a step for each red check it can fix, prints the plan, asks once, runs the steps, and checks again (ADR 0007). `bunx devsite init` installs devsite.app and runs it with init's flags.
 import DevsiteMachine
 import DevsiteSteps
 
@@ -116,14 +116,14 @@ extension Context {
         defer { closeAskTerminal(terminal) }
         write("\(paint(.bold, "devsite setup"))\n")
         let read = await readMachine(settings, found, for: .setup)
+        printSection("Checks", read.checks)
         let input = PlanInput(
             read: read, caddy: caddy, settings: settings, piped: piped, caImport: caImport, terminal: terminal,
         )
         let plan = await planSteps(input, temps)
-        printSection("Checks", read.checks.map { withoutRerun($0, plan.steps) })
         let changes = (caddy?.plan.changes ?? []) + plan.rootFileChanges
         // Printed until Caddy has the route, so a set-up machine prints nothing.
-        let routeMissing = read.checks.contains { $0.isRed && $0.hasStep && Set.caddyLoad.contains($0.id) }
+        let routeMissing = read.checks.contains { $0.needsStep(in: .caddyLoad) }
         let jsonHelp = try caddy.map { $0.plan.printsJson && (!$0.plan.changes.isEmpty || routeMissing) } == true
             ? adaptedJson() : ""
         if options.dryRun {
@@ -294,7 +294,7 @@ extension Context {
                 let text = steps[index].text
                 changed.state = .red(fix: "read the output of the step \"\(text)\" above: it ran and this is still red")
             }
-            return withoutRerun(changed, steps)
+            return changed
         }
         printSection("Checks after this run", checksAfter)
         printNextSteps(steps)
@@ -303,28 +303,17 @@ extension Context {
         }
         let waits = steps.contains { $0.handedLine != nil && !$0.fixes.isEmpty }
         let red = checksAfter.filter(\.isRed)
-        if waits {
-            return red.contains { handedStep($0) != nil }
-        }
         if red.isEmpty {
-            write("\nFrom now on, run `bun dev` in any project; it needs no sudo.\n")
-        } else if !red.contains(where: { step(for: $0) { _ in true } != nil }) {
-            // A red check can follow from one whose step failed or was skipped, so the note waits until no red check has a step.
-            write("\nThe steps are done, but \(noStepNote(red.count))\n")
+            if !waits {
+                write("\nFrom now on, run `bun dev` in any project; it needs no sudo.\n")
+            }
+        } else if !red.contains(where: \.hasStep) {
+            // A red check can follow from one that has a step, so the note waits until none is left.
+            let note = noStepNote(red.count)
+            write(waits ? "\nN\(note.dropFirst())\n" : "\nThe steps are done, but \(note)\n")
         }
-        return false
+        return red.contains { handedStep($0) != nil }
     }
-}
-
-/// A certificate check that no step of the plan fixes, as with a Caddy that already holds devsite's route and has no config file to load: its fix line would send the user back to this same setup.
-private func withoutRerun(_ check: Check, _ steps: [Step]) -> Check {
-    guard check.id == .caddyChain, case .red(initFix) = check.state,
-          !steps.contains(where: { $0.fixes.contains(check.id) }) else { return check }
-    var changed = check
-    changed.state = .red(
-        fix: "make Caddy serve port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that holds it",
-    )
-    return changed
 }
 
 /// What the setup says of the checks that stay red with no step of its own for them.

@@ -187,7 +187,22 @@ private let apiPaths: [String: (Int, String)] = [
     let result = machine.run(["setup"])
     #expect(result.stdout.contains("""
     — no certificate served for web.internal on 127.0.0.1:443
-          fix: make Caddy serve port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that holds it
+          fix: Caddy must hold port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that does
     """))
     #expect(result.stdout.contains("The setup changed nothing: no step fixes the red check above."))
+    machine.fake("open", "exit 0")
+    write("", to: "\(machine.home)/Library/Application Support/devsite/update-installed")
+    #expect(!machine.run(["after-update"]).programs.contains("open"))
+}
+
+@Test func `a JSON config, a stopped Caddy, and caddy.run manual: the fix names the admin address and the setting`(
+) throws {
+    let (machine, path) = try jsonMachine()
+    machine.settings(["caddy": ["config": path, "run": "manual"]])
+    machine.fake("ps", "exit 0")
+    machine.env["DEVSITE_CADDY_ADMIN"] = closedUrl
+    #expect(machine.run(["setup", "--dry-run"]).stdout.contains("""
+          fix: start Caddy the way you run it, with its admin API on \(closedUrl); caddy.run is manual in your devsite \
+    settings, so init does not start Caddy
+    """))
 }

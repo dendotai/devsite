@@ -103,8 +103,8 @@ package func sortSteps(_ steps: [Step]) -> [Step] {
 }
 
 /// A step heading sits two spaces in, and what the step shows under it five.
-package let stepIndent = "  "
-package let detailIndent = "     "
+private let stepIndent = "  "
+private let detailIndent = "     "
 
 /// The script of the one sudo call: each step's commands in a chain, and each step after a failed one still runs; the script fails when any step failed.
 package func rootScript(_ steps: [[[String]]]) -> String {
@@ -113,7 +113,7 @@ package func rootScript(_ steps: [[[String]]]) -> String {
 }
 
 package extension Context {
-    func stepLine(_ step: Step, _ index: Int, _ total: Int, inPlan: Bool) -> String {
+    private func stepLine(_ step: Step, _ index: Int, _ total: Int, inPlan: Bool) -> String {
         let tag = switch step.action {
         case .root: "  \(paint(.yellow, "[sudo]"))"
         case .manual: "  \(paint(.cyan, "[manual]"))"

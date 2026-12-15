@@ -23,13 +23,13 @@ package extension Set<CheckId> {
     }
 }
 
-/// hasStep: a setup step changes what this check reads. A red one gets that step; a green or skipped one waits on it while the step is the user's to do.
+/// hasStep: a setup step changes what this check reads. A red one gets that step in the plan; a green or skipped one waits on it while the step is the user's to do.
 package struct Check {
     package let id: CheckId
     package var state: CheckState
     package let label: String
     package var detail: String?
-    package let hasStep: Bool
+    package var hasStep: Bool
 
     package static func green(_ id: CheckId, _ label: String) -> Check {
         green(id, label, nil, hasStep: false)
@@ -68,6 +68,11 @@ package struct Check {
             return true
         }
         return false
+    }
+
+    /// Red, one of `ids`, and with a setup step that fixes it.
+    package func needsStep(in ids: Set<CheckId>) -> Bool {
+        isRed && hasStep && ids.contains(id)
     }
 
     package var isGreen: Bool {

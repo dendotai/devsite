@@ -1,4 +1,4 @@
-// The setup's local HTTP calls: the devsite node and Caddy's admin API.
+// The local HTTP calls of `doctor`, the setup, and `uninstall`: the devsite node and Caddy's admin API.
 import Foundation
 
 /// One HTTP answer: its status and body.

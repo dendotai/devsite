@@ -9,7 +9,7 @@ enum FoundCaddy {
     case known(KnownInstall, Storage)
 }
 
-/// Who prints the checks: a fix line the setup prints never sends the user back to the setup.
+/// Who prints the checks: where no setup step fixes a red check, the setup's fix line names no rerun of the setup.
 enum ChecksPrinter {
     case doctor
     case setup
@@ -56,13 +56,21 @@ extension Context {
     }
 
     func readMachine(_ settings: Settings, _ caddy: FoundCaddy, for printer: ChecksPrinter) async -> MachineReading {
+        await readMachine(settings, caddy, for: printer) { _ in }
+    }
+
+    /// nodeRead: gets the node's checks at once, as the checks after them can wait seconds for another machine or for Caddy.
+    func readMachine(
+        _ settings: Settings, _ caddy: FoundCaddy, for printer: ChecksPrinter, nodeRead: (CheckSection) -> Void,
+    ) async -> MachineReading {
         let node = await readNode()
-        var nodeSection = nodeChecks(node)
-        var peers: [PeerState] = []
+        var listeners: [Check] = []
         if case let .answered(status) = node {
-            nodeSection += tailnetListenerChecks(status.tailnetListeners ?? [])
-            peers = await readPeers()
+            listeners = tailnetListenerChecks(status.tailnetListeners ?? [])
         }
+        let nodeSection = CheckSection(heading: "devsite node (\(nodeAddress))", checks: nodeChecks(node) + listeners)
+        nodeRead(nodeSection)
+        let peers = node.isAnswered ? await readPeers() : []
         let secret = secretState()
         let dns = probeDnsmasq(settings, peers)
         var caddySection = await caddySectionChecks(caddy, node, settings, for: printer)
@@ -75,7 +83,7 @@ extension Context {
         ]
         return MachineReading(
             node: node, caddy: caddy, peers: peers, secret: secret, dns: dns,
-            nodeSection: CheckSection(heading: "devsite node (\(nodeAddress))", checks: nodeSection),
+            nodeSection: nodeSection,
             sections: sections.filter { !$0.checks.isEmpty },
         )
     }
@@ -87,14 +95,37 @@ extension Context {
         case let .unknown(why):
             return [.red(.caddyKnown, "devsite knows this machine's Caddy install", why, fix: unknownFix())]
         case let .known(install, storage):
-            let printedJsonFix = switch printer {
-            case .doctor: jsonFix
-            case .setup: jsonFixInSetup
-            }
-            return await caddyChecks(
+            let checks = await caddyChecks(
                 install, storage, cert: certTarget(node), runManual: settings.caddyRunManual,
-                loadFix: setupPrintsJson(install, settings) ? printedJsonFix : nil,
             )
+            return withLoadFixes(checks, install, settings, for: printer)
+        }
+    }
+
+    /// The fixes of the checks a load of Caddy's config would fix, for the Caddys the setup loads no config into: one whose JSON it prints for the user, and one with no config file that already holds devsite's route.
+    private func withLoadFixes(
+        _ checks: [Check], _ install: KnownInstall, _ settings: Settings, for printer: ChecksPrinter,
+    ) -> [Check] {
+        let fix: String
+        let hasStep: Bool
+        if setupPrintsJson(install, settings) {
+            fix = printer == .doctor ? jsonFix : jsonFixInSetup
+            hasStep = true
+        } else if case .api = install.config,
+                  !checks.contains(where: { $0.needsStep(in: [.caddyRoute, .caddyGuard]) })
+        {
+            let port = "Caddy must hold port 443: `lsof -nP -iTCP:443 -sTCP:LISTEN` names the program that does"
+            fix = printer == .doctor ? "\(initFix); if this stays red, \(port)" : port
+            hasStep = false
+        } else {
+            return checks
+        }
+        return checks.map { check in
+            guard check.needsStep(in: .caddyLoad) else { return check }
+            var changed = check
+            changed.state = .red(fix: fix)
+            changed.hasStep = hasStep
+            return changed
         }
     }
 }

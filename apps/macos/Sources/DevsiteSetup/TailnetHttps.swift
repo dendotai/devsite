@@ -1,4 +1,4 @@
-// `doctor`'s HTTPS request to a running project's `.internal` name over this machine's Tailscale IP (#250). The macOS firewall lets loopback through, so the checks that call 127.0.0.1 stay green while it drops every connection from another machine; this request takes the path the other machines take.
+// The HTTPS request to a running project's `.internal` name over this machine's Tailscale IP (#250). The macOS firewall lets loopback through, so the checks that call 127.0.0.1 stay green while it drops every connection from another machine; this request takes the path the other machines take.
 import DevsiteSteps
 
 private let requestSeconds = 5.0

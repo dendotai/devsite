@@ -220,17 +220,20 @@ extension Context {
                 fix: "make Caddy's admin API listen on \(adminBase): the admin option in \(config)",
             )
         }
-        // A start runs Homebrew's Caddyfile, so a Caddy with another config is the user's to start.
-        guard case .homebrew = install.kind, install.config.caddyfilePath != nil else {
+        guard case .homebrew = install.kind else {
             return .red(.caddyAdmin, label, why, fix: "start Caddy the way you run it")
         }
-        let fix = runManual
-            ? """
+        // A start runs Homebrew's Caddyfile, so a Caddy with another config is the user's to start.
+        let hasStep = install.config.caddyfilePath != nil
+        let fix = if runManual {
+            """
             start Caddy the way you run it, with its admin API on \(adminBase); \(manualNote("caddy.run")), \
             so init does not start Caddy
             """
-            : initFix
-        return .red(.caddyAdmin, label, why, fix: fix, hasStep: true)
+        } else {
+            hasStep ? initFix : "start Caddy the way you run it"
+        }
+        return .red(.caddyAdmin, label, why, fix: fix, hasStep: hasStep)
     }
 
     /// The firewall lets loopback through, so a block shows only to other machines: their `.internal` requests close during the TLS handshake. None when the firewall is off or no Caddy runs.
@@ -255,9 +258,9 @@ extension Context {
         return .green(.caddyProgram, label)
     }
 
-    /// cert: the name the certificate checks open, or why they are skipped. runManual: as for adminDown. loadFix: the fix of a check a load would fix, for a Caddy that the setup prints devsite's JSON for in place of a load.
+    /// cert: the name the certificate checks open, or why they are skipped. runManual: as for adminDown.
     func caddyChecks(
-        _ install: KnownInstall, _ storage: Storage, cert: CertTarget, runManual: Bool, loadFix: String?,
+        _ install: KnownInstall, _ storage: Storage, cert: CertTarget, runManual: Bool,
     ) async -> [Check] {
         let installLabel = "Caddy is installed"
         let installCheck: Check = if case let .homebrew(prefix) = install.kind, !install.installed {
@@ -282,13 +285,7 @@ extension Context {
             checks.append(.skipped(.caddyRoute, "devsite's route", "it needs the admin API"))
         }
         checks += await certChecks(cert, storage, adminUp: adminUp)
-        guard let loadFix else { return checks }
-        return checks.map { check in
-            guard check.isRed, check.hasStep, Set.caddyLoad.contains(check.id) else { return check }
-            var changed = check
-            changed.state = .red(fix: loadFix)
-            return changed
-        }
+        return checks
     }
 }
 

@@ -122,9 +122,10 @@ extension Context {
         }
         write("\(paint(.bold, "devsite doctor"))\n")
 
-        let reading = await readMachine(settings, for: .doctor)
+        let reading = await readMachine(settings, findCaddyAndStorage(settings), for: .doctor) { section in
+            printSection(section.heading, section.checks)
+        }
         var checks = reading.checks
-        printSection(reading.nodeSection.heading, reading.nodeSection.checks)
         printSetup(reading)
         for section in reading.sections {
             printSection(section.heading, section.checks)

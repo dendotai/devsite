@@ -110,3 +110,31 @@ private extension Machine {
         try? FileManager.default.removeItem(atPath: caddyFirewallWatcher)
     }
 }
+
+@Test func `a check that turns red only after the run and has a step: no line says that no step fixes it`() throws {
+    let machine = Machine()
+    try machine.caddyRuns(routes: [nodeRoute()])
+    try machine.nodeStartsOnRegister(status: ["answersOnTailnet": false])
+    machine.fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
+    case "$1" in
+    --getglobalstate) echo 'Firewall is enabled. (State = 1)' ;;
+    --listapps) printf '\(machine.caddyAllowedEntry)' ;;
+    --getappblocked) echo "Incoming connection to $2 is blocked " ;;
+    esac
+    """)
+    let after = afterRun(machine.run(["setup"], typing: "y"))
+    #expect(after.contains("✗ the macOS firewall lets other machines reach the devsite node"))
+    #expect(after.contains("      fix: run `bunx devsite init`\n"))
+    #expect(!after.contains("o step fixes"))
+}
+
+@Test func `a step handed to the user and a red check no step fixes: the setup says so after its next steps`() throws {
+    let machine = try httpsRed()
+    machine.settings(["caddy": ["run": "manual"]])
+    machine.caddyAnswers(routes: [nodeRoute()])
+    machine.staleRoute()
+    let after = afterRun(machine.run(["setup"], typing: "y"))
+    #expect(after.contains("waits on step 2 below"))
+    #expect(after.contains("✗ \(httpsLabel)"))
+    #expect(after.hasSuffix("\nNo step fixes the red check above. Follow the fix shown under it.\n"))
+}

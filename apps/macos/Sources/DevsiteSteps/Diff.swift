@@ -71,7 +71,7 @@ package extension Context {
     }
 
     /// diff's contract: exit 0 identical, exit 1 different; any other exit must never read as a change and lead to a write over a diff nobody saw. By its full path, as tests put only stand-ins on PATH.
-    func unifiedDiff(_ change: FileChange, _ temps: TempFiles) throws -> String {
+    private func unifiedDiff(_ change: FileChange, _ temps: TempFiles) throws -> String {
         let current = exists(change.abs) ? change.abs : "/dev/null"
         let label = current == "/dev/null" ? "/dev/null" : change.rel
         let diff = exec(
@@ -84,7 +84,7 @@ package extension Context {
         return diff.raw
     }
 
-    func paintDiff(_ diff: String) -> String {
+    private func paintDiff(_ diff: String) -> String {
         diff.split(separator: "\n", omittingEmptySubsequences: false).map { line in
             if line.hasPrefix("+++ ") || line.hasPrefix("--- ") {
                 return paint(.bold, String(line))
@@ -100,7 +100,7 @@ package extension Context {
     }
 
     /// The diff names a file by its path under the Caddyfile's directory, so its heading says which directory that is.
-    func relativeNote(_ changes: [FileChange]) -> String {
+    private func relativeNote(_ changes: [FileChange]) -> String {
         guard let change = changes.first(where: { $0.rel != $0.abs }),
               change.abs.hasSuffix("/\(change.rel)") else { return "" }
         return " (relative paths are in \(change.abs.dropLast(change.rel.count + 1)))"
