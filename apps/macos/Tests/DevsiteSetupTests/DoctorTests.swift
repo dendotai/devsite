@@ -374,22 +374,21 @@ private let tick = "✓"
     #expect(unknown.status == 1)
 }
 
-@Test func `a settings file that is not a JSON object reads as JavaScript's Object.entries reads it`() {
+@Test func `a settings file that holds no JSON object, or that devsite cannot open, stops doctor`() {
     let machine = Machine()
     let file = "\(machine.home)/Library/Application Support/devsite/config.json"
-    for text in [#"["caddy"]"#, #""caddy""#] {
+    for text in [#"["caddy"]"#, #""caddy""#, "[]", "1", "true", "null"] {
         write(text, to: file)
         let result = machine.run()
-        #expect(result.stderr.contains("\(file): unknown setting 0 (known: caddy.config"))
+        #expect(result.stderr == "\(file) must hold a JSON object, not \(text)\n")
         #expect(result.status == 1)
-    }
-    for text in ["[]", #""""#, "1", "true", "null"] {
-        write(text, to: file)
-        #expect(machine.run().stderr.isEmpty)
     }
     write("{caddy", to: file)
     let invalid = machine.run()
     #expect(invalid.stderr.hasPrefix("\(file) is not valid JSON: "))
     #expect(!invalid.stderr.contains("correct format"))
     #expect(invalid.status == 1)
+    write("{}", to: file)
+    chmod(file, 0)
+    #expect(machine.run().stderr == "\(file) cannot be read\n")
 }

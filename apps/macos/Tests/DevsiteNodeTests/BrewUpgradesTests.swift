@@ -136,9 +136,18 @@ private final class Brew {
     #expect(brew.actions.isEmpty)
 }
 
-@Test func `an unknown setting in the settings file: the node neither notifies nor restarts`() throws {
+@Test(arguments: [#"{"caddy":{"rum":"manual"}}"#, "[]", "null", "{"])
+func `a settings file devsite cannot use: the node neither notifies nor restarts`(_ text: String) throws {
     let brew = try Brew(caddyStarted: longAgo, allowed: false)
-    brew.settings(#"{"caddy":{"rum":"manual"}}"#)
+    brew.settings(text)
+    brew.repair()
+    #expect(brew.actions.isEmpty)
+}
+
+@Test func `a settings file devsite cannot open: the node neither notifies nor restarts`() throws {
+    let brew = try Brew(caddyStarted: longAgo, allowed: false)
+    brew.settings("{}")
+    chmod("\(brew.dir)/home/Library/Application Support/devsite/config.json", 0)
     brew.repair()
     #expect(brew.actions.isEmpty)
 }

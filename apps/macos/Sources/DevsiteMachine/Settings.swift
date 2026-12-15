@@ -53,33 +53,32 @@ package func jsonText(_ value: Any) -> String {
     return String(bytes: data, encoding: .utf8) ?? ""
 }
 
-/// The keys and values JavaScript's `Object.entries` gives a JSON value: an array's and a string's indexes as keys, and none for a number, a bool, or null.
-private func entries(_ raw: Any) -> [(key: String, value: Any)] {
-    if let object = raw as? [String: Any] {
-        return object.sorted { $0.key < $1.key }
+/// The sections the file holds; none for a missing file.
+private func readSections(_ path: String) throws(SettingsError) -> [String: Any] {
+    guard exists(path) else { return [:] }
+    guard let data = FileManager.default.contents(atPath: path) else {
+        throw SettingsError(message: "\(path) cannot be read")
     }
-    if let array = raw as? [Any] {
-        return array.enumerated().map { (String($0.offset), $0.element) }
+    let raw: Any
+    do {
+        raw = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+    } catch {
+        let detail = (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String ?? error.localizedDescription
+        throw SettingsError(message: "\(path) is not valid JSON: \(detail)")
     }
-    if let text = raw as? String {
-        return text.enumerated().map { (String($0.offset), String($0.element)) }
+    guard let sections = raw as? [String: Any] else {
+        throw SettingsError(message: "\(path) must hold a JSON object, not \(jsonText(raw))")
     }
-    return []
+    return sections
 }
 
 /// A missing file is no settings. A file devsite cannot use stops the command: a setting the user wrote and devsite ignored would act on the shared thing the user took over.
 package func readSettings(_ env: [String: String]) -> Result<Settings, SettingsError> {
     let path = settingsFile(env)
     var settings = Settings()
-    guard let data = FileManager.default.contents(atPath: path) else { return .success(settings) }
-    let raw: Any
-    do {
-        raw = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-    } catch {
-        let detail = (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String ?? error.localizedDescription
-        return .failure(SettingsError(message: "\(path) is not valid JSON: \(detail)"))
-    }
-    for (section, value) in entries(raw) {
+    let sections: [String: Any]
+    do { sections = try readSections(path) } catch { return .failure(error) }
+    for (section, value) in sections.sorted(by: { $0.key < $1.key }) {
         guard let sectionRules = rules.first(where: { $0.section == section })?.keys else {
             return .failure(SettingsError(message: "\(path): unknown setting \(section) (known: \(known))"))
         }
