@@ -166,3 +166,17 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: machine.caddyFirewallWatcher))
     #expect(result.status == 0)
 }
+
+@Test func `uninstall on a machine with the Caddy firewall watcher and no dnsmasq of devsite's names no dnsmasq`(
+) throws {
+    let devsite = try UninstallMachine(DevsiteParts(dnsmasq: false, caddyFirewall: true))
+    let result = devsite.uninstall()
+    #expect(result.status == 0)
+    let plan = before(removeQuestion, in: result.stdout)
+    #expect(plan.contains("stop devsite's Caddy firewall watcher"))
+    #expect(!plan.contains("dnsmasq"))
+    let script = devsite.sudoScripts.first ?? ""
+    #expect(!script.contains("dnsmasq"))
+    let rootDir = (devsite.machine.caddyFirewallWatcher as NSString).deletingLastPathComponent
+    #expect(!FileManager.default.fileExists(atPath: rootDir))
+}

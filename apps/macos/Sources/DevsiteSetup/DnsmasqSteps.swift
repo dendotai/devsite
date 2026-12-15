@@ -240,21 +240,22 @@ extension Context {
 }
 
 extension Context {
-    /// The root commands that stop devsite's dnsmasq and delete its files, for `uninstall`; nil when none of them is left. A dnsmasq of the user's own is never touched (ADR 0003), and a firewall entry the user had before the watcher ran stays, as the watcher records only the entries it added.
-    func removeDnsmasqCommands() -> [RootCommand]? {
+    /// Stops devsite's dnsmasq and deletes its files, for `uninstall`; nil when none of them is left. A dnsmasq of the user's own is never touched (ADR 0003), and a firewall entry the user had before the watcher ran stays, as the watcher records only the entries it added.
+    func removeDnsmasq() -> RootRemoval? {
         let paths = dnsmasqPaths
-        let dir = paths.rootDir
         let loaded = dnsmasqLoaded
-        guard loaded || exists(paths.plist) || exists(dir) else { return nil }
+        let files = [paths.plist, paths.conf, paths.watcher, paths.firewallAdded].filter(exists)
+        guard loaded || !files.isEmpty else { return nil }
         let unload = loaded ? [
             RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]),
             waitUntilUnloaded(dnsmasqLabel, "devsite's dnsmasq"),
         ] :
             []
-        return unload + removeFirewallEntries(recordedIn: paths.firewallAdded) + [
-            RootCommand(["rm", "-f", paths.plist]),
-            RootCommand(["rm", "-rf", dir]),
-        ]
+        return RootRemoval(
+            text: "stop devsite's dnsmasq and remove its LaunchDaemon and root files", files: files,
+            commands: unload + removeFirewallEntries(recordedIn: paths.firewallAdded)
+                + (files.isEmpty ? [] : [RootCommand(["rm", "-f"] + files)]),
+        )
     }
 
     /// The root commands that remove the firewall entries one of devsite's watchers recorded as its own, while the firewall still lists them.

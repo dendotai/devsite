@@ -172,15 +172,18 @@ extension Context {
         return ([step], changes)
     }
 
-    /// The root commands that stop the watcher, remove the firewall entries it added, and delete its files, for `uninstall`; nil when none of them is left. An entry the user or the setup added stays, as the watcher records only the ones it added.
-    func removeCaddyFirewallCommands() -> [RootCommand]? {
+    /// Stops the watcher, removes the firewall entries it added, and deletes its files, for `uninstall`; nil when none of them is left. An entry the user or the setup added stays, as the watcher records only the ones it added.
+    func removeCaddyFirewall() -> RootRemoval? {
         let paths = caddyFirewallPaths
         let loaded = caddyFirewallLoaded
         let files = [paths.plist, paths.watcher, paths.firewallAdded].filter(exists)
         guard loaded || !files.isEmpty else { return nil }
         let unload = loaded ? unloadCaddyFirewallCommands : []
-        return unload + removeFirewallEntries(recordedIn: paths.firewallAdded)
-            + [RootCommand(["rm", "-f"] + [paths.plist, paths.watcher, paths.firewallAdded])]
+        return RootRemoval(
+            text: "stop devsite's Caddy firewall watcher and remove its LaunchDaemon and root files", files: files,
+            commands: unload + removeFirewallEntries(recordedIn: paths.firewallAdded)
+                + (files.isEmpty ? [] : [RootCommand(["rm", "-f"] + files)]),
+        )
     }
 
     private var unloadCaddyFirewallCommands: [RootCommand] {

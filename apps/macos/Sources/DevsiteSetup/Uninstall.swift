@@ -22,6 +22,13 @@ enum CaddyRemovalPlan {
     case plan(CaddyRemoval)
 }
 
+/// One root step of uninstall. files: the ones it deletes, which the plan names.
+struct RootRemoval {
+    let text: String
+    var files: [String]
+    var commands: [RootCommand]
+}
+
 /// One question about a thing the user or other machines also use. The question carries no [Y/n]: the prompt adds it from defaultYes.
 struct SharedItem {
     let heading: String
@@ -203,25 +210,18 @@ extension Context {
         return sortSteps(steps)
     }
 
-    /// devsite's root LaunchDaemons and files, removed in the one sudo call.
+    /// devsite's root LaunchDaemons and files, removed in the one sudo call. The directory both daemons' files share goes in the last step, whichever that is.
     private func rootFileSteps() -> [Step] {
-        var steps: [Step] = []
-        if let commands = removeCaddyFirewallCommands() {
-            let paths = caddyFirewallPaths
-            steps.append(Step(
-                text: "stop devsite's Caddy firewall watcher and remove its LaunchDaemon and root files",
-                details: [paths.plist, paths.watcher].filter(exists), fixes: [],
-                action: .root(commands),
-            ))
+        var removals = [removeCaddyFirewall(), removeDnsmasq()].compactMap(\.self)
+        let dir = dnsmasqPaths.rootDir
+        if exists(dir) {
+            var last = removals.popLast() ?? RootRemoval(text: "remove devsite's root files", files: [], commands: [])
+            last.files.append(dir)
+            last.commands.append(RootCommand(["rm", "-rf", dir]))
+            removals.append(last)
         }
-        if let commands = removeDnsmasqCommands() {
-            let paths = dnsmasqPaths
-            steps.append(Step(
-                text: "stop devsite's dnsmasq and remove its LaunchDaemon and root files",
-                details: [paths.plist, paths.rootDir], fixes: [],
-                action: .root(commands),
-            ))
+        return removals.map { removal in
+            Step(text: removal.text, details: removal.files, fixes: [], action: .root(removal.commands))
         }
-        return steps
     }
 }
