@@ -57,7 +57,7 @@ func tailscale(_ args: [String], env: [String: String]) async -> String? {
     if let standIn = env["DEVSITE_TAILSCALE"], !standIn.isEmpty {
         return await run(standIn, args, env: cliEnv, seconds: tailscaleSeconds)
     }
-    let cli = programPath("tailscale", env: env) ?? tailscaleAppCli
+    let cli = programPath("tailscale", env: withHomebrewPath(env)) ?? tailscaleAppCli
     return await run(cli, args, env: cliEnv, seconds: tailscaleSeconds)
 }
 
