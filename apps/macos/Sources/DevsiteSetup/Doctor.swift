@@ -32,12 +32,15 @@ extension Context {
         func line(_ text: String) {
             write("  \(text)\n")
         }
-        func dnsmasqLines() {
-            let paths = dnsmasqPaths
+        func rootLines() {
+            let (paths, watcher) = (dnsmasqPaths, caddyFirewallPaths)
             line("dnsmasq: \(describeDnsmasq(reading.dns))")
-            let rootFiles = [paths.conf, paths.watcher, paths.firewallAdded].map(pathOrNotWritten)
-            line("devsite's root files: \(rootFiles.joined(separator: ", "))")
+            let rootFiles = [
+                paths.conf, paths.watcher, paths.firewallAdded, watcher.watcher, watcher.firewallAdded,
+            ]
+            line("devsite's root files: \(rootFiles.map(pathOrNotWritten).joined(separator: ", "))")
             line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(paths.plist))")
+            line("devsite's Caddy firewall LaunchDaemon: \(pathOrNotWritten(watcher.plist))")
         }
         write("\n\(paint(.bold, "Setup"))\n")
         line("devsite's files: \(supportDir)")
@@ -53,7 +56,7 @@ extension Context {
             if case let .unknown(why) = reading.caddy {
                 line("Caddy: an install devsite does not know (\(why))")
             }
-            dnsmasqLines()
+            rootLines()
             return
         }
         line("Caddy: \(describeKind(install))")
@@ -69,7 +72,7 @@ extension Context {
         line("Service manager: \(manager)")
         line("Runs as: \(install.user == .root ? "root" : "you") (\(install.userSource))")
         line("Caddy storage: \(storage.root ?? "not read by devsite") (\(storage.source))")
-        dnsmasqLines()
+        rootLines()
     }
 
     /// A name the node holds for a folder outside this repo belongs to another project: the two would take turns at one URL.
