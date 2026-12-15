@@ -9,11 +9,6 @@ let caddyFirewallLabel = "ai.den.devsite.caddy-firewall"
 struct CaddyFirewallPaths {
     let watcher: String
     let plist: String
-
-    /// The paths the watcher added to the macOS firewall's list, one per line, for `uninstall` to remove.
-    var firewallAdded: String {
-        "\((watcher as NSString).deletingLastPathComponent)/caddy-firewall-added"
-    }
 }
 
 // The script is one string, longer than a function body may be.
@@ -100,7 +95,7 @@ private let watcherLabel = "devsite's Caddy firewall watcher and LaunchDaemon ar
 extension Context {
     var caddyFirewallPaths: CaddyFirewallPaths {
         CaddyFirewallPaths(
-            watcher: "\(dnsmasqPaths.rootDir)/caddy-firewall.zsh",
+            watcher: "\(rootFilesDir(env))/caddy-firewall.zsh",
             plist: systemPath("Library", "LaunchDaemons", "\(caddyFirewallLabel).plist"),
         )
     }
@@ -151,7 +146,7 @@ extension Context {
         let paths = caddyFirewallPaths
         let changes = caddyFirewallChanges(prefix: prefix)
         let owner = ["-m", "644", "-o", "root", "-g", "wheel"]
-        let writes = changes.isEmpty ? [] : [RootCommand(["install", "-d", "-m", "755", dnsmasqPaths.rootDir])]
+        let writes = changes.isEmpty ? [] : [RootCommand(["install", "-d", "-m", "755", rootFilesDir(env)])]
             + changes.map { RootCommand(["install"] + owner + [temps.write($0.next), $0.abs]) }
         let loaded = caddyFirewallLoaded
         let plistChanged = changes.contains { $0.abs == paths.plist }
@@ -172,17 +167,16 @@ extension Context {
         return ([step], changes)
     }
 
-    /// Stops the watcher, removes the firewall entries it added, and deletes its files, for `uninstall`; nil when none of them is left. An entry the user or the setup added stays, as the watcher records only the ones it added.
+    /// Stops the watcher and deletes its files, for `uninstall`; nil when none of them is left.
     func removeCaddyFirewall() -> RootRemoval? {
         let paths = caddyFirewallPaths
         let loaded = caddyFirewallLoaded
-        let files = [paths.plist, paths.watcher, paths.firewallAdded].filter(exists)
+        let files = [paths.plist, paths.watcher, FirewallRecord.caddyWatcher.path(env)].filter(exists)
         guard loaded || !files.isEmpty else { return nil }
         let unload = loaded ? unloadCaddyFirewallCommands : []
         return RootRemoval(
             text: "stop devsite's Caddy firewall watcher and remove its LaunchDaemon and root files", files: files,
-            commands: unload + removeFirewallEntries(recordedIn: paths.firewallAdded)
-                + (files.isEmpty ? [] : [RootCommand(["rm", "-f"] + files)]),
+            commands: unload + (files.isEmpty ? [] : [RootCommand(["rm", "-f"] + files)]),
         )
     }
 

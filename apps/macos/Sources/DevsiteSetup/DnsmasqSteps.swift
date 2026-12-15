@@ -197,9 +197,8 @@ extension Context {
     func planDnsmasq(_ dnsmasq: Dnsmasq, _ temps: TempFiles) -> DnsmasqPlan {
         let paths = dnsmasq.paths
         let changes = dnsmasqChanges(dnsmasq)
-        let dir = paths.rootDir
         let owner = ["-m", "644", "-o", "root", "-g", "wheel"]
-        let writes = changes.isEmpty ? [] : [RootCommand(["install", "-d", "-m", "755", dir])]
+        let writes = changes.isEmpty ? [] : [RootCommand(["install", "-d", "-m", "755", rootFilesDir(env)])]
             + changes.map { RootCommand(["install"] + owner + [temps.write($0.next), $0.abs]) }
         let launchd = launchdCommands(paths, plistChanged: changes.contains { $0.abs == paths.plist })
         let runs = """
@@ -240,11 +239,11 @@ extension Context {
 }
 
 extension Context {
-    /// Stops devsite's dnsmasq and deletes its files, for `uninstall`; nil when none of them is left. A dnsmasq of the user's own is never touched (ADR 0003), and a firewall entry the user had before the watcher ran stays, as the watcher records only the entries it added.
+    /// Stops devsite's dnsmasq and deletes its files, for `uninstall`; nil when none of them is left. A dnsmasq of the user's own is never touched (ADR 0003).
     func removeDnsmasq() -> RootRemoval? {
         let paths = dnsmasqPaths
         let loaded = dnsmasqLoaded
-        let files = [paths.plist, paths.conf, paths.watcher, paths.firewallAdded].filter(exists)
+        let files = [paths.plist, paths.conf, paths.watcher, FirewallRecord.dnsmasqWatcher.path(env)].filter(exists)
         guard loaded || !files.isEmpty else { return nil }
         let unload = loaded ? [
             RootCommand(["launchctl", "bootout", "system/\(dnsmasqLabel)"]),
@@ -253,18 +252,7 @@ extension Context {
             []
         return RootRemoval(
             text: "stop devsite's dnsmasq and remove its LaunchDaemon and root files", files: files,
-            commands: unload + removeFirewallEntries(recordedIn: paths.firewallAdded)
-                + (files.isEmpty ? [] : [RootCommand(["rm", "-f"] + files)]),
+            commands: unload + (files.isEmpty ? [] : [RootCommand(["rm", "-f"] + files)]),
         )
-    }
-
-    /// The root commands that remove the firewall entries one of devsite's watchers recorded as its own, while the firewall still lists them.
-    func removeFirewallEntries(recordedIn record: String) -> [RootCommand] {
-        // The watcher adds a path again after anyone removed its entry, so the record can name it twice.
-        let added = NSOrderedSet(array: (readText(record) ?? "").split(separator: "\n").map(String.init))
-            .array.compactMap { $0 as? String }
-        guard !added.isEmpty else { return [] }
-        let listed = Set(firewall.list.map(\.path))
-        return added.filter(listed.contains).map { RootCommand([firewall.program, "--remove", $0]) }
     }
 }

@@ -9,16 +9,6 @@ struct DnsmasqPaths {
     let conf: String
     let watcher: String
     let plist: String
-
-    /// The root-owned directory that holds the conf and the watcher.
-    var rootDir: String {
-        (conf as NSString).deletingLastPathComponent
-    }
-
-    /// The paths the watcher added to the macOS firewall's list, one per line, for `uninstall` to remove.
-    var firewallAdded: String {
-        "\(rootDir)/dnsmasq-firewall-added"
-    }
 }
 
 /// binary: Homebrew's dnsmasq, nil with no Homebrew on this machine. confNow: devsite's config as it is on disk. staleIp: the listen address of that config, when it names another IP.
@@ -51,7 +41,7 @@ extension Set<CheckId> {
 
 extension Context {
     var dnsmasqPaths: DnsmasqPaths {
-        let dir = dnsmasqDir(env)
+        let dir = rootFilesDir(env)
         return DnsmasqPaths(
             conf: dnsmasqConf(env),
             watcher: "\(dir)/dnsmasq-watcher.zsh",

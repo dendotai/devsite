@@ -22,7 +22,7 @@ enum CaddyRemovalPlan {
     case plan(CaddyRemoval)
 }
 
-/// One root step of uninstall. files: the ones it deletes, which the plan names.
+/// One root step of uninstall. files: what it removes, which the plan names.
 struct RootRemoval {
     let text: String
     var files: [String]
@@ -212,8 +212,8 @@ extension Context {
 
     /// devsite's root LaunchDaemons and files, removed in the one sudo call. The directory both daemons' files share goes in the last step, whichever that is.
     private func rootFileSteps() -> [Step] {
-        var removals = [removeCaddyFirewall(), removeDnsmasq()].compactMap(\.self)
-        let dir = dnsmasqPaths.rootDir
+        var removals = [removeCaddyFirewall(), removeDnsmasq(), removeFirewallEntries()].compactMap(\.self)
+        let dir = rootFilesDir(env)
         if exists(dir) {
             var last = removals.popLast() ?? RootRemoval(text: "remove devsite's root files", files: [], commands: [])
             last.files.append(dir)

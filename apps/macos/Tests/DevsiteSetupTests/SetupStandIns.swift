@@ -259,3 +259,37 @@ extension Machine {
         )
     }
 }
+
+extension Machine {
+    /// The entries of the stand-in macOS firewall, one `<path>\t<Allow or Block>` per line.
+    var firewallList: String {
+        "\(dir)/firewall-list"
+    }
+
+    /// A macOS firewall that is on and lists `entries`, each a path and Allow or Block; `--add` lists a path as blocked, `--unblockapp` allows a listed one, and `--remove` drops one. `--getappblocked` names a program as blocked until the list allows it, as for a node no other machine reaches.
+    func firewall(_ entries: [(String, String)]) {
+        write(entries.map { "\($0.0)\t\($0.1)\n" }.joined(), to: firewallList)
+        fake("/usr/libexec/ApplicationFirewall/socketfilterfw", """
+        list='\(firewallList)'
+        edit() {
+          /usr/bin/awk -F '\\t' -v OFS='\\t' -v p="$2" "$1" "$list" > "$list.new" &&
+            /bin/mv "$list.new" "$list"
+        }
+        case "$1" in
+        --getglobalstate) echo 'Firewall is enabled. (State = 1)' ;;
+        --listapps)
+          i=0
+          while IFS="$(printf '\\t')" read -r path state; do
+            i=$((i + 1))
+            printf '%s : %s \\n\\t(%s incoming connections)\\n' "$i" "$path" "$state"
+          done < "$list" ;;
+        --getappblocked)
+          allowed=$(/usr/bin/awk -F '\\t' -v p="$2" '$1 == p && $2 == "Allow"' "$list")
+          [ -n "$allowed" ] || echo "Incoming connection to $2 is blocked " ;;
+        --add) printf '%s\\tBlock\\n' "$2" >> "$list" ;;
+        --unblockapp) edit '$1 == p { $2 = "Allow" } 1' "$2" ;;
+        --remove) edit '$1 != p' "$2" ;;
+        esac
+        """)
+    }
+}

@@ -1,4 +1,4 @@
-// What the setup and `doctor` check in the macOS firewall's list, and the root commands that change it.
+// What the setup and `doctor` check in the macOS firewall's list, the root commands that change it, and the removal of each entry devsite added.
 import DevsiteMachine
 import DevsiteSteps
 
@@ -19,11 +19,35 @@ extension Context {
         }
     }
 
-    /// The root commands that let `program` take incoming connections: `--unblockapp` changes an entry and adds none, and the firewall keys an entry on the resolved path (#252).
+    /// The root commands that let `program` take incoming connections: `--unblockapp` changes an entry and adds none, and the firewall keys an entry on the resolved path (#252). An entry the setup adds goes to its record, for `uninstall`; one the list already holds is the user's.
     func firewallAllowCommands(_ program: String) -> [RootCommand] {
-        let listed = firewall.list.contains { $0.path == resolvedPath(program) }
-        return (listed ? [] : [RootCommand([firewall.program, "--add", program])])
-            + [RootCommand([firewall.program, "--unblockapp", program])]
+        let real = resolvedPath(program)
+        let allow = RootCommand([firewall.program, "--unblockapp", program])
+        guard !firewall.list.contains(where: { $0.path == real }) else { return [allow] }
+        let record = FirewallRecord.setup.path(env)
+        return [
+            RootCommand(["install", "-d", "-m", "755", rootFilesDir(env)]),
+            RootCommand([firewall.program, "--add", program]),
+            RootCommand(
+                ["sh", "-c", #"printf '%s\n' "$1" >> "$2""#, "sh", real, record],
+                shown: "record the entry in \(record), so `devsite uninstall` removes it",
+            ),
+            allow,
+        ]
+    }
+
+    /// Removes each firewall entry that the setup or one of devsite's root watchers recorded as its own, while the firewall still lists it, for `uninstall`; nil with none.
+    func removeFirewallEntries() -> RootRemoval? {
+        let recorded = Set(FirewallRecord.allCases.flatMap { record in
+            (readText(record.path(env)) ?? "").split(separator: "\n").map(String.init)
+        })
+        guard !recorded.isEmpty else { return nil }
+        let added = firewall.list.map(\.path).filter(recorded.contains)
+        guard !added.isEmpty else { return nil }
+        return RootRemoval(
+            text: "remove the macOS firewall entries devsite added", files: added,
+            commands: added.map { RootCommand([firewall.program, "--remove", $0]) },
+        )
     }
 }
 

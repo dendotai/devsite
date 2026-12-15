@@ -35,9 +35,7 @@ extension Context {
         func rootLines() {
             let (paths, watcher) = (dnsmasqPaths, caddyFirewallPaths)
             line("dnsmasq: \(describeDnsmasq(reading.dns))")
-            let rootFiles = [
-                paths.conf, paths.watcher, paths.firewallAdded, watcher.watcher, watcher.firewallAdded,
-            ]
+            let rootFiles = [paths.conf, paths.watcher, watcher.watcher] + FirewallRecord.allCases.map { $0.path(env) }
             line("devsite's root files: \(rootFiles.map(pathOrNotWritten).joined(separator: ", "))")
             line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(paths.plist))")
             line("devsite's Caddy firewall LaunchDaemon: \(pathOrNotWritten(watcher.plist))")

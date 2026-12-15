@@ -36,6 +36,17 @@ package struct Firewall: Sendable {
     }
 }
 
+/// The files that hold the paths devsite added to the firewall's list, one per line, so `uninstall` removes them and leaves every other entry. Each writer has its own, beside devsite's root scripts.
+package enum FirewallRecord: String, CaseIterable, Sendable {
+    case setup = "setup-firewall-added"
+    case dnsmasqWatcher = "dnsmasq-firewall-added"
+    case caddyWatcher = "caddy-firewall-added"
+
+    package func path(_ env: [String: String]) -> String {
+        "\(rootFilesDir(env))/\(rawValue)"
+    }
+}
+
 /// The programs `socketfilterfw --listapps` prints, and whether each may take incoming connections.
 func parseFirewallList(_ text: String) -> [FirewallEntry] {
     let lines = text.components(separatedBy: "\n")
