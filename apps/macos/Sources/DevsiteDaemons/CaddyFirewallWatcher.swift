@@ -20,29 +20,21 @@ func renderCaddyFirewallWatcher() -> String {
     notifier=
     trap '[[ -n $notifier ]] && kill $notifier 2>/dev/null; exit 0' TERM INT
 
-    allow_through_firewall() {
-      setopt localoptions extendedglob
+    \#(letThroughFirewallLines)
+    allow_caddy() {
       [[ $($fw --getglobalstate) == *enabled* ]] || return 0
-      local real=$prefix/opt/caddy/bin/caddy listed= line entry
+      local real=$prefix/opt/caddy/bin/caddy
       real=${real:A}
       [[ $real == ${prefix:A}/Cellar/caddy/*/bin/caddy && -f $real ]] || real=
-      for line in "${(@f)$($fw --listapps)}"; do
-        [[ $line == <->' : '* ]] || continue
-        entry=${${line#*' : '}%%[[:space:]]#}
-        [[ -n $real && $entry == $real ]] && listed=1
-        [[ $entry == */Cellar/caddy/* && ! -e $entry ]] && $fw --remove $entry >/dev/null
-      done
-      [[ -z $real ]] && return 0
-      [[ -z $listed ]] && $fw --add $real >/dev/null && print -r -- $real >> $added
-      $fw --unblockapp $real >/dev/null
+      let_through_firewall caddy $real
     }
 
     # DEVSITE_NOTIFYUTIL is for tests.
     coproc ${DEVSITE_NOTIFYUTIL:-/usr/bin/notifyutil} -R -w ai.den.devsite.caddy-firewall
     notifier=$!
-    allow_through_firewall
+    allow_caddy
     while read -p -r _; do
-      allow_through_firewall
+      allow_caddy
     done
     # notifyutil ended with no SIGTERM: a non-zero exit makes launchd start the watcher again.
     exit 1

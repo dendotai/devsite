@@ -136,6 +136,26 @@ extension RootDaemon {
     }
 }
 
+/// The zsh function both watchers let a program through the macOS firewall with. The firewall keys an entry on the program's resolved path, which a `brew upgrade` changes, and `--unblockapp` alone adds no entry (#252, #250); an added path goes to the watcher's record, for `uninstall`. The script sets fw, socketfilterfw's path, and added, the record.
+let letThroughFirewallLines = #"""
+# let_through_firewall <formula> <program>: allows the program, when one is given,
+# and removes the entries of the formula's Cellar paths that no longer exist.
+let_through_firewall() {
+  setopt localoptions extendedglob
+  local formula=$1 real=$2 listed= line entry
+  for line in "${(@f)$($fw --listapps)}"; do
+    [[ $line == <->' : '* ]] || continue
+    entry=${${line#*' : '}%%[[:space:]]#}
+    [[ -n $real && $entry == $real ]] && listed=1
+    [[ $entry == */Cellar/$formula/* && ! -e $entry ]] && $fw --remove $entry >/dev/null
+  done
+  [[ -z $real ]] && return 0
+  [[ -z $listed ]] && $fw --add $real >/dev/null && print -r -- $real >> $added
+  $fw --unblockapp $real >/dev/null
+}
+
+"""#
+
 /// nil when the file holds `text` already.
 func rootFileChange(_ path: String, _ what: String, _ text: String) -> FileChange? {
     readText(path) == text ? nil : FileChange(rel: path, abs: path, next: text, generated: what)
