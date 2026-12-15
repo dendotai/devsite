@@ -8,7 +8,8 @@ import NIOPosix
 
 /// The node's own listener and request handling, with no tailnet: a name not live here gets the offline page. An idle connection to a dev server stays a minute, so a test the machine slows down never meets the idle limit by chance.
 final class TestNode {
-    private let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+    /// One loop per core, as the node runs, so a browser connection and the node's records can sit on different loops.
+    private let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
     private let home: String
     let core: NodeCore
     private let channel: Channel
@@ -57,6 +58,8 @@ final class TestNode {
 /// What the stand-in dev server does with one request.
 enum Reply: Sendable {
     case answer
+    /// A `200` whose body is this many bytes, as a large module of a page.
+    case answerBytes(Int)
     /// The connection closes with no answer, as a dev server that drops it.
     case close
     /// The answer waits for `release()`.
@@ -190,6 +193,8 @@ private final class DevServerConnection: ChannelInboundHandler, @unchecked Senda
             switch reply(nth, head.method.rawValue) {
             case .answer:
                 answer(context: context, after: delay)
+            case let .answerBytes(count):
+                answer(context: context, after: delay, body: String(repeating: "x", count: count))
             case .close:
                 context.close(promise: nil)
             case .hold:
@@ -203,12 +208,12 @@ private final class DevServerConnection: ChannelInboundHandler, @unchecked Senda
         }
     }
 
-    private func answer(context: ChannelHandlerContext, after delay: TimeAmount) {
+    private func answer(context: ChannelHandlerContext, after delay: TimeAmount, body text: String = "ok") {
         let bound = NIOLoopBound(context, eventLoop: context.eventLoop)
         context.eventLoop.scheduleTask(in: delay) {
             let later = bound.value
-            let body = later.channel.allocator.buffer(string: "ok")
-            let headers: HTTPHeaders = ["content-length": "2"]
+            let body = later.channel.allocator.buffer(string: text)
+            let headers: HTTPHeaders = ["content-length": String(text.utf8.count)]
             later.write(
                 NIOAny(HTTPServerResponsePart.head(HTTPResponseHead(version: .http1_1, status: .ok, headers: headers))),
                 promise: nil,
@@ -254,6 +259,11 @@ final class Browser: @unchecked Sendable {
             }
             channel.write(HTTPClientRequestPart.head(head), promise: nil)
             channel.writeAndFlush(HTTPClientRequestPart.end(nil), promise: nil)
+            // An answer the node never sends fails the test that waits on it, not the whole run; a busy CI runner answers in under a minute.
+            let limit = channel.eventLoop.scheduleTask(in: .seconds(120)) {
+                promise.fail(ChannelError.connectTimeout(.seconds(120)))
+            }
+            promise.futureResult.whenComplete { _ in limit.cancel() }
             return promise.futureResult
         }
         return try await future.get()

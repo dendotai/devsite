@@ -10,7 +10,7 @@ extension RequestHandler {
         }
         mode = .finding([])
         let core = core
-        let promise = core.loop.makePromise(of: LiveLookup.self)
+        let promise = context.eventLoop.makePromise(of: LiveLookup.self)
         promise.completeWithTask { await core.findLive(name) }
         promise.futureResult.assumeIsolated().whenSuccess { found in
             guard context.channel.isActive else { return }
@@ -24,12 +24,12 @@ extension RequestHandler {
     }
 
     func relay(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, to peer: Peer) {
-        let (core, relay) = (core, core.relay)
+        let (relay, loop) = (core.relay, context.eventLoop)
         let host = head.headers.first(name: "host") ?? ""
         let exchange = Exchange(
-            core: core, request: head, downstream: context, extraHeaders: [relayedHeader: "1"],
+            request: head, downstream: context, extraHeaders: [relayedHeader: "1"],
         ) {
-            let promise = core.loop.makePromise(of: Channel.self)
+            let promise = loop.makePromise(of: Channel.self)
             promise.completeWithTask { try await relay.openStream(to: peer, host: host).get() }
             return promise.futureResult
         } onOutcome: { [weak self] outcome in
@@ -78,7 +78,7 @@ extension RequestHandler {
         }
         let core = core
         let host = head.headers.first(name: "host") ?? ""
-        let promise = core.loop.makePromise(of: Result<(Channel, Peer), RelayFailure>?.self)
+        let promise = context.eventLoop.makePromise(of: Result<(Channel, Peer), RelayFailure>?.self)
         promise.completeWithTask {
             guard let peer = await core.findLive(name).live else { return nil }
             return await core.relay.openTunnel(to: peer, host: host).map { ($0, peer) }.mapError { failure in

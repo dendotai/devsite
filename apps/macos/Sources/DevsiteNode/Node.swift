@@ -17,20 +17,38 @@ let maxBody = 64 * 1024
 /// How often the node reads its Tailscale IPs again and retries a taken port, as Tailscale can start after the node or get a new IP. DEVSITE_TAILNET_REFRESH_MS shortens it in tests.
 public let tailnetRefreshMilliseconds = 10000
 
-/// Everything the node knows. Every channel of the node's own listeners runs on one event loop, so `state` needs no lock: each use is on that loop. What the async work of the tailnet also reads sits in a lock.
+/// Everything the node knows. The browser connections run on one loop per core (#273); `state` changes and is read in full on `loop` alone, so it needs no lock, and a connection on another loop reads its projects from `projects`. What the async work of the tailnet also reads sits in a lock.
 final class NodeCore: @unchecked Sendable {
     let loop: EventLoop
     let env: [String: String]
     let file: String
     let machine: String
+    /// Each change is one assignment, so the other loops never read a change half made.
     var state: NodeState {
-        didSet { retirePools() }
+        didSet { publish() }
     }
 
+    /// A copy of `state.projects` for the connections on the other loops.
+    private let publishedProjects = NIOLockedValueBox<[String: Project]>([:])
     /// The connections to each live project's dev server, by its port.
-    private var pools: [Int: DevServerPool] = [:]
+    private let pools = NIOLockedValueBox<[Int: DevServerPool]>([:])
+    private let boundPortBox = NIOLockedValueBox(0)
+
     /// The port the loopback listener binds; it differs from the port asked for only when that is 0.
-    var boundPort = 0
+    var boundPort: Int {
+        get { boundPortBox.withLockedValue { $0 } }
+        set { boundPortBox.withLockedValue { $0 = newValue } }
+    }
+
+    /// The projects as `loop` last left them, from any thread.
+    var projects: [String: Project] {
+        publishedProjects.withLockedValue { $0 }
+    }
+
+    func project(_ name: String) -> Project? {
+        publishedProjects.withLockedValue { $0[name] }
+    }
+
     let tailnetBox = NIOLockedValueBox<Tailnet?>(nil)
     let peerPorts: PeerPorts
     let caller: PeerCaller
@@ -77,6 +95,7 @@ final class NodeCore: @unchecked Sendable {
         if removeUnused(&state) {
             save()
         }
+        publish()
         saveLater.withLockedValue { save in
             save = { [weak self] in
                 guard let self else { return }
@@ -93,13 +112,15 @@ final class NodeCore: @unchecked Sendable {
 
     /// A start of a project's dev server. A port the OS gave a dead dev server can go to the next one, so the project that held it is no longer live.
     func register(_ name: String, _ project: Project) {
-        for (other, var held) in state.projects where held.port == project.port {
+        var next = state
+        for (other, var held) in next.projects where held.port == project.port {
             held.live = false
-            state.projects[other] = held
+            next.projects[other] = held
         }
-        state.projects[name] = project
+        next.projects[name] = project
+        _ = removeUnused(&next)
+        state = next
         loggedOffline.withLockedValue { _ = $0.remove(name) }
-        _ = removeUnused(&state)
         save()
     }
 
@@ -122,7 +143,7 @@ final class NodeCore: @unchecked Sendable {
 
     /// The newest run of a name, from this machine's state or another machine's node.
     func lastRun(_ name: String, others: [PeerRecord]) -> LastRun? {
-        var newest = state.projects[name].map { here in
+        var newest = project(name).map { here in
             LastRun(
                 project: here.project, folder: here.folder, machine: here.machine, live: here.live,
                 lastUsed: here.lastUsed,
@@ -161,68 +182,41 @@ final class NodeCore: @unchecked Sendable {
         return (head, renderOfflinePage(host: host, run: run, noList: noList))
     }
 
-    /// The pool for the dev server on the port, made at its first request.
+    /// The pool for the dev server on the port, made at its first request, from any thread.
     func pool(_ port: Int) -> DevServerPool {
-        if let pool = pools[port] {
-            return pool
-        }
         let idle = env["DEVSITE_DEV_SERVER_IDLE_MS"].flatMap(Int64.init)
             .map(TimeAmount.milliseconds) ?? devServerIdleTimeout
-        let pool = DevServerPool(port: port, loop: loop, idleTimeout: idle)
-        pools[port] = pool
-        return pool
-    }
-
-    /// A dev server that stopped, or started again on another port, leaves its pool.
-    private func retirePools() {
-        let ports = Set(state.projects.values.filter(\.live).map(\.port))
-        for (port, pool) in pools where !ports.contains(port) {
-            pool.retire()
-            pools[port] = nil
-        }
-    }
-
-    /// A request the dev server did not answer: the project stays live while its port takes a new connection, as one failed connect in a burst says nothing of the dev server (#240). The answer is whether it stays live.
-    func stillListens(_ name: String, port: Int) -> EventLoopFuture<Bool> {
-        guard let project = state.projects[name], project.live, project.port == port else {
-            // Stopped since the request started: not live. Started again on another port: still live there.
-            return loop.makeSucceededFuture(state.projects[name]?.live ?? false)
-        }
-        return markNotLiveIfGone(name, port: port).map { !$0 }
-    }
-
-    /// Whether the dev server on the port is gone: a connect with a short limit that is refused, as nothing holds the port. A full listen queue resets the connect, and a slow one times out: the dev server is busy, not gone (#267).
-    func isGone(_ port: Int) -> EventLoopFuture<Bool> {
-        ClientBootstrap(group: loop)
-            .connectTimeout(.milliseconds(300))
-            .connect(host: "127.0.0.1", port: port)
-            .flatMap { channel in channel.close().map { false } }
-            .recover(isRefused)
-    }
-
-    /// The answer is whether the dev server on the port was gone.
-    private func markNotLiveIfGone(_ name: String, port: Int) -> EventLoopFuture<Bool> {
-        isGone(port).assumeIsolated().map { gone in
-            if gone {
-                self.markNotLive(name, port: port, because: "nothing listens on port \(port)")
+        return pools.withLockedValue { pools in
+            if let pool = pools[port] {
+                return pool
             }
-            return gone
-        }.nonisolated()
+            let pool = DevServerPool(port: port, loop: loop, idleTimeout: idle)
+            // A request that read its project just before the port stopped gets a pool that takes no request.
+            guard publishedProjects.withLockedValue({ $0.values.contains { $0.live && $0.port == port } }) else {
+                pool.retire()
+                return pool
+            }
+            pools[port] = pool
+            return pool
+        }
     }
 
-    /// A live project whose dev server is gone is no longer live.
-    func checkLive(_ name: String) -> EventLoopFuture<Void> {
-        guard let project = state.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
-        return markNotLiveIfGone(name, port: project.port).map { _ in }
+    /// Publishes the projects to the other loops, and retires the pool of each port no live project uses: under the pools' lock both, so no request makes a pool for a port that just stopped.
+    private func publish() {
+        let current = state.projects
+        let live = Set(current.values.filter(\.live).map(\.port))
+        let retired = pools.withLockedValue { pools in
+            publishedProjects.withLockedValue { $0 = current }
+            let gone = pools.filter { !live.contains($0.key) }
+            for port in gone.keys {
+                pools[port] = nil
+            }
+            return gone.values
+        }
+        for pool in retired {
+            pool.retire()
+        }
     }
-}
-
-/// Whether a connect failed because nothing listens on the port. A connect by host name wraps the socket's error in a `NIOConnectionError`.
-func isRefused(_ error: Error) -> Bool {
-    if let failure = error as? NIOConnectionError {
-        return failure.connectionErrors.contains { isRefused($0.error) }
-    }
-    return (error as? IOError)?.errnoCode == ECONNREFUSED
 }
 
 /// A JSON integer, never a boolean, which JSONSerialization also reads as a number.
@@ -321,8 +315,7 @@ func listen(core: NodeCore, group: EventLoopGroup, port: Int) throws -> Channel 
             }
         }
         .bind(host: "127.0.0.1", port: port).wait()
-    let bound = channel.localAddress?.port ?? port
-    try core.loop.submit { core.boundPort = bound }.wait()
+    core.boundPort = channel.localAddress?.port ?? port
     return channel
 }
 
@@ -334,7 +327,8 @@ public func startNode(
     env: [String: String],
     updater: (any NodeUpdater)?,
 ) throws -> RunningNode {
-    let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+    // A page's burst parses and writes on every core; the node's records stay on the first loop.
+    let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
     let core = NodeCore(loop: group.next(), env: env)
     if let updater {
         core.checkForUpdate = { Task { @MainActor in updater.checkNow() } }

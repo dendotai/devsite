@@ -68,10 +68,14 @@ extension RequestHandler {
                 )
             }
             if head.method == .POST, parts.count == 3, parts[2] == "stop" {
-                if let port = jsonInt((json as? [String: Any])?["port"]) {
-                    core.markNotLive(name, port: port, because: "its dev server stopped")
+                let (core, port) = (core, jsonInt((json as? [String: Any])?["port"]))
+                return afterChange(context: context) {
+                    if let port {
+                        core.markNotLive(name, port: port, because: "its dev server stopped")
+                    }
+                } answer: {
+                    self.respondJson(context: context, head: head, status: .ok, core.project(name))
                 }
-                return respondJson(context: context, head: head, status: .ok, core.state.projects[name])
             }
         }
         respondError(context: context, head: head, status: .notFound, "no \(head.method.rawValue) \(path)")
@@ -82,25 +86,32 @@ extension RequestHandler {
         guard let asked = projectName(ofHost: domain) else {
             return respond(context: context, head: head, status: .forbidden, headers: [:], body: "")
         }
-        if core.state.projects[asked] != nil {
+        if core.project(asked) != nil {
             return respond(context: context, head: head, status: .ok, headers: [:], body: "")
         }
         let node = core
         let peers = node.tailnet?.peers ?? []
-        let promise = node.loop.makePromise(of: Bool.self)
+        let promise = context.eventLoop.makePromise(of: Bool.self)
         promise.completeWithTask { await !node.askPeersUntilLive(asked, peers).records.isEmpty }
         promise.futureResult.assumeIsolated().whenSuccess { known in
             self.respond(context: context, head: head, status: known ? .ok : .forbidden, headers: [:], body: "")
         }
     }
 
-    /// An answer that waits on async work: the work runs in a task, and the answer goes out on the loop.
+    /// A change to the records runs on the node's loop, and the answer goes out on the connection's loop after it.
+    private func afterChange(
+        context: ChannelHandlerContext, _ change: @escaping @Sendable () -> Void, answer: @escaping () -> Void,
+    ) {
+        core.loop.submit(change).hop(to: context.eventLoop).assumeIsolated().whenSuccess { answer() }
+    }
+
+    /// An answer that waits on async work: the work runs in a task, and the answer goes out on the connection's loop.
     private func respondAfter(
         context: ChannelHandlerContext, head: HTTPRequestHead,
         _ work: @escaping @Sendable (NodeCore) async throws -> (HTTPResponseStatus, any Encodable & Sendable),
     ) {
         let core = core
-        let promise = core.loop.makePromise(of: (HTTPResponseStatus, any Encodable & Sendable).self)
+        let promise = context.eventLoop.makePromise(of: (HTTPResponseStatus, any Encodable & Sendable).self)
         promise.completeWithTask { try await work(core) }
         promise.futureResult.assumeIsolated().whenComplete { result in
             switch result {
@@ -115,17 +126,19 @@ extension RequestHandler {
 
     private func status(context: ChannelHandlerContext, head: HTTPRequestHead) {
         let core = core
-        let checks = core.state.projects.keys.map { core.checkLive($0) }
-        let promise = core.loop.makePromise(of: (RouteState, Bool?).self)
+        let checks = core.loop.flatSubmit {
+            EventLoopFuture.andAllComplete(core.state.projects.keys.map { core.checkLive($0) }, on: core.loop)
+        }
+        let promise = context.eventLoop.makePromise(of: (RouteState, Bool?).self)
         promise.completeWithTask { await (core.mainMachine.current, core.answersOnTailnet()) }
-        EventLoopFuture.andAllComplete(checks, on: core.loop).and(promise.futureResult).assumeIsolated()
+        checks.hop(to: context.eventLoop).and(promise.futureResult).assumeIsolated()
             .whenComplete { result in
                 let (route, answers) = (try? result.get().1) ?? (.unknown(why: "the route is not read yet"), nil)
                 let name = core.tailnet?.name ?? ""
                 let body = Status(
                     version: devsiteVersion, pid: Int(getpid()),
                     runtime: Bundle.main.executablePath ?? CommandLine.arguments[0],
-                    answersOnTailnet: answers, projects: core.state.projects,
+                    answersOnTailnet: answers, projects: core.projects,
                     tailnetListeners: core.tailnetListeners(), route: route,
                     tailnetName: name.isEmpty ? nil : name,
                 )
@@ -147,7 +160,7 @@ extension RequestHandler {
         let pid = jsonInt(fields["pid"]).flatMap { $0 > 0 ? $0 : nil }
         let env = npmEnv(of: fields["env"])
         let core = core
-        let promise = core.loop.makePromise(of: Registered.self)
+        let promise = context.eventLoop.makePromise(of: Registered.self)
         promise.completeWithTask {
             if let elsewhere = await core.liveElsewhere(name) {
                 return .elsewhere(elsewhere)
@@ -168,22 +181,18 @@ extension RequestHandler {
                 return
             }
             let projectVersion = fields["devsiteVersion"] as? String ?? ""
-            self.core.register(name, Project(
-                project: fields["project"] as? String ?? name, port: port, folder: folder, machine: self.core.machine,
+            let project = Project(
+                project: fields["project"] as? String ?? name, port: port, folder: folder, machine: core.machine,
                 live: true,
                 lastUsed: daysAgo(0), devsiteVersion: projectVersion,
                 startCommand: startCommand,
-            ))
-            // The answer names the node's version, so `bun dev` says the node updates now (ADR 0008).
-            let updating = self.core.startUpdateCheck(forProjectVersion: projectVersion)
-            let headers: HTTPHeaders = updating ? ["devsite-update": devsiteVersion] : [:]
-            self.respondJson(
-                context: context,
-                head: head,
-                status: .ok,
-                self.core.state.projects[name],
-                headers: headers,
             )
+            self.afterChange(context: context) { core.register(name, project) } answer: {
+                // The answer names the node's version, so `bun dev` says the node updates now (ADR 0008).
+                let updating = core.startUpdateCheck(forProjectVersion: projectVersion)
+                let headers: HTTPHeaders = updating ? ["devsite-update": devsiteVersion] : [:]
+                self.respondJson(context: context, head: head, status: .ok, core.project(name), headers: headers)
+            }
         }
     }
 }

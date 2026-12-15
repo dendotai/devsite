@@ -302,7 +302,7 @@ final class Relay: Sendable {
         let cut = waiting
             .withLockedValue { waiting in ips.flatMap { waiting.removeValue(forKey: $0)?.values ?? [:].values } }
         for exchange in cut {
-            exchange.onNodeLoop { exchange.abort(RelayFailure.gone) }
+            exchange.onBrowserLoop { exchange.abort(RelayFailure.gone) }
         }
         // A sleeping machine never closes its side, so a stream on the old connection would wait with no limit; the next request opens a new one.
         let stale = links.withLockedValue { links in

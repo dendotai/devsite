@@ -157,7 +157,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
             return upgrade(context: context, head: head, name: name)
         }
         if let name {
-            if let project = core.state.projects[name], project.live {
+            if let project = core.project(name), project.live {
                 return proxy(context: context, head: head, name: name, port: project.port)
             }
             return relay(context: context, head: head, name: name)
@@ -213,7 +213,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         let host = head.headers.first(name: "host") ?? ""
         let (offline, page) = core.offlineResponse(host: host, name: name, others: others)
         // A name that went live while its question waited keeps no mark, so its next offline page is logged.
-        let liveHere = core.state.projects[name]?.live ?? false
+        let liveHere = core.project(name)?.live ?? false
         if !liveHere, core.loggedOffline.withLockedValue({ $0.insert(name).inserted }) {
             let reasons = why.isEmpty ? "" : " (\(why.joined(separator: "; ")))"
             logError(
@@ -243,8 +243,8 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
     private func proxy(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, port: Int) {
         let pool = core.pool(port)
-        let ticket = PoolTicket()
-        let exchange = Exchange(core: core, request: head, downstream: context, extraHeaders: [:]) {
+        let ticket = PoolTicket(loop: context.eventLoop)
+        let exchange = Exchange(request: head, downstream: context, extraHeaders: [:]) {
             pool.acquire(ticket, fresh: false)
         } onOutcome: { [weak self] outcome in
             guard let self else { return }
@@ -253,7 +253,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
                 answered(context: context, keepAlive: head.isKeepAlive)
             case .unreachable:
                 mode = .waiting
-                core.stillListens(name, port: port).assumeIsolated().whenSuccess { listens in
+                core.stillListens(name, port: port).hop(to: context.eventLoop).assumeIsolated().whenSuccess { listens in
                     if listens {
                         self.respondDropped(context: context, head: head, port: port)
                     } else {
@@ -295,10 +295,10 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
 extension RequestHandler {
     /// HMR: Vite's WebSocket goes through as raw bytes once the upgrade request reaches the dev server, here or on the machine where the name is live.
     private func upgrade(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
-        guard let project = core.state.projects[name], project.live else {
+        guard let project = core.project(name), project.live else {
             return relayUpgrade(context: context, head: head, name: name)
         }
-        ClientBootstrap(group: core.loop).connectTimeout(devServerConnectTimeout)
+        ClientBootstrap(group: context.eventLoop).connectTimeout(devServerConnectTimeout)
             .connect(host: "127.0.0.1", port: project.port).assumeIsolated()
             .whenComplete { result in
                 switch result {
