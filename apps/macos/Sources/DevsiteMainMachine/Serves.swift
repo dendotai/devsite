@@ -96,7 +96,7 @@ private func caddyAccepts(_ ip: String, on loop: EventLoop, env: [String: String
     return channel != nil
 }
 
-func serves(_ ip: String, on loop: EventLoop, env: [String: String]) async -> Bool {
+func servesInternalNames(_ ip: String, on loop: EventLoop, env: [String: String]) async -> Bool {
     async let caddy = caddyAccepts(ip, on: loop, env: env)
     let dns = await withCheckedContinuation { continuation in
         DispatchQueue.global().async { continuation.resume(returning: dnsmasqAnswers(ip, env: env)) }

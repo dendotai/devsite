@@ -52,7 +52,7 @@ package struct MainMachineSources: Sendable {
     package static func thisMac(_ env: [String: String]) -> Self {
         Self(
             secret: { await readSecret(env: env) }, route: { SplitDnsApi(secret: $0, env: env) },
-            servesNames: { await serves($0, on: $1, env: env) },
+            servesNames: { await servesInternalNames($0, on: $1, env: env) },
         )
     }
 }
@@ -73,6 +73,7 @@ package actor MainMachine {
     private var nextSettle = Date.distantPast
     private var nextRecheck = Date.distantPast
     private var sleepingUntil = Date.distantPast
+    private var stopped = false
     /// The other nodes' connections for heartbeats.
     var followers: [ObjectIdentifier: Channel] = [:]
     var follow: Follow?
@@ -154,6 +155,11 @@ package actor MainMachine {
             }
         }
         return task
+    }
+
+    /// This machine sleeps, or its node stops: it reads and writes no route.
+    private var isAway: Bool {
+        stopped || clock.now < sleepingUntil
     }
 
     private var isUnknown: Bool {
@@ -258,7 +264,7 @@ package actor MainMachine {
             return applyRoute(now, net)
         }
         // This machine went to sleep during the vote: a machine that sleeps serves nothing.
-        if clock.now < sleepingUntil {
+        if isAway {
             return
         }
         guard await api.write(ip) else {
@@ -318,7 +324,7 @@ package actor MainMachine {
 package extension MainMachine {
     /// Each tailnet refresh calls it; it reads the route when this node does not know it, and again from time to time.
     func tick() {
-        guard busy == nil, clock.now >= sleepingUntil else { return }
+        guard busy == nil, !isAway else { return }
         switch state {
         case .main, .follower:
             if clock.now >= nextRecheck {
@@ -339,7 +345,7 @@ package extension MainMachine {
 
     /// Whether this node can take the route, for another node's vote: it holds a secret that Tailscale's API did not just refuse, and its machine serves `.internal` names and does not go to sleep. A node that just started reads the Keychain first, so it answers right.
     func canWrite() async -> Bool {
-        guard clock.now >= sleepingUntil, let ip = tailnet.last?.selfIp else { return false }
+        guard !isAway, let ip = tailnet.last?.selfIp else { return false }
         if api == nil, await loadApi() == nil {
             return false
         }
@@ -357,7 +363,7 @@ package extension MainMachine {
     /// A node that stops following may have taken the route over while this machine's network was gone, so the main machine reads the route again.
     func removeFollower(_ channel: Channel) {
         followers[ObjectIdentifier(channel)] = nil
-        guard clock.now >= sleepingUntil, case .main = state else { return }
+        guard !isAway, case .main = state else { return }
         nextRecheck = .distantPast
         exclusive { await $0.recheck() }
     }
@@ -380,7 +386,7 @@ package extension MainMachine {
     /// This node stops: it tells every node that follows it, and from then on reads and writes no route.
     func close() async {
         timer?.cancel()
-        sleepingUntil = .distantFuture
+        stopped = true
         stopFollowing()
         await sendGoing()
     }

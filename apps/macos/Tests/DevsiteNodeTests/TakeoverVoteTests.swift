@@ -74,7 +74,8 @@ private let takeoverSeconds = 6 * heartbeat
             try await machines.start(macMini)
             try await machines.start(twin)
             try await machines.pass(takeoverSeconds)
-            #expect(machines.dns.writes.count == 1)
+            // The one whose IP sorts last, as every version of devsite chooses.
+            #expect(machines.dns.writes.map(\.ip) == [twin.ip])
         }
     }
 
@@ -97,7 +98,7 @@ private let takeoverSeconds = 6 * heartbeat
             machines.add(macBook)
             machines.add(macMini)
             machines.tailnet.set(.inReach, of: macBook.ip)
-            machines.tailnet.occupy(macBook.ip, port: peerPort, by: program.port)
+            machines.tailnet.occupy(macBook.ip, port: nodePort, by: program.port)
             try await machines.start(macMini)
             try await machines.pass(takeoverSeconds)
             #expect(machines.dns.writes.map(\.ip) == [macMini.ip])

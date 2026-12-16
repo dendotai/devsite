@@ -62,7 +62,7 @@ package struct NodeSources: Sendable {
     }
 }
 
-/// One node: `init` builds its parts, each from the ones before it, and `start` starts them in order.
+/// One node: `init` builds its parts, each from the ones before it, `start` starts them in order, and `startEvents` then starts what hears this Mac.
 package final class Node: Sendable {
     /// The port on 127.0.0.1, the one the OS gave when the node asked for 0.
     package let port: Int
@@ -177,7 +177,7 @@ package final class Node: Sendable {
         refreshes.withLockedValue { $0 = refreshing }
     }
 
-    /// Hears this Mac's sleep and Homebrew's upgrades, and starts the updater; macOS posts these events on the main thread's run loop.
+    /// Hears this Mac's sleep, which macOS posts on the main thread's run loop, watches Homebrew's upgrades, and starts the updater.
     @MainActor
     func startEvents() {
         end.sleep.start(
@@ -187,9 +187,8 @@ package final class Node: Sendable {
         updater?.start()
     }
 
-    // Only the tests call it, which run several nodes in one process, and the analyzer reads no test.
-    // swiftlint:disable unused_declaration
-    /// Ends the node and leaves the process: it tells the nodes that follow it that it is going, then closes its ports and its connections.
+    // Ends the node and leaves the process: it tells the nodes that follow it that it is going, then closes its ports and its connections. Only the tests call it, which run several nodes in one process, and the analyzer reads no test.
+    // swiftlint:disable:next unused_declaration
     func stop() async {
         refreshes.withLockedValue { $0?.cancel() }
         brewUpgrades.stop()
@@ -200,8 +199,6 @@ package final class Node: Sendable {
             try? await loops.shutdownGracefully()
         }
     }
-
-    // swiftlint:enable unused_declaration
 
     /// Runs the main thread's run loop, where macOS posts sleep and wake, until SIGTERM or SIGINT: the node then tells the nodes that follow it that it is going, and the process ends.
     package func run() -> Never {

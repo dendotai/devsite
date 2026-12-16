@@ -1,7 +1,7 @@
 // Nodes on two machines of one tailnet (#66), as two real nodes on loopback: this machine's Tailscale IP is 127.0.0.1 and the other machine's is ::1, both on one peer port, as every machine uses one fixed port. The fake tailscale gives each node its own `status --json` and `whois --json` answers.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { connect, createServer as createNetServer } from "node:net";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fallbackPorts, startTestNode } from "./node-helpers";
@@ -114,19 +114,6 @@ export function homeWithPeerPorts(peerPorts: Record<string, number>): string {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ projects: {}, peerPorts }));
   return home;
-}
-
-// A firewall at a port and its fallback ports at ip, as the macOS firewall blocks a program: it accepts each connection and closes it with no answer. Resolves to the call that stops it.
-export async function blockPorts(port: number, ip: string) {
-  const servers = [port, ...fallbackPorts(port)].map(() =>
-    createNetServer((socket) => socket.destroy()),
-  );
-  await Promise.all(
-    servers.map(
-      (s, i) => new Promise<void>((r) => s.listen([port, ...fallbackPorts(port)][i], ip, r)),
-    ),
-  );
-  return () => Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
 }
 
 // Whether nothing listens on the port at ip. A TCP connect, as a fetch can reuse a connection the server kept after it stopped listening (#162).

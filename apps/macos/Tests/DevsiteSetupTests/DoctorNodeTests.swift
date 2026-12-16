@@ -267,7 +267,7 @@ private func doctorWithOtherMachine(_ peer: [String: Any], status: [String: Any]
 
 // MARK: - The real devsite node
 
-/// The built program's `devsite node` on a port the OS gives, with stand-ins for Tailscale (no tailnet), and the Keychain (no secret), and closed ports for everything else it calls.
+/// The built program's `devsite node` on a port the OS gives, with stand-ins for Tailscale (no tailnet) and the Keychain (no secret), and closed ports for everything else it calls.
 private func startRealNode(_ machine: Machine) throws -> (process: Process, url: String) {
     let standIns = "\(machine.dir)/node-stand-ins"
     for (name, script) in [

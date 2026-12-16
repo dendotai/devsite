@@ -45,7 +45,7 @@ private func serves(ip: String, dns address: [UInt8]?, caddy: Bool) async throws
     if !caddy {
         try await web.close()
     }
-    let found = await DevsiteMainMachine.serves(ip, on: loops.next(), env: env)
+    let found = await servesInternalNames(ip, on: loops.next(), env: env)
     try await dns.close()
     if caddy {
         try await web.close()

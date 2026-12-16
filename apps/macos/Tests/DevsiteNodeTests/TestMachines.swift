@@ -13,9 +13,6 @@ let iMac = Peer(machine: "iMac", ip: "100.64.0.3")
 let macMini = Peer(machine: "Mac mini", ip: "100.64.0.2")
 let macBook = Peer(machine: "MacBook Pro", ip: "100.64.0.1")
 
-/// The port each node listens on for the others.
-let peerPort = 47380
-
 /// One machine and its node.
 final class TestMachine: Sendable {
     let peer: Peer
@@ -44,7 +41,7 @@ final class TestMachine: Sendable {
             ),
             sleep: sleepEvents, clock: clock,
         )
-        node = try Node(port: 0, peerPort: peerPort, env: env, sources: sources, makeUpdater: nil)
+        node = try Node(port: 0, peerPort: nodePort, env: env, sources: sources, makeUpdater: nil)
     }
 
     deinit {
@@ -211,9 +208,7 @@ final class TestMachines: Sendable {
     }
 
     func wake(_ machine: TestMachine) async throws {
-        machine.runs.withLockedValue { $0 = true }
-        tailnet.set(.inReach, of: machine.peer.ip)
-        clock.goOn(machine.peer.ip)
+        try await resume(machine)
         await machine.sleepEvents.wake()
         try await settle()
     }

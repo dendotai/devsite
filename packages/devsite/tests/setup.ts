@@ -28,9 +28,8 @@ process.env.DEVSITE_FAKE_TAILSCALE = mkdtempSync(join(tmpdir(), "devsite-tailnet
 // A node tries a taken peer port again at each refresh; a short one lets a test see it take the port once freed.
 process.env.DEVSITE_TAILNET_REFRESH_MS = "200";
 
-// The node reads the Tailscale OAuth client secret from the login Keychain; this stand-in answers from a folder a test fills, and an empty one means no secret. The closed port keeps every suite off Tailscale's real API.
+// The node reads the Tailscale OAuth client secret from the login Keychain; this stand-in holds none. The closed port keeps every suite off Tailscale's real API.
 process.env.DEVSITE_SECURITY = join(import.meta.dir, "bin", "security");
-process.env.DEVSITE_FAKE_SECURITY = mkdtempSync(join(tmpdir(), "devsite-keychain-none-"));
 process.env.DEVSITE_TAILSCALE_API = "http://127.0.0.1:9";
 
 // The node watches Homebrew's opt directory and repairs Caddy and dnsmasq after an upgrade; an empty prefix keeps every suite off this machine's real Homebrew, firewall, and services.
