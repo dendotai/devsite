@@ -84,7 +84,8 @@ package final class SplitDnsApi: Sendable {
         await call(method: "GET").map(nameservers)
     }
 
-    /// PATCH changes only the domains it names, so the user's other routes stay.
+    // PATCH changes only the domains it names, so the user's other routes stay. DevsiteMainMachine calls it through its protocol SplitDnsRoute, which the analyzer does not follow.
+    // swiftlint:disable:next unused_declaration
     package func write(_ ip: String) async -> Bool {
         let body = try? JSONSerialization.data(withJSONObject: [splitDnsDomain: [ip]])
         guard let map = await call(method: "PATCH", body: body) else { return false }

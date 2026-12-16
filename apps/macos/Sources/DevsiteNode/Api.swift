@@ -1,5 +1,6 @@
 // The API on the node's own address: `GET /status`, `GET /peers`, `POST /peer-ports`, `POST /route`, `PUT /projects/<name>`, `POST /projects/<name>/stop`, and Caddy's certificate ask.
 import DevsiteMachine
+import DevsiteMainMachine
 import DevsiteNodeApi
 import DevsitePeers
 import DevsiteProjects
@@ -72,7 +73,7 @@ struct Api: Sendable {
             return await status()
         }
         if head.method == .GET, path == "/peers" {
-            return await ApiAnswer(.ok, caller.states(of: tailnet.read()?.peers ?? [], pinging: tailnet))
+            return await ApiAnswer(.ok, caller.states(of: tailnet.read()?.peers ?? []))
         }
         if head.method == .POST, path == "/peer-ports" {
             return try await savePeerPort(fields)

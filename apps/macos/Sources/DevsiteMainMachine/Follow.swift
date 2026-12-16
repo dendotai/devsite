@@ -3,10 +3,8 @@ import DevsiteMachine
 import DevsiteNodeApi
 import DevsitePeers
 import Foundation
-import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
-import NIOPosix
 
 /// What the connection to the main machine's node reports, in order.
 enum FollowEvent: Sendable {
@@ -22,7 +20,7 @@ enum FollowEvent: Sendable {
 final class Follow {
     let peer: Peer
     let route: [String]
-    var lastHeartbeat = Date()
+    var lastHeartbeat: Date
     /// The open connection that carries heartbeats.
     var conn: Channel?
     /// A connection that opens and has no answer yet.
@@ -33,9 +31,10 @@ final class Follow {
     /// The log says the main machine is up and its node out of reach.
     var blockedLogged = false
 
-    init(peer: Peer, route: [String]) {
+    init(peer: Peer, route: [String], at now: Date) {
         self.peer = peer
         self.route = route
+        lastHeartbeat = now
     }
 }
 
@@ -87,7 +86,7 @@ extension MainMachine {
     func takeOverIfGone() async {
         guard let checked = follow, !checked.checking else { return }
         checked.checking = true
-        let (answer, silence) = await caller.reach(checked.peer, "/hello", pinging: tailnet)
+        let (answer, silence) = await caller.reach(checked.peer, "/hello")
         checked.checking = false
         guard follow === checked else { return }
         if case .refused = answer {
@@ -103,7 +102,7 @@ extension MainMachine {
         // The connection may be one the network dropped with no word, so a new one replaces it.
         checked.conn?.close(promise: nil)
         checked.conn = nil
-        checked.lastHeartbeat = Date()
+        checked.lastHeartbeat = clock.now
         connect()
     }
 
@@ -119,26 +118,27 @@ extension MainMachine {
         followed.connecting = true
         let (events, sink) = AsyncStream.makeStream(of: FollowEvent.self)
         Task {
+            var opened = false
             for await event in events {
-                self.on(event, followed)
-            }
-        }
-        let limit = TimeAmount.milliseconds(Int64(heartbeat * 1000))
-        let peer = followed.peer
-        let port = caller.portOf(peer)
-        guard let address = try? SocketAddress(ipAddress: peer.ip, port: port) else {
-            sink.yield(.connectFailed(nodeMayBeElsewhere: true))
-            return sink.finish()
-        }
-        let opened = ClientBootstrap(group: caller.loop)
-            .connectTimeout(limit)
-            .channelInitializer { channel in
-                channel.eventLoop.makeCompletedFuture {
-                    try channel.pipeline.syncOperations.addHTTPClientHandlers()
-                    try channel.pipeline.syncOperations.addHandler(HeartbeatReader(events: sink))
+                if case .connected = event {
+                    opened = true
+                }
+                // A firewall can close the connection before this node hears that it opened, and `connected` then never comes.
+                if case .closed = event, !opened {
+                    self.on(.connectFailed(nodeMayBeElsewhere: true), followed)
+                } else {
+                    self.on(event, followed)
                 }
             }
-            .connect(to: address)
+        }
+        let peer = followed.peer
+        let port = caller.portOf(peer)
+        let opened = caller.connect(to: peer, within: heartbeat) { channel in
+            channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHTTPClientHandlers()
+                try channel.pipeline.syncOperations.addHandler(HeartbeatReader(events: sink))
+            }
+        }
         opened.whenFailure { error in
             sink.yield(.connectFailed(nodeMayBeElsewhere: peerAnswer(of: error).nodeMayBeElsewhere))
             sink.finish()
@@ -163,9 +163,8 @@ extension MainMachine {
                 return
             }
             // No answer in one interval: the next interval tries again, and missed heartbeats start the takeover.
-            let wait = heartbeat
             Task {
-                try? await Task.sleep(for: .seconds(wait))
+                try? await clock.sleep(heartbeat)
                 self.noAnswer(followed, channel)
             }
         case let .connectFailed(nodeMayBeElsewhere):
@@ -176,7 +175,7 @@ extension MainMachine {
         case let .head(status, protocolValue):
             onHead(status: status, protocolValue: protocolValue, followed)
         case .heartbeat:
-            followed.lastHeartbeat = Date()
+            followed.lastHeartbeat = clock.now
             followed.blockedLogged = false
         case .going:
             if follow === followed {
@@ -195,7 +194,7 @@ extension MainMachine {
         // A node that answers but sends no heartbeats (another protocol, an older devsite) does not count as gone; a program that is no node does.
         guard protocolValue == String(peerProtocol), status == 200 else {
             if protocolValue != nil {
-                followed.lastHeartbeat = Date()
+                followed.lastHeartbeat = clock.now
             } else {
                 relearnMainMachinePort()
             }
@@ -224,29 +223,25 @@ extension MainMachine {
         channel.close(promise: nil)
     }
 
-    /// Each answer ends with `going`, so its connection leaves the followers and gets no heartbeat after its end.
+    /// Tells every node that follows this one that it is going, waiting at most half a second for each. Each answer ends with `going`, so its connection leaves the followers and gets no heartbeat after its end.
     func sendGoing() async {
         let channels = Array(followers.values)
         followers = [:]
+        let clock = clock
         await withTaskGroup(of: Void.self) { group in
             for channel in channels {
                 group.addTask {
                     let written = channel.eventLoop.makePromise(of: Void.self)
-                    let once = NIOLockedValueBox(false)
-                    let finish: @Sendable () -> Void = {
-                        if once.withLockedValue({ let first = !$0
-                            $0 = true
-                            return first
-                        }) {
-                            written.succeed()
-                        }
+                    let limit = Task {
+                        try? await clock.sleep(0.5)
+                        written.succeed()
                     }
-                    channel.eventLoop.scheduleTask(in: .milliseconds(500)) { finish() }
                     channel.write(
                         HTTPServerResponsePart.body(.byteBuffer(ByteBuffer(string: goingLine))), promise: nil,
                     )
-                    channel.writeAndFlush(HTTPServerResponsePart.end(nil)).whenComplete { _ in finish() }
+                    channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: written)
                     try? await written.futureResult.get()
+                    limit.cancel()
                 }
             }
         }

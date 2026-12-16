@@ -86,11 +86,6 @@ package struct DevsiteVariables {
         text("DEVSITE_NODE")
     }
 
-    /// Its lines `sleep` and `wake` stand for macOS's notifications.
-    package var sleepListener: String? {
-        text("DEVSITE_SLEEP_LISTENER")
-    }
-
     /// The file a test build's updater writes to.
     package var updaterLog: String? {
         text("DEVSITE_UPDATER_LOG")
@@ -151,10 +146,6 @@ package struct DevsiteVariables {
     /// The quiet time after a change in Homebrew's `opt`.
     package var brewSettle: Double? {
         seconds("DEVSITE_BREW_SETTLE_MS")
-    }
-
-    package var heartbeat: Double? {
-        seconds("DEVSITE_HEARTBEAT_MS")
     }
 
     package var tailnetRefresh: Double? {

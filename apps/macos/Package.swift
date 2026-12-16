@@ -82,6 +82,18 @@ let package = Package(
                 .product(name: "NIOHTTP1", package: "swift-nio"),
             ],
         ),
+        // The main machine: the heartbeats, the takeover, and the split DNS route.
+        .target(
+            name: "DevsiteMainMachine",
+            dependencies: [
+                "DevsiteMachine",
+                "DevsiteNodeApi",
+                "DevsitePeers",
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
+        ),
         .target(
             name: "DevsiteNode",
             dependencies: [
@@ -89,6 +101,7 @@ let package = Package(
                 "DevsiteDaemons",
                 "DevsiteForwarding",
                 "DevsiteMachine",
+                "DevsiteMainMachine",
                 "DevsiteNodeApi",
                 "DevsitePeers",
                 "DevsiteProjects",
@@ -109,6 +122,7 @@ let package = Package(
             dependencies: [
                 "DevsiteForwarding",
                 "DevsiteMachine",
+                "DevsiteMainMachine",
                 "DevsiteNode",
                 "DevsiteNodeApi",
                 "DevsitePeers",

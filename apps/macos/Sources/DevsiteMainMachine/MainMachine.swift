@@ -6,12 +6,14 @@ import Foundation
 import NIOCore
 import NIOHTTP1
 
+/// The seconds between two heartbeats.
+let heartbeat = 2.0
 let missedHeartbeats = 3.0
 /// How often a node that knows the route reads it again, in heartbeat intervals: another machine may have written it, and nothing then tells this one. An old main machine still sends heartbeats to a node that follows it.
 private let recheckBeats = 15.0
 /// A sleep that macOS cancels may send no wake, so the node reads the route again after this long.
 private let sleepSeconds = 60.0
-let heartbeatLine = "heartbeat\n"
+package let heartbeatLine = "heartbeat\n"
 let goingLine = "going\n"
 
 /// The Tailscale device name decides which machine takes over: the first in this order. Two machines can have one name; then the IP decides, in an order every node computes alike.
@@ -20,46 +22,80 @@ private func byName(_ first: Peer, _ second: Peer) -> Bool {
     return one != two ? one < two : first.ip > second.ip
 }
 
-actor MainMachine {
-    let env: [String: String]
-    let tailnet: TailnetReader
+/// The `internal` split DNS route, as one secret reads and writes it.
+package protocol SplitDnsRoute: Sendable {
+    /// The IPs the route names, none for no route; nil when Tailscale's API gave no answer.
+    func read() async -> [String]?
+    func write(_ ip: String) async -> Bool
+}
+
+extension SplitDnsApi: SplitDnsRoute {}
+
+/// What the main machine's part takes from this Mac and from Tailscale's API.
+package struct MainMachineSources: Sendable {
+    /// The OAuth client secret in the login Keychain; nil for none.
+    let secret: @Sendable () async -> String?
+    let route: @Sendable (_ secret: String) -> any SplitDnsRoute
+    /// Whether this machine, at its Tailscale IP, serves `.internal` names.
+    let servesNames: @Sendable (_ ip: String, _ loop: any EventLoop) async -> Bool
+
+    package init(
+        secret: @escaping @Sendable () async -> String?, route: @escaping @Sendable (String) -> any SplitDnsRoute,
+        servesNames: @escaping @Sendable (String, any EventLoop) async -> Bool,
+    ) {
+        self.secret = secret
+        self.route = route
+        self.servesNames = servesNames
+    }
+
+    /// The Keychain, Tailscale's API, and the dnsmasq and Caddy of this Mac.
+    package static func thisMac(_ env: [String: String]) -> Self {
+        Self(
+            secret: { await readSecret(env: env) }, route: { SplitDnsApi(secret: $0, env: env) },
+            servesNames: { await servesInternalNames($0, on: $1, env: env) },
+        )
+    }
+}
+
+package actor MainMachine {
+    private let sources: MainMachineSources
+    private let tailnet: TailnetReader
     let caller: PeerCaller
-    let heartbeat: Double
+    let clock: any NodeClock
     private var state = RouteState.unknown(why: "the route is not read yet")
     private var secret: String?
-    private var api: SplitDnsApi?
+    private var api: (any SplitDnsRoute)?
     /// Whether Tailscale's API answered this node's last call.
     private var apiAnswered = true
     /// Only one read or write of the route runs at a time.
-    private var busy: Task<Void, Never>?
+    private(set) var busy: Task<Void, Never>?
     /// A read of the route that found no main machine waits until then before the next one.
     private var nextSettle = Date.distantPast
     private var nextRecheck = Date.distantPast
     private var sleepingUntil = Date.distantPast
+    private var stopped = false
     /// The other nodes' connections for heartbeats.
     var followers: [ObjectIdentifier: Channel] = [:]
     var follow: Follow?
-    private var lastTimer = Date()
+    private(set) var lastBeat: Date
     private var timer: Task<Void, Never>?
 
-    init(env: [String: String], tailnet: TailnetReader, caller: PeerCaller) {
-        self.env = env
+    package init(sources: MainMachineSources, tailnet: TailnetReader, caller: PeerCaller, clock: any NodeClock) {
+        self.sources = sources
         self.tailnet = tailnet
         self.caller = caller
-        heartbeat = env.devsite.heartbeat ?? 2
+        self.clock = clock
+        lastBeat = clock.now
     }
 
-    func start() {
-        lastTimer = Date()
+    package func start() {
+        lastBeat = clock.now
         timer = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(self.heartbeat))
-                self.beat()
-            }
+            await clock.every(heartbeat) { await self.beat() }
         }
     }
 
-    var current: RouteState {
+    package var current: RouteState {
         state
     }
 
@@ -80,33 +116,50 @@ actor MainMachine {
         follow = nil
     }
 
-    private func loadApi() async -> SplitDnsApi? {
-        let read = await readSecret(env: env)
+    private func loadApi() async -> (any SplitDnsRoute)? {
+        let read = await sources.secret()
         if read != secret {
             secret = read
-            api = read.map { SplitDnsApi(secret: $0, env: env) }
+            api = read.map(sources.route)
             apiAnswered = true
         }
         return api
     }
 
-    private func readRoute(_ api: SplitDnsApi) async -> [String]? {
+    private func readRoute(_ api: any SplitDnsRoute) async -> [String]? {
         let route = await api.read()
         apiAnswered = route != nil
         return route
     }
 
-    @discardableResult
-    private func exclusive(_ work: @escaping @Sendable (isolated MainMachine) async -> Void) -> Task<Void, Never> {
-        if let busy {
-            return busy
+    /// Runs the work, unless other work on the route runs already.
+    private func exclusive(_ work: @escaping @Sendable (isolated MainMachine) async -> Void) {
+        if busy == nil {
+            afterRunning(work)
         }
+    }
+
+    /// Runs the work once the work that runs now ended. `busy` holds it from this call on, so no refresh starts other work between the two.
+    @discardableResult
+    private func afterRunning(_ work: @escaping @Sendable (isolated MainMachine) async -> Void) -> Task<Void, Never> {
+        let running = busy
         let task = Task {
+            await running?.value
             await work(self)
-            self.busy = nil
         }
         busy = task
+        Task {
+            await task.value
+            if busy == task {
+                busy = nil
+            }
+        }
         return task
+    }
+
+    /// This machine sleeps, or its node stops: it reads and writes no route.
+    private var isAway: Bool {
+        stopped || clock.now < sleepingUntil
     }
 
     private var isUnknown: Bool {
@@ -133,7 +186,7 @@ actor MainMachine {
 
     private func recheck() async {
         // Set before the read: a follower that leaves during it sets it back, so one more read follows.
-        nextRecheck = Date().addingTimeInterval(recheckBeats * heartbeat)
+        nextRecheck = clock.now.addingTimeInterval(recheckBeats * heartbeat)
         let route: [String]? = if let api {
             await readRoute(api)
         } else {
@@ -159,7 +212,7 @@ actor MainMachine {
         let peer = net.machines.first { route.contains($0.ip) } ?? Peer(machine: named, ip: named)
         if follow?.peer.ip != peer.ip {
             stopFollowing()
-            follow = Follow(peer: peer, route: route)
+            follow = Follow(peer: peer, route: route, at: clock.now)
             connect()
         }
         set(.follower(machine: peer.machine, ip: peer.ip))
@@ -190,7 +243,7 @@ actor MainMachine {
         let ip = net.selfIp
         var voters = await writers(of: net, gone: gone)
         let serves = if let ip {
-            await servesNames(ip, on: caller.loop, env: env)
+            await sources.servesNames(ip, caller.loop)
         } else {
             false
         }
@@ -199,7 +252,7 @@ actor MainMachine {
         }
         let first = voters.sorted(by: byName).first
         guard let first, let ip, first.ip == ip, let api else {
-            nextSettle = Date().addingTimeInterval(2 * heartbeat)
+            nextSettle = clock.now.addingTimeInterval(2 * heartbeat)
             return set(.unknown(why: first.map { "\($0.machine) takes over the split DNS route" } ?? (serves
                     ? "no machine's node can write the split DNS route"
                     :
@@ -211,12 +264,12 @@ actor MainMachine {
             return applyRoute(now, net)
         }
         // This machine went to sleep during the vote: a machine that sleeps serves nothing.
-        if Date() < sleepingUntil {
+        if isAway {
             return
         }
         guard await api.write(ip) else {
             apiAnswered = false
-            nextSettle = Date().addingTimeInterval(2 * heartbeat)
+            nextSettle = clock.now.addingTimeInterval(2 * heartbeat)
             return set(.unknown(why: "Tailscale's API did not take the new route"))
         }
         logError("wrote \(ip) into the split DNS route for .internal")
@@ -232,21 +285,19 @@ actor MainMachine {
         set(.unknown(why: "\(peer.machine) \(why)"))
         guard let net = tailnet.last else { return }
         // A read that still runs may have started before the main machine went, so the vote follows it.
-        let running = busy
-        Task {
-            await running?.value
-            if case .main = self.state {
+        afterRunning { node in
+            if case .main = node.state {
                 return
             }
-            self.exclusive { await $0.elect(gone: peer, seen: route, net) }
+            await node.elect(gone: peer, seen: route, net)
         }
     }
 
     private func beat() {
-        let now = Date()
+        let now = clock.now
         // A gap of 2 intervals is shorter than the 3 missed heartbeats after which another machine takes over, so this node reads the route before it could act on a stale one.
-        let asleep = now.timeIntervalSince(lastTimer) > 2 * heartbeat
-        lastTimer = now
+        let asleep = now.timeIntervalSince(lastBeat) > 2 * heartbeat
+        lastBeat = now
         for channel in followers.values {
             channel.writeAndFlush(
                 HTTPServerResponsePart.body(.byteBuffer(ByteBuffer(string: heartbeatLine))),
@@ -270,17 +321,17 @@ actor MainMachine {
     }
 }
 
-extension MainMachine {
+package extension MainMachine {
     /// Each tailnet refresh calls it; it reads the route when this node does not know it, and again from time to time.
     func tick() {
-        guard busy == nil, Date() >= sleepingUntil else { return }
+        guard busy == nil, !isAway else { return }
         switch state {
         case .main, .follower:
-            if Date() >= nextRecheck {
+            if clock.now >= nextRecheck {
                 exclusive { await $0.recheck() }
             }
         default:
-            if Date() >= nextSettle {
+            if clock.now >= nextSettle {
                 exclusive { await $0.settle() }
             }
         }
@@ -288,20 +339,18 @@ extension MainMachine {
 
     /// Reads the secret and the route again now, whatever the state, for `init` once it stored the secret.
     func settleNow() async -> RouteState {
-        await busy?.value
-        nextSettle = .distantPast
-        await exclusive { await $0.settle() }.value
+        await afterRunning { await $0.settle() }.value
         return state
     }
 
     /// Whether this node can take the route, for another node's vote: it holds a secret that Tailscale's API did not just refuse, and its machine serves `.internal` names and does not go to sleep. A node that just started reads the Keychain first, so it answers right.
     func canWrite() async -> Bool {
-        guard Date() >= sleepingUntil, let ip = tailnet.last?.selfIp else { return false }
+        guard !isAway, let ip = tailnet.last?.selfIp else { return false }
         if api == nil, await loadApi() == nil {
             return false
         }
         guard apiAnswered else { return false }
-        return await servesNames(ip, on: caller.loop, env: env)
+        return await sources.servesNames(ip, caller.loop)
     }
 
     /// Another node's open connection for heartbeats; its answer head and first heartbeat are written.
@@ -314,15 +363,14 @@ extension MainMachine {
     /// A node that stops following may have taken the route over while this machine's network was gone, so the main machine reads the route again.
     func removeFollower(_ channel: Channel) {
         followers[ObjectIdentifier(channel)] = nil
-        guard case .main = state else { return }
+        guard !isAway, case .main = state else { return }
         nextRecheck = .distantPast
         exclusive { await $0.recheck() }
     }
 
-    /// Tells every node that follows this one that it is going, waiting at most half a second for each.
     /// This machine goes to sleep: tells every node that follows this one, and reads no route until the wake.
     func sleep() async {
-        sleepingUntil = Date().addingTimeInterval(sleepSeconds)
+        sleepingUntil = clock.now.addingTimeInterval(sleepSeconds)
         stopFollowing()
         set(.unknown(why: "this machine goes to sleep"))
         await sendGoing()
@@ -332,15 +380,13 @@ extension MainMachine {
         sleepingUntil = .distantPast
         nextSettle = .distantPast
         // A read that is still running may have started before the sleep.
-        let running = busy
-        Task {
-            await running?.value
-            self.exclusive { await $0.settle() }
-        }
+        afterRunning { await $0.settle() }
     }
 
+    /// This node stops: it tells every node that follows it, and from then on reads and writes no route.
     func close() async {
         timer?.cancel()
+        stopped = true
         stopFollowing()
         await sendGoing()
     }

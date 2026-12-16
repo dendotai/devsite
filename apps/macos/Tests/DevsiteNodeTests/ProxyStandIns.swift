@@ -27,10 +27,8 @@ final class TestNode {
     init(peerPort: Int?, env: [String: String]) throws {
         home = FileManager.default.temporaryDirectory.appending(path: "devsite-node-\(UUID().uuidString)").path
         // No test reads this machine's tailnet.
-        let scratch = ["DEVSITE_TAILSCALE": "/usr/bin/false", "DEVSITE_USER_HOME": home]
-        node = try Node(
-            port: 0, peerPort: peerPort, env: scratch.merging(env) { $1 }, makeUpdater: nil,
-        )
+        let scratch = ["DEVSITE_TAILSCALE": "/usr/bin/false", "DEVSITE_USER_HOME": home].merging(env) { $1 }
+        node = try Node(port: 0, peerPort: peerPort, env: scratch, sources: .thisMac(scratch), makeUpdater: nil)
         channel = try node.listen()
         port = node.port
     }
@@ -384,16 +382,4 @@ private final class SwitchedReader: ChannelInboundHandler, @unchecked Sendable {
         switched.fail(ChannelError.ioOnClosedChannel)
         context.fireChannelInactive()
     }
-}
-
-/// Polls until the condition holds, for up to the limit.
-func eventually(within seconds: Double, _ condition: () throws -> Bool) async rethrows -> Bool {
-    let end = Date().addingTimeInterval(seconds)
-    while Date() < end {
-        if try condition() {
-            return true
-        }
-        try? await Task.sleep(for: .milliseconds(20))
-    }
-    return try condition()
 }

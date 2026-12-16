@@ -16,9 +16,9 @@ import Testing
     """
     try TailscaleStandIn.write(status: status, to: "\(bin)/tailscale")
 
-    let tailnet = await TailnetReader(
+    let tailnet = await MacTailscale(
         env: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "DEVSITE_SYSTEM_ROOT": root],
-    ).read()
+    ).tailnet()
 
     #expect(tailnet?.name == "here")
     #expect(tailnet?.machines == [Peer(machine: "there", ip: "100.64.0.2")])

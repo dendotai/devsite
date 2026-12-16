@@ -3,8 +3,10 @@
 import NIOConcurrencyHelpers
 import Testing
 
+private let noHome = ["DEVSITE_USER_HOME": "/nonexistent"]
+
 @Test func `a browser that connects before the node listens gets its answer once it does`() async throws {
-    let node = try Node(port: 0, peerPort: nil, env: ["DEVSITE_USER_HOME": "/nonexistent"], makeUpdater: nil)
+    let node = try Node(port: 0, peerPort: nil, env: noHome, sources: .thisMac(noHome), makeUpdater: nil)
     let connected = NIOLockedValueBox(false)
     let connecting = Task {
         let browser = try await Browser(nodePort: node.port)
@@ -24,7 +26,7 @@ import Testing
     let first = try TestNode()
     defer { first.stop() }
     #expect {
-        try Node(port: first.port, peerPort: nil, env: ["DEVSITE_USER_HOME": "/nonexistent"], makeUpdater: nil)
+        try Node(port: first.port, peerPort: nil, env: noHome, sources: .thisMac(noHome), makeUpdater: nil)
     } throws: { error in
         if case NodeError.portTaken(first.port) = error {
             return true

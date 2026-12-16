@@ -1,7 +1,7 @@
 // Nodes on two machines of one tailnet (#66), as two real nodes on loopback: this machine's Tailscale IP is 127.0.0.1 and the other machine's is ::1, both on one peer port, as every machine uses one fixed port. The fake tailscale gives each node its own `status --json` and `whois --json` answers.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { connect, createServer as createNetServer } from "node:net";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fallbackPorts, startTestNode } from "./node-helpers";
@@ -116,19 +116,6 @@ export function homeWithPeerPorts(peerPorts: Record<string, number>): string {
   return home;
 }
 
-// A firewall at a port and its fallback ports at ip, as the macOS firewall blocks a program: it accepts each connection and closes it with no answer. Resolves to the call that stops it.
-export async function blockPorts(port: number, ip: string) {
-  const servers = [port, ...fallbackPorts(port)].map(() =>
-    createNetServer((socket) => socket.destroy()),
-  );
-  await Promise.all(
-    servers.map(
-      (s, i) => new Promise<void>((r) => s.listen([port, ...fallbackPorts(port)][i], ip, r)),
-    ),
-  );
-  return () => Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
-}
-
 // Whether nothing listens on the port at ip. A TCP connect, as a fetch can reuse a connection the server kept after it stopped listening (#162).
 export const refused = (port: number, ip: string) =>
   new Promise<boolean>((resolve) => {
@@ -140,16 +127,14 @@ export const refused = (port: number, ip: string) =>
     socket.once("error", () => resolve(true));
   });
 
-// This machine's node and the other machine's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other machine's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this machine's node's home, for a state file the test wrote. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two machines that are up. beforeThere: what the test waits for before the other machine's node starts, for a machine that starts later.
+// This machine's node and the other machine's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other machine's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this machine's node's home, for a state file the test wrote. peerPort: a port the test set up first.
 export async function twoMachines(
   opts: {
     otherSeesCaller?: number;
     hereEnv?: Record<string, string>;
     thereEnv?: Record<string, string>;
     peerPort?: number;
-    up?: boolean;
     hereHome?: string;
-    beforeThere?: () => Promise<unknown>;
   } = {},
 ) {
   const peerPort = opts.peerPort ?? (await freePort());
@@ -159,17 +144,14 @@ export async function twoMachines(
     tailnet: {
       status: statusJson(THIS_MACHINE, [OTHER_MACHINE]),
       whois: { [THIS_MACHINE.ip]: whois(ME, OTHER_MACHINE) },
-      pongs: opts.up ? [OTHER_MACHINE.ip] : [],
     },
   });
-  await opts.beforeThere?.();
   const there = await startTestNode(undefined, {
     peerPort,
     env: opts.thereEnv,
     tailnet: {
       status: statusJson(OTHER_MACHINE, [THIS_MACHINE]),
       whois: { [OTHER_MACHINE.ip]: whois(opts.otherSeesCaller ?? ME, THIS_MACHINE) },
-      pongs: opts.up ? [THIS_MACHINE.ip] : [],
     },
   });
   return { here, there, peerPort };

@@ -267,13 +267,12 @@ private func doctorWithOtherMachine(_ peer: [String: Any], status: [String: Any]
 
 // MARK: - The real devsite node
 
-/// The built program's `devsite node` on a port the OS gives, with stand-ins for Tailscale (no tailnet), the Keychain (no secret), and the sleep listener, and closed ports for everything else it calls.
+/// The built program's `devsite node` on a port the OS gives, with stand-ins for Tailscale (no tailnet) and the Keychain (no secret), and closed ports for everything else it calls.
 private func startRealNode(_ machine: Machine) throws -> (process: Process, url: String) {
     let standIns = "\(machine.dir)/node-stand-ins"
     for (name, script) in [
         ("tailscale", "exit 1"),
         ("security", "exit 1"),
-        ("sleep-listener", "while kill -0 \"$PPID\" 2>/dev/null; do sleep 0.1; done"),
     ] {
         write("#!/bin/sh\n\(script)\n", to: "\(standIns)/\(name)")
         chmod("\(standIns)/\(name)", 0o755)
@@ -286,7 +285,6 @@ private func startRealNode(_ machine: Machine) throws -> (process: Process, url:
         "DEVSITE_USER_HOME": machine.home,
         "DEVSITE_TAILSCALE": "\(standIns)/tailscale",
         "DEVSITE_SECURITY": "\(standIns)/security",
-        "DEVSITE_SLEEP_LISTENER": "\(standIns)/sleep-listener",
         "DEVSITE_TAILSCALE_API": closedUrl,
         "DEVSITE_DNSMASQ_AT": "127.0.0.1:9",
         "DEVSITE_CADDY_AT": "127.0.0.1:9",
