@@ -1,4 +1,4 @@
-// A node on a free port of 127.0.0.1 with a scratch home, what a client asks any node, and a stand-in for the Tailscale CLI.
+// A node on a free port of 127.0.0.1 with a scratch home, and a stand-in for the Tailscale CLI.
 @testable import DevsiteForwarding
 @testable import DevsiteNode
 import DevsiteProjects

@@ -1,4 +1,4 @@
-// The node as a process, for what only a process shows: a signal, a taken port, and the start after an update. Every other test runs its nodes in the process of the tests.
+// The node as a process, for what only a process shows: a signal, a taken port, and the start after an update. The node's other tests run it in the process of the tests.
 import Foundation
 import Testing
 
@@ -27,15 +27,11 @@ private final class NodeProgram: NodeClient {
             "DEVSITE_TAILSCALE_API": "http://\(closed)", "DEVSITE_CADDY_ADMIN": "http://\(closed)",
             "DEVSITE_DNSMASQ_AT": closed, "DEVSITE_CADDY_AT": closed,
         ]
-        for (path, isOut) in [(out, true), (err, false)] {
+        for path in [out, err] {
             FileManager.default.createFile(atPath: path, contents: nil)
-            let file = try #require(FileHandle(forWritingAtPath: path))
-            if isOut {
-                process.standardOutput = file
-            } else {
-                process.standardError = file
-            }
         }
+        process.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
+        process.standardError = try FileHandle(forWritingTo: URL(fileURLWithPath: err))
         try process.run()
     }
 
@@ -86,19 +82,29 @@ private final class NodeProgram: NodeClient {
     }
 }
 
+/// A client that many tasks share.
+private struct ClientOfPort: NodeClient {
+    let port: Int
+}
+
 /// The stops answer before they are on disk.
 @Test func `a node that gets SIGTERM right after many changes leaves the last of each in its state file`(
 ) async throws {
     let home = ScratchHome()
     let node = try NodeProgram(devsiteProgram, home: home, port: 0)
     try await node.runs()
-    let ports = 1001 ... 1040
-    for port in ports {
-        try await node.start("web-\(port)", StartBody(port: port))
-    }
-    try await node.start("last", StartBody(port: 1041))
-    for port in ports {
-        try await node.stop("web-\(port)", port: port)
+    let client = ClientOfPort(port: node.port)
+    // All at once, so many changes wait for the disk at the signal.
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for port in 1001 ... 1040 {
+            group.addTask { try await client.start("web-\(port)", StartBody(port: port)) }
+        }
+        try await group.waitForAll()
+        try await client.start("last", StartBody(port: 1041))
+        for port in 1001 ... 1040 {
+            group.addTask { try await client.stop("web-\(port)", port: port) }
+        }
+        try await group.waitForAll()
     }
     #expect(try await node.stopped() == 0)
     let saved = try home.savedProjects()

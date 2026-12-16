@@ -2,7 +2,6 @@
 import DevsiteNodeApi
 @testable import DevsitePeers
 import Foundation
-import NIOConcurrencyHelpers
 import NIOHTTP1
 import Testing
 
@@ -26,8 +25,7 @@ struct AStartOfANameOnTwoMachines {
         try await hereAndThere { machines in
             let (here, there) = try await machines.startBoth()
             try await there.start("web", StartBody(port: gone.port))
-            // On a busy machine the check's 300 ms can end before the refusal is read, and the next one asks again.
-            #expect(try await eventually(within: 30) { try await there.status().projects["web"]?.live == false })
+            #expect(try await there.findsStopped("web"))
             #expect(try await here.start("web", StartBody(port: 1001)).status == 200)
         }
     }
@@ -136,16 +134,11 @@ struct TheListOfTheOtherMachines {
         machines.tailnet.reads.hold()
         async let started: Void = machines.start(node)
         #expect(await eventually(within: 60) { machines.tailnet.reads.isHolding })
-        let answered = NIOLockedValueBox(false)
-        let asking = Task {
-            let status = try await node.status()
-            answered.withLockedValue { $0 = true }
-            return status
-        }
+        async let status = node.status()
+        // Time for an answer that comes too early, which would name no listener.
         try await Task.sleep(for: .milliseconds(300))
-        #expect(!answered.withLockedValue { $0 })
         machines.tailnet.reads.release()
         try await started
-        #expect(try await asking.value.tailnetListeners?.count == 1)
+        #expect(try await status.tailnetListeners?.count == 1)
     }
 }

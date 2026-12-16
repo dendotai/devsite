@@ -59,7 +59,7 @@ struct ALiveProject {
         defer { node.stop(); vite.stop() }
         try await node.start("web", on: vite)
         let browser = try await RawConnection.get("/", host: "web.internal", nodePort: node.port)
-        #expect(await eventually(within: 60) { vite.heldCount == 1 })
+        #expect(await vite.holds(1))
         browser.close()
         #expect(await eventually(within: 60) { vite.counts.withLockedValue(\.closed) >= 1 })
         #expect(try await node.status().projects["web"]?.live == true)
@@ -117,8 +117,10 @@ struct TheOfflinePage {
         let shown = "<dt>started with</dt><dd>\(startLine)</dd>"
         #expect(try await eventually(within: 30) { try await node.visit("web.localhost").body.contains(shown) })
         let command = try await node.status().projects["web"]?.startCommand
-        #expect(command == StartCommand(cwd: agent.folder, command: "bun run dev"))
-        #expect(try node.savedState().contains(#""command" : "bun run dev""#))
+        #expect(command == StartCommand(cwd: agent.dir, command: "bun run dev"))
+        let saved = try node.savedState().replacing(#"\/"#, with: "/")
+        #expect(saved.contains(#""command" : "bun run dev""#))
+        #expect(saved.contains(#""cwd" : "\#(agent.dir)""#))
         withExtendedLifetime(agent) {}
     }
 

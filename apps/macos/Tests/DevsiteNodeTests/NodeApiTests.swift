@@ -56,8 +56,7 @@ struct TheStatus {
         try await node.start("web", on: vite)
         #expect(try await node.status().projects["web"]?.live == true)
         await vite.end()
-        // On a busy machine the check's 300 ms can end before the refusal is read, and the next one asks again.
-        #expect(try await eventually(within: 30) { try await node.status().projects["web"]?.live == false })
+        #expect(try await node.findsStopped("web"))
     }
 }
 

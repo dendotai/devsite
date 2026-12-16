@@ -1,37 +1,35 @@
-// A dev server's process as an agent starts it: `cd <folder> && bun run dev`, with no terminal. perl is the agent, a program that is neither a shell nor a package manager, and `bun` is a link to `cat`, which waits on a pipe named `run` as a dev server waits for requests.
+// A dev server's process as an agent starts it: `cd <directory> && bun run dev`, with no terminal. perl is the agent, a program that is neither a shell nor a package manager, and `bun` is a link to `cat`, which waits on a pipe named `run` as a dev server waits for requests.
 import Foundation
 import Testing
 
 final class StartedByAgent {
-    private let dir: String
-    /// The real path, as `lsof` gives it.
-    let folder: String
+    /// The directory of the app, by its real path, as `lsof` gives it.
+    let dir: String
     /// The process of the dev server.
     let pid: Int
 
     var startLine: String {
-        "cd \(folder) && bun run dev"
+        "cd \(dir) && bun run dev"
     }
 
     init() async throws {
         let made = FileManager.default.temporaryDirectory.appending(path: "devsite-app-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: made, withIntermediateDirectories: true)
-        dir = made
         let real = try #require(realpath(made, nil))
         defer { free(real) }
-        folder = String(cString: real)
+        dir = String(cString: real)
         try FileManager.default.createSymbolicLink(atPath: "\(made)/bun", withDestinationPath: "/bin/cat")
         try #require(mkfifo("\(made)/run", 0o600) == 0)
         // The fork leaves the process group, so setsid can drop the terminal of the one who runs the tests.
         let agent = "use POSIX 'setsid'; exit if fork; setsid(); system($ARGV[0])"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        process.arguments = ["-e", agent, "cd '\(folder)' && bun run dev"]
-        process.environment = ["PATH": "\(folder):/usr/bin:/bin"]
+        process.arguments = ["-e", agent, "cd '\(dir)' && bun run dev"]
+        process.environment = ["PATH": "\(dir):/usr/bin:/bin"]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
-        pid = try await Self.devServer(in: folder)
+        pid = try await Self.devServer(in: dir)
     }
 
     deinit {
@@ -39,14 +37,14 @@ final class StartedByAgent {
         try? FileManager.default.removeItem(atPath: dir)
     }
 
-    /// The process that runs `bun run dev` in the folder.
-    private static func devServer(in folder: String) async throws -> Int {
+    /// The process that runs `bun run dev` in the directory.
+    private static func devServer(in dir: String) async throws -> Int {
         var found: Int?
         _ = await eventually(within: 60) {
-            found = pids(named: "cat").first { cwd(of: $0) == folder }.map(Int.init)
+            found = pids(named: "cat").first { cwd(of: $0) == dir }.map(Int.init)
             return found != nil
         }
-        return try #require(found, "no process runs `bun run dev` in \(folder)")
+        return try #require(found, "no process runs `bun run dev` in \(dir)")
     }
 
     private static func pids(named name: String) -> [pid_t] {

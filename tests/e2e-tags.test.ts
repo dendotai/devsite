@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 const PACKAGE_TESTS = join(import.meta.dir, "..", "packages", "devsite", "tests");
 
-// seeds: the names that start the process, followed through the helpers that call them. spawns: a call that starts it with no helper.
+// seeds: the names that start the process, or read the built program, followed through the helpers that call them. spawns: a call that starts it with no helper.
 type Kind = { tag: string; seeds: string[]; spawns?: RegExp };
 
 const DEVSITE_NODE: Kind = { tag: "@devsite-node", seeds: ["startTestNode"] };

@@ -39,7 +39,7 @@ extension TestMachines {
         try await (startQuiet(here), startQuiet(there))
     }
 
-    /// The program holds the port every node listens on first at the machine's Tailscale IP, and each fallback port.
+    /// The program holds the peer port at the machine's Tailscale IP, and each fallback port.
     func occupyEveryPort(of peer: Peer, by program: DevServer) {
         for port in [nodePort] + fallbackPorts(nodePort) {
             tailnet.occupy(peer.ip, port: port, by: program.port)

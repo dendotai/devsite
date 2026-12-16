@@ -69,15 +69,18 @@ struct AMachineThatIsGoneWhileARequestWaits {
             try await there.start("web", on: vite)
             // A build longer than two silence limits: the machine still answers the PING.
             async let built = here.visit("web.internal", "/slow")
-            #expect(await eventually(within: 60) { vite.heldCount == 1 })
+            #expect(await vite.holds(1))
             try await Task.sleep(for: .seconds(5))
             vite.release()
-            #expect(try await built.status == 200)
+            #expect(try await built.body == "ok")
 
             async let waiting = here.visit("web.internal", "/slow")
-            #expect(await eventually(within: 60) { vite.heldCount == 1 })
+            #expect(await vite.holds(1))
             network.loseOpenConnections()
+            let lost = ContinuousClock.now
             let answer = try await waiting
+            // Two silence limits of 2 s; with the limit of 5 s the node has by itself, it takes 10 s.
+            #expect(ContinuousClock.now - lost < .seconds(9))
             #expect(answer.status == 502)
             let text = "web.internal runs on Mac mini, and its Caddy does not answer at 127.0.0.1:\(network.port)."
             #expect(answer.body.contains(text))
@@ -91,7 +94,7 @@ struct AMachineThatIsGoneWhileARequestWaits {
         try await relayMachines(signedBy: TestCa.shared.get(), follows: true) { machines, here, there, _ in
             try await there.start("web", on: vite)
             async let waiting = here.visit("web.internal", "/wait")
-            #expect(await eventually(within: 60) { vite.heldCount == 1 })
+            #expect(await vite.holds(1))
             try await machines.sleep(there)
             let answer = try await waiting
             #expect(answer.status == 502)
@@ -114,7 +117,7 @@ struct TheLogLineOfTheFirstOfflinePage {
             try await hereAndThere { machines in
                 let (here, there) = try await machines.startBoth()
                 try await there.start("web", StartBody(port: gone.port))
-                #expect(try await eventually(within: 30) { try await there.status().projects["web"]?.live == false })
+                #expect(try await there.findsStopped("web"))
                 #expect(try await here.visit("web.internal").status == 503)
             }
         }

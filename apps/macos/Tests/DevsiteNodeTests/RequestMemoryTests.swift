@@ -51,7 +51,7 @@ private func expectNoRequestInMemory() async throws {
         defer { node.stop(); vite.stop() }
         try await node.start("web", on: vite)
         let left = try await RawConnection.get("/wait", host: "web.internal", nodePort: node.port)
-        #expect(await eventually(within: 60) { vite.heldCount == 1 })
+        #expect(await vite.holds(1))
         try await expectOneRequestInMemory(nodes: 1)
         left.close()
         try await expectNoRequestInMemory()
@@ -73,7 +73,7 @@ private func expectNoRequestInMemory() async throws {
         try await relayMachines { _, here, there, _ in
             try await there.start("web", on: vite)
             let left = try await RawConnection.get("/wait", host: "web.internal", nodePort: here.port)
-            #expect(await eventually(within: 60) { vite.heldCount == 1 })
+            #expect(await vite.holds(1))
             try await expectOneRequestInMemory(nodes: 2)
             left.close()
             try await expectNoRequestInMemory()
@@ -93,7 +93,7 @@ private func expectNoRequestInMemory() async throws {
         try await relayMachines(signedBy: TestCa.shared.get(), follows: true) { machines, here, there, caddy in
             try await there.start("web", on: vite)
             async let closed = here.visit("web.internal", "/wait")
-            #expect(await eventually(within: 60) { vite.heldCount == 1 })
+            #expect(await vite.holds(1))
             caddy.closeConnections()
             #expect(try await closed.status == 502)
             // A request sent before this node reads the close fails with the old connection, so one answer comes first.
@@ -102,7 +102,7 @@ private func expectNoRequestInMemory() async throws {
             #expect(await cut.readToEnd().contains("partial"))
             try await expectNoRequestInMemory()
             async let slept = here.visit("web.internal", "/wait")
-            #expect(await eventually(within: 60) { vite.heldCount == 2 })
+            #expect(await vite.holds(2))
             try await machines.sleep(there)
             #expect(try await slept.body.contains("which went to sleep"))
             try await expectNoRequestInMemory()

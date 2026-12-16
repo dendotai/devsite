@@ -69,6 +69,11 @@ extension NodeClient {
         try await ask(.GET, "/status").read(Status.self)
     }
 
+    /// Whether the node finds that nothing listens on the project's port. On a busy machine its check of 300 ms can end before the refusal is read, and the next one asks again.
+    func findsStopped(_ name: String) async throws -> Bool {
+        try await eventually(within: 30) { try await status().projects[name]?.live == false }
+    }
+
     func peers() async throws -> [PeerState] {
         try await ask(.GET, "/peers").read([PeerState].self)
     }

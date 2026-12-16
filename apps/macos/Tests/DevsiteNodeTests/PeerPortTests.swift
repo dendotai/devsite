@@ -59,7 +59,10 @@ struct AFallbackPort {
             machines.tailnet.occupy(here.ip, port: nodePort, by: program.port)
             machines.tailnet.occupy(here.ip, port: nodePort + 1, by: program.port)
             let node = try await machines.startQuiet(here)
-            #expect(try await node.status().tailnetListeners?.first?.fallback == "\(here.ip):\(nodePort + 2)")
+            let listener = TailnetListener(
+                address: "\(here.ip):\(nodePort)", error: "EADDRINUSE", fallback: "\(here.ip):\(nodePort + 2)",
+            )
+            #expect(try await node.status().tailnetListeners == [listener])
         }
     }
 
@@ -174,12 +177,12 @@ struct ASavedPort {
     private let vite: DevServer
 
     init() throws {
-        home = try ScratchHome(peerPorts: [there.ip: 52011])
+        home = try ScratchHome(peerPorts: [there.ip: saved])
         vite = try DevServer(named: "web")
     }
 
     @Test(arguments: [false, true])
-    func `one where no node answers is deleted, and the call goes to the port every node uses`(
+    func `one where no node answers is deleted, and the call goes to the peer port`(
         anotherProgramListens: Bool,
     ) async throws {
         try await hereAndThere { machines in
@@ -195,7 +198,7 @@ struct ASavedPort {
     }
 
     /// The saved port drops each call, so a call there alone would never clear it.
-    @Test func `one is deleted when the other machine's node starts on the port every node uses, and tells so`(
+    @Test func `one is deleted when the other machine's node starts on the peer port, and tells so`(
     ) async throws {
         try await hereAndThere { machines in
             machines.tailnet.silence(there.ip, port: saved)
@@ -230,7 +233,7 @@ struct APortSavedByHand {
         }
     }
 
-    @Test func `one that nothing listens on is deleted, and the call goes to the port every node uses`() async throws {
+    @Test func `one that nothing listens on is deleted, and the call goes to the peer port`() async throws {
         try await hereAndThere { machines in
             let (here, there) = try await machines.startBoth()
             #expect(try await here.savePeerPort(52011, of: "Mac mini").status == 200)

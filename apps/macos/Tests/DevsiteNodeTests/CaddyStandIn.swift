@@ -42,8 +42,10 @@ struct TestCa: Sendable {
         // Every leaf Caddy issues carries the server-auth key usage, which macOS requires of a TLS server's certificate.
         try Data("subjectAltName=DNS:web.internal\nextendedKeyUsage=serverAuth\n".utf8)
             .write(to: URL(fileURLWithPath: "\(dir)/leaf.ext"))
-        for key in ["root", "leaf"] {
-            try openssl("ecparam -name prime256v1 -genkey -noout -out \(key).key")
+        // macOS's openssl leaves out the leading zero bytes of a key it makes, and CryptoKit then cannot read it.
+        let (rootKey, webKey) = (P256.Signing.PrivateKey(), P256.Signing.PrivateKey())
+        for (key, file) in [(rootKey, "root.key"), (webKey, "leaf.key")] {
+            try Data(key.pemRepresentation.utf8).write(to: URL(fileURLWithPath: "\(dir)/\(file)"))
         }
         try openssl("req -new -x509 -sha256 -days 2 -subj /CN=\(name) -key root.key -out root.crt")
         try openssl("req -new -subj /CN=web.internal -key leaf.key -out leaf.csr")
@@ -53,8 +55,7 @@ struct TestCa: Sendable {
         )
         root = try String(contentsOfFile: "\(dir)/root.crt", encoding: .utf8)
         leaf = try Data(contentsOf: URL(fileURLWithPath: "\(dir)/leaf.der"))
-        let key = try String(contentsOfFile: "\(dir)/leaf.key", encoding: .utf8)
-        leafKey = try P256.Signing.PrivateKey(pemRepresentation: key).x963Representation
+        leafKey = webKey.x963Representation
     }
 
     /// TLS with the leaf, over HTTP/2 or HTTP/1.1, as Caddy offers both. The identity is made in memory, so no Keychain holds it.

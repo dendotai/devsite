@@ -116,6 +116,11 @@ final class DevServer: @unchecked Sendable {
         held.withLockedValue(\.count)
     }
 
+    /// Whether so many requests wait for `release()`, now or soon.
+    func holds(_ count: Int) async -> Bool {
+        await eventually(within: 60) { heldCount == count }
+    }
+
     func stop() {
         channel.close(promise: nil)
     }

@@ -101,7 +101,7 @@ package struct DevsiteVariables {
         address("DEVSITE_CADDY_AT")
     }
 
-    /// The port two test nodes on one machine share for each other.
+    /// The peer port, for a test whose other machine is a server on this one.
     package var peerPort: Int? {
         port("DEVSITE_PEER_PORT")
     }

@@ -195,10 +195,11 @@ struct ANameLiveOnTheOtherMachine {
             try await there.start("web", on: vite)
             #expect(try await here.visit("web.internal").status == 200)
             async let slow = here.visit("web.internal", "/slow")
-            #expect(await eventually(within: 60) { vite.heldCount == 1 })
+            #expect(await vite.holds(1))
+            // Past two silence limits of 5 s, after which a machine that answers no PING counts as gone.
             try await Task.sleep(for: .seconds(12))
             vite.release()
-            #expect(try await slow.status == 200)
+            #expect(try await slow.body == "ok")
         }
     }
 
@@ -231,8 +232,7 @@ struct ANameLiveOnNoMachine {
             try await there.start("web", StartBody(
                 port: gone.port, folder: "\(there.home.path)/Projects/acme-web", project: "@acme/web", pid: agent.pid,
             ))
-            // On a busy machine the check's 300 ms can end before the refusal is read, and the next one asks again.
-            #expect(try await eventually(within: 30) { try await there.status().projects["web"]?.live == false })
+            #expect(try await there.findsStopped("web"))
             let page = try await here.visit("web.internal")
             #expect(page.status == 503)
             #expect(page.body.contains("<dt>last ran in</dt><dd>~/Projects/acme-web</dd>"))
