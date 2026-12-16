@@ -12,12 +12,6 @@ import Security
 
 /// This machine's own Caddy answers in 3–12 ms; the limit only ends the wait on a hung Caddy.
 private let adminSeconds = 2.0
-/// The limit holds for the whole call, not for each packet.
-private let adminSession = {
-    let config = URLSessionConfiguration.ephemeral
-    config.timeoutIntervalForResource = adminSeconds
-    return URLSession(configuration: config)
-}()
 
 /// A machine that sleeps or left the tailnet drops the packets, so a relay whose TLS handshake does not end in this time gives up. The answer has no limit, as a dev server can take long to build a page, while that machine answers (SilenceWatch). The connect, TLS, and the first SETTINGS frame take 3 round trips, about 0.6 s when Tailscale carries the path through a relay server, and a lost SYN adds 1 s (#271).
 private let connectMilliseconds: Int64 = 2500
@@ -128,6 +122,13 @@ final class Relay: Sendable {
     private let env: [String: String]
     /// Each name's connection runs on the next loop, so the pages of two sites do not share a core (#278).
     private let group = NIOTSEventLoopGroup(loopCount: System.coreCount)
+    /// The limit holds for the whole call, not for each packet.
+    private let adminSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = adminSeconds
+        return URLSession(configuration: config)
+    }()
+
     /// Read once and kept until another root signs a certificate, as `init --ca -` can replace this machine's root.
     private let root = NIOLockedValueBox<Data?>(nil)
     /// The HTTP/2 connection to each Caddy, by IP and name, which every request for that name shares until that Caddy closes it.

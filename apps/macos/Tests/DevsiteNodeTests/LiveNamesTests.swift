@@ -1,6 +1,7 @@
-// The question to the other machines for a name not live here (#267): one at a time for each name, asked once more after a refused or dropped call.
+// Where a name is live: the question to the other machines for a name not live here (#267), one at a time for each name, asked once more after a refused or dropped call.
 @testable import DevsiteNode
 import DevsiteNodeApi
+import DevsitePeers
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -76,50 +77,88 @@ private final class PeerAnswers: ChannelInboundHandler, @unchecked Sendable {
 private let other = Peer(machine: "Mac mini", ip: "127.0.0.1")
 
 /// A node whose one other machine is the peer node.
-private func nodeWith(_ peer: PeerNode) throws -> TestNode {
-    let node = try TestNode()
-    node.core.tailnetBox.withLockedValue {
-        $0 = Tailnet(ips: ["100.64.0.1"], name: "MacBook Pro", user: 1, machines: [other], peers: [other])
-    }
-    node.core.caller.peersAt = peer.port
+private func nodeWith(_ peer: PeerNode) async throws -> TestNode {
+    let tailscale = try TailscaleStandIn(others: [(other.machine, other.ip)])
+    let node = try TestNode(peerPort: peer.port, env: ["DEVSITE_TAILSCALE": tailscale.program])
+    await node.readTailnet()
+    withExtendedLifetime(tailscale) {}
     return node
 }
 
+/// The machine a request for `web` goes to.
+private func machine(of names: LiveNames, relayed: Bool = false) async throws -> Peer? {
+    let loop = MultiThreadedEventLoopGroup.singleton.next()
+    guard case let .elsewhere(peer) = try await names.find("web", relayed: relayed, on: loop).get() else { return nil }
+    return peer
+}
+
 /// One test at a time: a dropped question also goes to the fallback ports, where the other test's peer node may listen.
-@Suite(.serialized) struct LiveLookup {
+@Suite(.serialized) struct LiveNamesTests {
     @Test func `a page's 200 requests at once for a name live on the other machine ask it once`() async throws {
         let peer = try PeerNode(delay: .milliseconds(100))
-        let node = try nodeWith(peer)
+        let node = try await nodeWith(peer)
         defer { node.stop() }
-        let core = node.core
-        let found = await withTaskGroup(of: Peer?.self) { group in
+        let names = node.names
+        let found = try await withThrowingTaskGroup(of: Peer?.self) { group in
             for _ in 0 ..< 200 {
-                group.addTask { await core.findLive("web").live }
+                group.addTask { try await machine(of: names) }
             }
-            return await group.reduce(into: []) { $0.append($1) }
+            return try await group.reduce(into: []) { $0.append($1) }
         }
         #expect(found.allSatisfy { $0 == other })
-        let asked = peer.questions.withLockedValue { $0 }
-        #expect(asked == 1)
+        #expect(peer.questions.withLockedValue { $0 } == 1)
     }
 
     @Test func `a question the other machine drops is asked once more`() async throws {
         let peer = try PeerNode(dropFirst: 1)
-        let node = try nodeWith(peer)
+        let node = try await nodeWith(peer)
         defer { node.stop() }
-        #expect(await node.core.findLive("web").live == other)
-        let asked = peer.questions.withLockedValue { $0 }
-        #expect(asked == 2)
+        #expect(try await machine(of: node.names) == other)
+        #expect(peer.questions.withLockedValue { $0 } == 2)
     }
 
     @Test func `a second question to the other machine goes on the connection the first one opened`() async throws {
         let peer = try PeerNode()
-        let node = try nodeWith(peer)
+        let node = try await nodeWith(peer)
         defer { node.stop() }
-        #expect(await node.core.findLive("web").live == other)
-        node.core.forgetLive("web")
-        #expect(await node.core.findLive("web").live == other)
+        #expect(try await machine(of: node.names) == other)
+        node.names.forgetLive("web")
+        #expect(try await machine(of: node.names) == other)
         #expect(peer.questions.withLockedValue { $0 } == 2)
         #expect(peer.connections.withLockedValue { $0 } == 1)
+    }
+
+    @Test func `two nodes in one process each ask on a connection of their own`() async throws {
+        let peer = try PeerNode()
+        let first = try await nodeWith(peer)
+        defer { first.stop() }
+        let second = try await nodeWith(peer)
+        defer { second.stop() }
+        #expect(try await machine(of: first.names) == other)
+        #expect(try await machine(of: second.names) == other)
+        #expect(peer.questions.withLockedValue { $0 } == 2)
+        #expect(peer.connections.withLockedValue { $0 } == 2)
+    }
+
+    @Test func `a request another node relayed asks no machine`() async throws {
+        let peer = try PeerNode()
+        let node = try await nodeWith(peer)
+        defer { node.stop() }
+        #expect(try await machine(of: node.names, relayed: true) == nil)
+        #expect(peer.questions.withLockedValue { $0 } == 0)
+    }
+
+    @Test func `a name live here goes to its dev server, and no machine is asked`() async throws {
+        let peer = try PeerNode()
+        let node = try await nodeWith(peer)
+        defer { node.stop() }
+        try node.register("web", port: 1001)
+        let loop = MultiThreadedEventLoopGroup.singleton.next()
+        let place = try await node.names.find("web", relayed: false, on: loop).get()
+        guard case .here(port: 1001) = place else {
+            Issue.record("the name is live here, and the answer is \(place)")
+            return
+        }
+        #expect(peer.questions.withLockedValue { $0 } == 0)
     }
 }

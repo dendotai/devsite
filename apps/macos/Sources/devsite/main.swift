@@ -131,9 +131,12 @@ if toLog {
 
 // apps/macos/build.sh --published-release sets PUBLISHED_RELEASE.
 #if PUBLISHED_RELEASE
-    let updater: (any NodeUpdater)? = SparkleUpdater()
+    let makeUpdater: MakeUpdater? = { SparkleUpdater(installing: $0, restart: $1) }
 #else
-    let updater: (any NodeUpdater)? = env.devsite.updaterLog.map { RecordingUpdater(log: $0) }
+    var makeUpdater: MakeUpdater?
+    if let log = env.devsite.updaterLog {
+        makeUpdater = { _, _ in RecordingUpdater(log: log) }
+    }
 #endif
 
 /// The start after an update (ADR 0008): the app's launcher runs `devsite after-update` in the user's login shell, as a Finder launch does, because launchd gives the node no shell PATH and the checks need brew, Caddy, and dnsmasq. The node does not wait for it.
@@ -154,7 +157,7 @@ func runAfterUpdate() {
 }
 
 do {
-    let node = try startNode(port: port, peerPort: env.devsite.peerPort, env: env, updater: updater)
+    let node = try startNode(port: port, peerPort: env.devsite.peerPort, env: env, makeUpdater: makeUpdater)
     print("devsite node: listening on 127.0.0.1:\(node.port)")
     fflush(stdout)
     if hasUpdateMarker(env) {

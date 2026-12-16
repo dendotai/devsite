@@ -1,5 +1,5 @@
 // How the node finds the Tailscale CLI and reads the other machines from it.
-@testable import DevsiteNode
+import DevsitePeers
 import Foundation
 import Testing
 
@@ -14,11 +14,11 @@ import Testing
      "Self":{"HostName":"here","UserID":1,"OS":"macOS","TailscaleIPs":["100.64.0.1"]},
      "Peer":{"a":{"HostName":"there","UserID":1,"OS":"macOS","TailscaleIPs":["100.64.0.2"],"Online":true}}}
     """
-    let script = "#!/bin/sh\n[ \"$1 $2\" = 'status --json' ] || exit 1\ncat <<'JSON'\n\(status)\nJSON\n"
-    FileManager.default.createFile(atPath: "\(bin)/tailscale", contents: Data(script.utf8))
-    chmod("\(bin)/tailscale", 0o755)
+    try TailscaleStandIn.write(status: status, to: "\(bin)/tailscale")
 
-    let tailnet = await readTailnet(env: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "DEVSITE_SYSTEM_ROOT": root])
+    let tailnet = await TailnetReader(
+        env: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "DEVSITE_SYSTEM_ROOT": root],
+    ).read()
 
     #expect(tailnet?.name == "here")
     #expect(tailnet?.machines == [Peer(machine: "there", ip: "100.64.0.2")])

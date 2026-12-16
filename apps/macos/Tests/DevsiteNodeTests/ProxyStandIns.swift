@@ -8,14 +8,10 @@ import NIOCore
 import NIOHTTP1
 import NIOPosix
 
-/// The node's own listener and request handling, with no tailnet: a name not live here gets the offline page. An idle connection to a dev server stays a minute, so a test the machine slows down never meets the idle limit by chance.
+/// A node that listens on 127.0.0.1 alone, and reads its tailnet only when a test asks for it: a name not live here gets the offline page. An idle connection to a dev server stays a minute, so a test the machine slows down never meets the idle limit by chance.
 final class TestNode {
-    /// One loop per core, as the node runs, so a browser connection and the projects' state can sit on different loops.
-    private let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
-    /// The loop of the projects' state and of the count of each dev server's connections.
-    private let loop: EventLoop
     private let home: String
-    let core: NodeCore
+    private let node: Node
     private let channel: Channel
     let port: Int
 
@@ -23,31 +19,45 @@ final class TestNode {
         try self.init(idleMilliseconds: 60000)
     }
 
-    init(idleMilliseconds: Int) throws {
+    convenience init(idleMilliseconds: Int) throws {
+        try self.init(peerPort: nil, env: ["DEVSITE_DEV_SERVER_IDLE_MS": String(idleMilliseconds)])
+    }
+
+    /// peerPort: the port the node calls the other machines' nodes on.
+    init(peerPort: Int?, env: [String: String]) throws {
         home = FileManager.default.temporaryDirectory.appending(path: "devsite-node-\(UUID().uuidString)").path
-        loop = group.next()
-        core = NodeCore(
-            loop: loop,
-            env: ["DEVSITE_USER_HOME": home, "DEVSITE_DEV_SERVER_IDLE_MS": String(idleMilliseconds)],
+        // No test reads this machine's tailnet.
+        let scratch = ["DEVSITE_TAILSCALE": "/usr/bin/false", "DEVSITE_USER_HOME": home]
+        node = try Node(
+            port: 0, peerPort: peerPort, env: scratch.merging(env) { $1 }, makeUpdater: nil,
         )
-        channel = try listen(core: core, group: group, port: 0)
-        port = channel.localAddress?.port ?? 0
+        channel = try node.listen()
+        port = node.port
+    }
+
+    var names: LiveNames {
+        node.names
+    }
+
+    func readTailnet() async {
+        await node.tailnet.refresh()
     }
 
     /// A start of the project's dev server on the port, as the Vite plugin registers it.
     func register(_ name: String, port: Int) throws {
-        _ = try core.projects.start(name, DevServerStart(
+        _ = try node.projects.start(name, DevServerStart(
             project: name, port: port, folder: "/Users/me/\(name)", devsiteVersion: "0.0.0", pid: nil, npmEnv: [:],
         )).wait()
     }
 
     /// Requests that wait in the node for a connection to the dev server on the port.
     func waiting(port: Int) throws -> Int {
-        try loop.submit { [core] in core.forwarder.pool(port).waiting.count }.wait()
+        let forwarder = node.forwarder
+        return try forwarder.loop.submit { forwarder.pool(port).waiting.count }.wait()
     }
 
     func isLive(_ name: String) -> Bool {
-        core.projects.livePort(name) != nil
+        node.projects.livePort(name) != nil
     }
 
     func savedState() throws -> String {
@@ -57,6 +67,38 @@ final class TestNode {
     func stop() {
         channel.close(promise: nil)
         try? FileManager.default.removeItem(atPath: home)
+    }
+}
+
+/// A stand-in for the Tailscale CLI, whose `status --json` lists this machine and the others, each by its name and IP.
+final class TailscaleStandIn {
+    private let dir: String
+    let program: String
+
+    init(others: [(machine: String, ip: String)]) throws {
+        dir = NSTemporaryDirectory() + "devsite-tailscale-\(UUID().uuidString)"
+        program = "\(dir)/tailscale"
+        let peers = others.enumerated().map { index, other in
+            #""\#(index)":{"HostName":"\#(other.machine)","UserID":1,"OS":"macOS","TailscaleIPs":["\#(other.ip)"]}"#
+        }
+        let status = """
+        {"BackendState":"Running",
+         "Self":{"HostName":"here","UserID":1,"OS":"macOS","TailscaleIPs":["100.64.0.1"]},
+         "Peer":{\(peers.joined(separator: ","))}}
+        """
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try Self.write(status: status, to: program)
+    }
+
+    /// A program that answers `status --json` with the text, and fails on any other call.
+    static func write(status: String, to program: String) throws {
+        let script = "#!/bin/sh\n[ \"$1 $2\" = 'status --json' ] || exit 1\ncat <<'JSON'\n\(status)\nJSON\n"
+        try Data(script.utf8).write(to: URL(fileURLWithPath: program))
+        chmod(program, 0o755)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(atPath: dir)
     }
 }
 

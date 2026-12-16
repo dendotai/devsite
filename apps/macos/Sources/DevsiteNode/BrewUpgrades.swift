@@ -12,32 +12,38 @@ func repairUpgrades(env: [String: String], prefix: String) {
     restartUpgradedDnsmasq(env, prefix: prefix, processes)
 }
 
-/// The kqueue source of the watch lives as long as the process.
-private nonisolated(unsafe) let watchSources = NIOLockedValueBox<[Any]>([])
+/// The watch of `<brew prefix>/opt`, for as long as the object lives.
+final class BrewUpgradeWatch: Sendable {
+    private let source = NIOLockedValueBox<(any DispatchSourceFileSystemObject)?>(nil)
+    private let queue = DispatchQueue(label: "devsite.brew-upgrades")
 
-/// Starts the watch of `<brew prefix>/opt` and runs the repair once. Nothing with no Homebrew or no `opt` yet: Homebrew makes `opt` with its first formula, and the node's next start watches it.
-func watchBrewUpgrades(env: [String: String]) {
-    let queue = DispatchQueue(label: "devsite.brew-upgrades")
-    queue.async {
-        guard let prefix = brewPrefix(env) else { return }
-        let descriptor = open("\(prefix)/opt", O_EVTONLY)
-        guard descriptor >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: descriptor,
-            eventMask: .write,
-            queue: queue,
-        )
-        let settle = env.devsite.brewSettle ?? 3
-        var pending: DispatchWorkItem?
-        source.setEventHandler {
-            pending?.cancel()
-            let work = DispatchWorkItem { repairUpgrades(env: env, prefix: prefix) }
-            pending = work
-            queue.asyncAfter(deadline: .now() + settle, execute: work)
+    deinit {
+        source.withLockedValue { $0?.cancel() }
+    }
+
+    /// Starts the watch and runs the repair once. Nothing with no Homebrew or no `opt` yet: Homebrew makes `opt` with its first formula, and the node's next start watches it.
+    func start(env: [String: String]) {
+        queue.async { [queue, source] in
+            guard let prefix = brewPrefix(env) else { return }
+            let descriptor = open("\(prefix)/opt", O_EVTONLY)
+            guard descriptor >= 0 else { return }
+            let watch = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: descriptor,
+                eventMask: .write,
+                queue: queue,
+            )
+            let settle = env.devsite.brewSettle ?? 3
+            var pending: DispatchWorkItem?
+            watch.setEventHandler {
+                pending?.cancel()
+                let work = DispatchWorkItem { repairUpgrades(env: env, prefix: prefix) }
+                pending = work
+                queue.asyncAfter(deadline: .now() + settle, execute: work)
+            }
+            watch.setCancelHandler { close(descriptor) }
+            watch.resume()
+            source.withLockedValue { $0 = watch }
+            repairUpgrades(env: env, prefix: prefix)
         }
-        source.setCancelHandler { close(descriptor) }
-        source.resume()
-        watchSources.withLockedValue { $0.append(source) }
-        repairUpgrades(env: env, prefix: prefix)
     }
 }

@@ -2,6 +2,8 @@
 import DevsiteForwarding
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsitePeers
+import Foundation
 import NIOCore
 import NIOHTTP1
 
@@ -23,8 +25,10 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         case finding([HTTPServerRequestPart])
     }
 
-    let core: NodeCore
-    var mode = Mode.idle {
+    private let names: LiveNames
+    private let forwarder: Forwarder
+    private let api: Api
+    private var mode = Mode.idle {
         didSet {
             if case .proxy = mode {} else {
                 resumeRead()
@@ -38,8 +42,10 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     /// Whether the request in flight ended, for an answer that goes out before its end.
     private var requestEnded = false
 
-    init(core: NodeCore) {
-        self.core = core
+    init(names: LiveNames, forwarder: Forwarder, api: Api) {
+        self.names = names
+        self.forwarder = forwarder
+        self.api = api
     }
 
     func handlerAdded(context: ChannelHandlerContext) {
@@ -63,7 +69,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         }
     }
 
-    func resumeRead() {
+    private func resumeRead() {
         guard readPending else { return }
         readPending = false
         context?.read()
@@ -156,24 +162,16 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     }
 
     private func onHead(context: ChannelHandlerContext, head: HTTPRequestHead) {
-        let name = projectName(ofHost: head.headers.first(name: "host"))
-        if head.headers[canonicalForm: "connection"].contains(where: { $0.lowercased() == "upgrade" }),
-           head.headers.contains(name: "upgrade")
-        {
+        let isUpgrade = head.headers.contains(name: "upgrade")
+            && head.headers[canonicalForm: "connection"].contains { $0.lowercased() == "upgrade" }
+        if let name = projectName(ofHost: head.headers.first(name: "host")) {
+            return route(context: context, head: head, name: name, isUpgrade: isUpgrade)
+        }
+        if isUpgrade {
             mode = .waiting
-            guard let name else { return refuseUpgrade(context: context) }
-            if let port = core.projects.livePort(name) {
-                return openTunnel(context: context, head: head, name: name, to: .devServer(port: port))
-            }
-            return relayUpgrade(context: context, head: head, name: name)
+            return refuseUpgrade(context: context)
         }
-        if let name {
-            if let port = core.projects.livePort(name) {
-                return forward(context: context, head: head, name: name, to: .devServer(port: port))
-            }
-            return relay(context: context, head: head, name: name)
-        }
-        if isApi(head) {
+        if api.takes(head) {
             mode = .api(head, context.channel.allocator.buffer(capacity: 0), tooLarge: false)
             return
         }
@@ -186,15 +184,41 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         )
     }
 
-    /// The API answers only a request sent to the node's own address, so a web page that rebinds its DNS name to 127.0.0.1 reaches none of it. A browser sends an Origin header with every cross-site POST, and the clients (the CLI, the Vite plugin, Caddy's ask) send none, so a web page cannot mark a project not live either.
-    private func isApi(_ head: HTTPRequestHead) -> Bool {
-        let host = head.headers.first(name: "host")
-        return (host == "127.0.0.1:\(core.boundPort)" || host == "localhost:\(core.boundPort)")
-            && !head.headers.contains(name: "origin")
+    /// Sends the request, or opens the tunnel of an upgrade, to where the name is live. The request's body is not read before that is known.
+    private func route(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, isUpgrade: Bool) {
+        mode = isUpgrade ? .waiting : .finding([])
+        let relayed = head.headers.contains(name: relayedHeader)
+        names.find(name, relayed: relayed, on: context.eventLoop).assumeIsolated().whenSuccess { place in
+            guard context.channel.isActive else { return }
+            let upstream: Upstream
+            switch place {
+            case let .here(port): upstream = .devServer(port: port)
+            case let .elsewhere(peer): upstream = .machine(name: peer.machine, ip: peer.ip)
+            case let .nowhere(records, why):
+                return isUpgrade
+                    ? self.refuseUpgrade(context: context)
+                    : self.respondOffline(context: context, head: head, name: name, others: records, why: why)
+            }
+            guard !isUpgrade else {
+                return self.openTunnel(context: context, head: head, name: name, to: upstream)
+            }
+            self.forward(context: context, head: head, name: name, to: upstream)
+        }
+    }
+
+    private func answerApi(context: ChannelHandlerContext, head: HTTPRequestHead, body: ByteBuffer?) {
+        let sent = body.map { Data($0.readableBytesView) }
+        let promise = context.eventLoop.makePromise(of: ApiAnswer.self)
+        promise.completeWithTask { [api] in await api.answer(head, body: sent) }
+        promise.futureResult.assumeIsolated().whenSuccess { answer in
+            self.respond(
+                context: context, head: head, status: answer.status, headers: answer.headers, body: answer.body,
+            )
+        }
     }
 
     /// Writes a whole answer; the rest of the request, if any, is read and dropped.
-    func respond(
+    private func respond(
         context: ChannelHandlerContext, head request: HTTPRequestHead, status: HTTPResponseStatus,
         headers extra: HTTPHeaders, body: String,
     ) {
@@ -217,26 +241,27 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         answered(context: context, keepAlive: request.isKeepAlive)
     }
 
-    func respondOffline(
+    private func respondOffline(
         context: ChannelHandlerContext, head: HTTPRequestHead, name: String, others: [PeerRecord],
         why: [String],
     ) {
         let host = head.headers.first(name: "host") ?? ""
-        let (offline, page) = core.offlineResponse(host: host, name: name, others: others)
-        // A name that went live while its question waited keeps no mark, so its next offline page is logged.
-        let liveHere = core.projects.livePort(name) != nil
-        if !liveHere, core.loggedOffline.withLockedValue({ $0.insert(name).inserted }) {
+        let (status, page) = names.offlinePage(host: host, name: name, others: others)
+        if names.markOffline(name) {
             let reasons = why.isEmpty ? "" : " (\(why.joined(separator: "; ")))"
             logError(
-                "\(offline.status.code) offline page for \(head.uri) at \(host)\(reasons); "
+                "\(status) offline page for \(head.uri) at \(host)\(reasons); "
                     + "the next ones are not logged until \(name) is live",
             )
         }
-        respond(context: context, head: head, status: offline.status, headers: offline.headers, body: page)
+        respond(
+            context: context, head: head, status: .init(statusCode: status),
+            headers: ["content-type": "text/html; charset=utf-8", "cache-control": "no-store"], body: page,
+        )
     }
 
     /// The answer went out: the connection takes the next request once this one is read in full.
-    func answered(context: ChannelHandlerContext, keepAlive: Bool) {
+    private func answered(context: ChannelHandlerContext, keepAlive: Bool) {
         if requestEnded {
             finish(context: context, keepAlive: keepAlive)
         } else {
@@ -255,13 +280,13 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
 
 extension RequestHandler {
     /// Sends the request to the dev server of the name here, or to the machine where the name is live, and answers for an upstream that does not.
-    func forward(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, to upstream: Upstream) {
+    private func forward(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, to upstream: Upstream) {
         let held = if case let .finding(held) = mode {
             held
         } else {
             [HTTPServerRequestPart]()
         }
-        let exchange = core.forwarder.forward(head, to: upstream, from: context) { [weak self] in
+        let exchange = forwarder.forward(head, to: upstream, from: context) { [weak self] in
             self?.resumeRead()
         } onOutcome: { [weak self] outcome in
             guard let self else { return }
@@ -269,7 +294,7 @@ extension RequestHandler {
             case let .done(status):
                 // An answer of the dev server there shows the name is still live there; an offline page from that machine is a 404 or 503.
                 if case let .machine(machine, ip) = upstream, status.code < 400 {
-                    core.keepLive(name, on: Peer(machine: machine, ip: ip))
+                    names.keepLive(name, on: Peer(machine: machine, ip: ip))
                 }
                 answered(context: context, keepAlive: head.isKeepAlive)
             case let .failed(failure):
@@ -298,7 +323,7 @@ extension RequestHandler {
         switch upstream {
         case let .devServer(port):
             mode = .waiting
-            core.projects.stillListens(name, port: port).hop(to: context.eventLoop).assumeIsolated()
+            names.stillLive(name, port: port).hop(to: context.eventLoop).assumeIsolated()
                 .whenSuccess { listens in
                     guard context.channel.isActive else { return }
                     guard listens else {
@@ -313,8 +338,8 @@ extension RequestHandler {
                     )
                 }
         case let .machine(machine, ip):
-            core.forgetLive(name)
-            let text = core.forwarder.explain(failure, host: host, machine: machine, ip: ip)
+            names.forgetLive(name)
+            let text = forwarder.explain(failure, host: host, machine: machine, ip: ip)
             respondBadGateway(
                 context: context, head: head, why: "at \(host): \(text.trimmingCharacters(in: .newlines))", body: text,
             )
@@ -330,8 +355,10 @@ extension RequestHandler {
     }
 
     /// HMR: Vite's WebSocket goes through as raw bytes once the upgrade request reaches the dev server, here or on the machine where the name is live.
-    func openTunnel(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, to upstream: Upstream) {
-        core.forwarder.openTunnel(head, to: upstream, from: context) {
+    private func openTunnel(context: ChannelHandlerContext, head: HTTPRequestHead, name: String,
+                            to upstream: Upstream)
+    {
+        forwarder.openTunnel(head, to: upstream, from: context) {
             let pipeline = context.pipeline.syncOperations
             pipeline.removeHandler(context: context, promise: nil)
             pipeline.removeHandler(name: "errors", promise: nil)
@@ -343,22 +370,22 @@ extension RequestHandler {
             case let .devServer(port):
                 // A browser that left before the connect needs no answer, and its failure says nothing of the dev server.
                 if context.channel.isActive {
-                    _ = self.core.projects.stillListens(name, port: port)
+                    _ = self.names.stillLive(name, port: port)
                     logError("\(host): \(error)")
                 }
                 context.close(promise: nil)
             case let .machine(machine, ip):
                 // A browser shows no text for a refused WebSocket, so the reason goes to the log.
-                let text = self.core.forwarder.explain(error, host: host, machine: machine, ip: ip)
+                let text = self.forwarder.explain(error, host: host, machine: machine, ip: ip)
                 logError(text.trimmingCharacters(in: .newlines))
-                self.core.forgetLive(name)
+                self.names.forgetLive(name)
                 self.refuseUpgrade(context: context)
             }
         }
     }
 
     /// A 503 with no body: a browser shows no text for a refused WebSocket.
-    func refuseUpgrade(context: ChannelHandlerContext) {
+    private func refuseUpgrade(context: ChannelHandlerContext) {
         var headers = HTTPHeaders()
         headers.add(name: "connection", value: "close")
         headers.add(name: "content-length", value: "0")

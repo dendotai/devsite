@@ -69,6 +69,19 @@ let package = Package(
                 .product(name: "NIOPosix", package: "swift-nio"),
             ],
         ),
+        // The nodes on the other machines: the calls to them, the port each one listens on, and the listeners for their calls.
+        .target(
+            name: "DevsitePeers",
+            dependencies: [
+                "DevsiteForwarding",
+                "DevsiteMachine",
+                "DevsiteNodeApi",
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
+        ),
         .target(
             name: "DevsiteNode",
             dependencies: [
@@ -77,6 +90,7 @@ let package = Package(
                 "DevsiteForwarding",
                 "DevsiteMachine",
                 "DevsiteNodeApi",
+                "DevsitePeers",
                 "DevsiteProjects",
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOCore", package: "swift-nio"),
@@ -97,6 +111,7 @@ let package = Package(
                 "DevsiteMachine",
                 "DevsiteNode",
                 "DevsiteNodeApi",
+                "DevsitePeers",
                 "DevsiteProjects",
                 // For the stand-in dev server and the browser's connections in the proxy tests.
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),

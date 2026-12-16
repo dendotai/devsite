@@ -14,7 +14,7 @@ package enum Upstream: Sendable {
 
 package final class Forwarder: Sendable {
     /// The loop that counts each dev server's connections; a browser's connection may run on another.
-    private let loop: EventLoop
+    let loop: EventLoop
     private let idleTimeout: TimeAmount
     /// The ports of the live projects, and the connections to the dev server on each, made at its first request.
     private let devServers = NIOLockedValueBox<(live: Set<Int>, pools: [Int: DevServerPool])>(([], [:]))
