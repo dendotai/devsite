@@ -56,9 +56,10 @@ private final class DevServerProgram {
         process.terminate()
     }
 
-    func end() {
+    /// Never `waitUntilExit`: after an `await` the test can run on another thread than the one that started the program, and the wait then may not end.
+    func end() async {
         process.terminate()
-        process.waitUntilExit()
+        #expect(await eventually(within: 20) { !process.isRunning })
     }
 }
 
@@ -92,9 +93,9 @@ struct TwoDevServersOfOneName {
         _ = try await projects.start("web", start(port: 1001, pid: first.pid)).get()
         _ = try await projects.start("web", start(port: 1002, pid: second.pid)).get()
         #expect(projects.livePort("web") == 1002)
-        second.end()
+        await second.end()
         #expect(await eventually(within: 30) { projects.livePort("web") == 1001 })
-        first.end()
+        await first.end()
         #expect(await eventually(within: 30) { projects.livePort("web") == nil })
         #expect(projects["web"]?.live == false)
     }
@@ -127,7 +128,7 @@ struct TheProcessOfADevServer {
         let program = try DevServerProgram()
         _ = try await home.projects().start("web", start(port: 1001, pid: program.pid)).get()
         #expect(home.projects().livePort("web") == 1001)
-        program.end()
+        await program.end()
         #expect(home.projects().livePort("web") == nil)
     }
 
