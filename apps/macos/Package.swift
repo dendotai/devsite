@@ -43,11 +43,10 @@ let package = Package(
         ),
         // The two root LaunchDaemons, for the setup and for the node's repair after a Homebrew upgrade.
         .target(name: "DevsiteDaemons", dependencies: ["DevsiteMachine", "DevsiteSteps"]),
+        // A request sent to a dev server or to another machine: the connections, their reuse, retry, flow control, and time limits.
         .target(
-            name: "DevsiteNode",
+            name: "DevsiteForwarding",
             dependencies: [
-                "DevsiteCaddy",
-                "DevsiteDaemons",
                 "DevsiteMachine",
                 "DevsiteNodeApi",
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
@@ -56,6 +55,20 @@ let package = Package(
                 .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "NIOTransportServices", package: "swift-nio-transport-services"),
                 .product(name: "NIOHTTP2", package: "swift-nio-http2"),
+            ],
+        ),
+        .target(
+            name: "DevsiteNode",
+            dependencies: [
+                "DevsiteCaddy",
+                "DevsiteDaemons",
+                "DevsiteForwarding",
+                "DevsiteMachine",
+                "DevsiteNodeApi",
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
             ],
             // A link to the npm package's page, so both nodes serve one file and the binary carries it with no resource bundle.
             resources: [.embedInCode("offline.html")],
@@ -67,6 +80,7 @@ let package = Package(
         .testTarget(
             name: "DevsiteNodeTests",
             dependencies: [
+                "DevsiteForwarding",
                 "DevsiteMachine",
                 "DevsiteNode",
                 "DevsiteNodeApi",

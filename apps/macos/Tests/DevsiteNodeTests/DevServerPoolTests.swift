@@ -1,4 +1,5 @@
 // The node's connections to each dev server (#239): at most 32 at once, reused, and a failed request that leaves a running dev server live (#233, #240).
+@testable import DevsiteForwarding
 @testable import DevsiteNode
 import NIOConcurrencyHelpers
 import NIOCore

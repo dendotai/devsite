@@ -1,4 +1,5 @@
 // The parts of the proxy tests: a node on a free port of 127.0.0.1 with a scratch home, a stand-in dev server that counts its connections, and a browser's connections to the node.
+@testable import DevsiteForwarding
 @testable import DevsiteNode
 import Foundation
 import NIOConcurrencyHelpers
@@ -42,7 +43,7 @@ final class TestNode {
 
     /// Requests that wait in the node for a connection to the dev server on the port.
     func waiting(port: Int) throws -> Int {
-        try core.loop.submit { [core] in core.pool(port).waiting.count }.wait()
+        try core.loop.submit { [core] in core.forwarder.pool(port).waiting.count }.wait()
     }
 
     func isLive(_ name: String) throws -> Bool {

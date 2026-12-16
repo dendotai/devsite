@@ -10,6 +10,35 @@ let devServerIdleTimeout = TimeAmount.seconds(2)
 /// The dial_timeout of the Caddy route to the main machine.
 let devServerConnectTimeout = TimeAmount.milliseconds(1500)
 
+/// A request to a dev server: on a connection of its pool, which goes back there for the next request.
+struct DevServerConnector: Connector {
+    private let pool: DevServerPool
+    private let ticket: PoolTicket
+    let extraHeaders: HTTPHeaders = [:]
+
+    init(pool: DevServerPool, loop: EventLoop) {
+        self.pool = pool
+        ticket = PoolTicket(loop: loop)
+    }
+
+    func open(for _: Exchange) -> EventLoopFuture<Channel> {
+        pool.acquire(ticket, fresh: false)
+    }
+
+    /// The dev server may close a reused connection just as a request arrives.
+    func openAgain() -> EventLoopFuture<Channel>? {
+        ticket.reused ? pool.acquire(ticket, fresh: true) : nil
+    }
+
+    func settled(_: Exchange) {
+        pool.cancel(ticket)
+    }
+
+    func release(_ connection: Channel) {
+        pool.release(connection)
+    }
+}
+
 /// One request's place in the pool: the connection it waits for, if any. Its fields change on the pool's loop; `reused` is set before the connection is handed over, so the request's own loop reads it after.
 final class PoolTicket: @unchecked Sendable {
     /// The loop of the browser's connection: a new connection to the dev server opens there, so its answer is parsed on that core.
@@ -25,7 +54,7 @@ final class PoolTicket: @unchecked Sendable {
     }
 }
 
-/// Its state lives on the node's loop, so the cap counts the connections of every loop; each call from another thread hops there first. A connection opens on the loop of the request that asked for it.
+/// Its state lives on one loop, so the cap counts the connections of every loop; each call from another thread hops there first. A connection opens on the loop of the request that asked for it.
 final class DevServerPool: @unchecked Sendable {
     private let port: Int
     private let loop: EventLoop

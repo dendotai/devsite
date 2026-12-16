@@ -1,4 +1,5 @@
 // A call from this node to another machine's node, and the ports it tries.
+import DevsiteForwarding
 import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
@@ -169,9 +170,6 @@ private func keepOrClose(_ call: IdleCall, key: String, reusable: Bool) {
     }
 }
 
-/// The machine is out of reach, as a machine that sleeps or is off.
-private let noRoute: Set<Int32> = [EHOSTUNREACH, ENETUNREACH, EHOSTDOWN, ETIMEDOUT]
-
 func askPeer(on loop: EventLoop, ip: String, port: Int, path: String, body: Data?) async -> PeerAnswer {
     guard let address = try? SocketAddress(ipAddress: ip, port: port) else { return .notANode(http: false) }
     let head = HTTPRequestHead(
@@ -196,20 +194,15 @@ func askPeer(on loop: EventLoop, ip: String, port: Int, path: String, body: Data
 }
 
 /// What a call that got no answer says about the peer.
-private func peerAnswer(of error: Error) -> PeerAnswer {
-    if let ioError = error as? IOError {
-        if ioError.errnoCode == ECONNREFUSED {
-            return .refused
-        }
-        return noRoute.contains(ioError.errnoCode) ? .timeout : .notANode(http: false)
-    }
+func peerAnswer(of error: Error) -> PeerAnswer {
     if error as? CallError == .timeout {
         return .timeout
     }
-    if case ChannelError.connectTimeout = error {
-        return .timeout
+    return switch ConnectFailure(error) {
+    case .refused: .refused
+    case .timedOut, .noRoute: .timeout
+    case .busy: .notANode(http: false)
     }
-    return .notANode(http: false)
 }
 
 /// Peer IP → the port its node told this one. The loop's state.json keeps them; a call reads them from any thread.

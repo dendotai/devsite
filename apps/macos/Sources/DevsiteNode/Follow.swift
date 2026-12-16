@@ -10,7 +10,7 @@ import NIOPosix
 /// What the connection to the main machine's node reports, in order.
 enum FollowEvent: Sendable {
     case connected(Channel)
-    case connectFailed(timedOut: Bool)
+    case connectFailed(nodeMayBeElsewhere: Bool)
     case head(status: UInt, protocolValue: String?)
     case heartbeat
     case going
@@ -126,7 +126,7 @@ extension MainMachine {
         let peer = followed.peer
         let port = caller.portOf(peer)
         guard let address = try? SocketAddress(ipAddress: peer.ip, port: port) else {
-            sink.yield(.connectFailed(timedOut: false))
+            sink.yield(.connectFailed(nodeMayBeElsewhere: true))
             return sink.finish()
         }
         let opened = ClientBootstrap(group: caller.loop)
@@ -139,11 +139,7 @@ extension MainMachine {
             }
             .connect(to: address)
         opened.whenFailure { error in
-            if case ChannelError.connectTimeout = error {
-                sink.yield(.connectFailed(timedOut: true))
-            } else {
-                sink.yield(.connectFailed(timedOut: false))
-            }
+            sink.yield(.connectFailed(nodeMayBeElsewhere: peerAnswer(of: error).nodeMayBeElsewhere))
             sink.finish()
         }
         opened.whenSuccess { channel in
@@ -171,9 +167,9 @@ extension MainMachine {
                 try? await Task.sleep(for: .seconds(wait))
                 self.noAnswer(followed, channel)
             }
-        case let .connectFailed(timedOut):
+        case let .connectFailed(nodeMayBeElsewhere):
             followed.connecting = false
-            if !timedOut, follow === followed {
+            if nodeMayBeElsewhere, follow === followed {
                 relearnMainMachinePort()
             }
         case let .head(status, protocolValue):

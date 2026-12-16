@@ -1,5 +1,6 @@
 // The node's part of the tailnet (#66): this machine's Tailscale IPs and user, the other machines' nodes, and the check on each call a node answers.
 import DevsiteMachine
+import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 
@@ -24,11 +25,6 @@ struct Tailnet: Sendable {
     var selfIp: String? {
         peerIp(of: ips)
     }
-}
-
-/// An IPv6 address takes brackets before its port.
-func addressOf(_ ip: String, _ port: Int) -> String {
-    ip.contains(":") ? "[\(ip)]:\(port)" : "\(ip):\(port)"
 }
 
 func tailscale(_ args: [String], env: [String: String]) async -> String? {
