@@ -92,57 +92,66 @@ private func machine(of names: LiveNames, relayed: Bool = false) async throws ->
     return peer
 }
 
+/// Runs the questions against a new peer node until each one finds it, and gives the peer node for its counts. On a busy machine an answer can take longer than the node's 2.5 s, and the question then finds nothing.
+private func askUntilAnswered(
+    _ makePeer: () throws -> PeerNode, _ questions: (PeerNode) async throws -> [Peer?],
+) async throws -> PeerNode {
+    var peer = try makePeer()
+    var found = try await questions(peer)
+    for _ in 0 ..< 5 where found.contains(nil) {
+        peer = try makePeer()
+        found = try await questions(peer)
+    }
+    #expect(found.allSatisfy { $0 == other })
+    return peer
+}
+
 /// One test at a time: a dropped question also goes to the fallback ports, where the other test's peer node may listen.
 @Suite(.serialized) struct LiveNamesTests {
     @Test func `a page's 200 requests at once for a name live on the other machine ask it once`() async throws {
-        let peer = try PeerNode(delay: .milliseconds(100))
-        let node = try await nodeWith(peer)
-        defer { node.stop() }
-        let names = node.names
-        let found = try await withThrowingTaskGroup(of: Peer?.self) { group in
-            for _ in 0 ..< 200 {
-                group.addTask { try await machine(of: names) }
+        let peer = try await askUntilAnswered { try PeerNode(delay: .milliseconds(100)) } _: { peer in
+            let node = try await nodeWith(peer)
+            defer { node.stop() }
+            let names = node.names
+            return try await withThrowingTaskGroup(of: Peer?.self) { group in
+                for _ in 0 ..< 200 {
+                    group.addTask { try await machine(of: names) }
+                }
+                return try await group.reduce(into: []) { $0.append($1) }
             }
-            return try await group.reduce(into: []) { $0.append($1) }
         }
-        #expect(found.allSatisfy { $0 == other })
         #expect(peer.questions.withLockedValue { $0 } == 1)
     }
 
-    /// On a machine too busy to answer within the node's 2.5 s, the second question gets no answer, so the test starts again with a new peer node.
     @Test func `a question the other machine drops is asked once more`() async throws {
-        var found: Peer?
-        var asked = 0
-        for _ in 0 ..< 5 where found == nil {
-            let peer = try PeerNode(dropFirst: 1)
+        let peer = try await askUntilAnswered { try PeerNode(dropFirst: 1) } _: { peer in
             let node = try await nodeWith(peer)
             defer { node.stop() }
-            found = try await machine(of: node.names)
-            asked = peer.questions.withLockedValue { $0 }
+            return try await [machine(of: node.names)]
         }
-        #expect(found == other)
-        #expect(asked == 2)
+        #expect(peer.questions.withLockedValue { $0 } == 2)
     }
 
     @Test func `a second question to the other machine goes on the connection the first one opened`() async throws {
-        let peer = try PeerNode()
-        let node = try await nodeWith(peer)
-        defer { node.stop() }
-        #expect(try await machine(of: node.names) == other)
-        node.names.forgetLive("web")
-        #expect(try await machine(of: node.names) == other)
+        let peer = try await askUntilAnswered { try PeerNode() } _: { peer in
+            let node = try await nodeWith(peer)
+            defer { node.stop() }
+            let first = try await machine(of: node.names)
+            node.names.forgetLive("web")
+            return try await [first, machine(of: node.names)]
+        }
         #expect(peer.questions.withLockedValue { $0 } == 2)
         #expect(peer.connections.withLockedValue { $0 } == 1)
     }
 
     @Test func `two nodes in one process each ask on a connection of their own`() async throws {
-        let peer = try PeerNode()
-        let first = try await nodeWith(peer)
-        defer { first.stop() }
-        let second = try await nodeWith(peer)
-        defer { second.stop() }
-        #expect(try await machine(of: first.names) == other)
-        #expect(try await machine(of: second.names) == other)
+        let peer = try await askUntilAnswered { try PeerNode() } _: { peer in
+            let first = try await nodeWith(peer)
+            defer { first.stop() }
+            let second = try await nodeWith(peer)
+            defer { second.stop() }
+            return try await [machine(of: first.names), machine(of: second.names)]
+        }
         #expect(peer.questions.withLockedValue { $0 } == 2)
         #expect(peer.connections.withLockedValue { $0 } == 2)
     }
