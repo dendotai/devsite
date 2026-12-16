@@ -1,4 +1,4 @@
-// A package test that starts a devsite node or a real `caddy run` is an e2e test, and its name carries `@devsite-node` or `@caddy`: the package's `test` script leaves those out and its `e2e` script runs only them (checks/README.md). This check fails `bun run test` when a test file that starts one holds no tag, because that test would then slow down every push.
+// A package test that needs the built devsite program or a real `caddy run` is an e2e test, and its name carries `@devsite-node` or `@caddy`: the package's `test` script leaves those out and its `e2e` script runs only them (checks/README.md). This check fails `bun run test` when a test file that needs one holds no tag, because that test would then slow down every push, and fail with no Swift build.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,19 +6,14 @@ import { join } from "node:path";
 
 const PACKAGE_TESTS = join(import.meta.dir, "..", "packages", "devsite", "tests");
 
-// seeds: the names that start the process, followed through the helpers that call them. inTests: names that start it only in a test file, which spawns what they name. spawns: a call that starts it with no helper.
-type Kind = { tag: string; seeds: string[]; inTests: string[]; spawns?: RegExp };
+// seeds: the names that start the process, followed through the helpers that call them. spawns: a call that starts it with no helper.
+type Kind = { tag: string; seeds: string[]; spawns?: RegExp };
 
-// nodeCommand and SWIFT_NODE only name the devsite node binary: helpers that pass the name on (testNodeProgram, makeApp) start nothing, and a test file that uses one spawns it.
-const DEVSITE_NODE: Kind = {
-  tag: "@devsite-node",
-  seeds: ["startTestNode"],
-  inTests: ["nodeCommand", "SWIFT_NODE"],
-};
+const DEVSITE_NODE: Kind = { tag: "@devsite-node", seeds: ["startTestNode"] };
+// writeCaddyFiles takes devsite's route from the built devsite program, for a real Caddy to read.
 const CADDY: Kind = {
   tag: "@caddy",
-  seeds: [],
-  inTests: [],
+  seeds: ["writeCaddyFiles"],
   spawns: /spawn(?:Sync)?\(\s*["'`]caddy["'`],\s*\[\s*["'`]run["'`]/,
 };
 
@@ -52,7 +47,7 @@ function starters(dir: string, kind: Kind): Set<string> {
 
 // The test files in the folder that start the kind's process and hold no tag.
 function untagged(dir: string, kind: Kind): string[] {
-  const names = new Set([...starters(dir, kind), ...kind.inTests]);
+  const names = starters(dir, kind);
   return readdirSync(dir)
     .filter((f) => f.endsWith(".test.ts"))
     .sort()
@@ -101,13 +96,12 @@ describe("the check", () => {
     expect(untagged(dir, DEVSITE_NODE)).toEqual(["a.test.ts"]);
   });
 
-  test("counts nodeCommand in a test file, and not in a helper that only names the binary", () => {
+  test("names a test file that reads devsite's route from the built program and holds no tag", () => {
     const dir = folder({
-      "inner.ts": 'export const program = () => nodeCommand("0")[0];\n',
-      "a.test.ts": 'test("spawns", () => { spawn(...nodeCommand("0")); });\n',
-      "b.test.ts": 'test("names it", () => { makeApp(program()); });\n',
+      "a.test.ts": 'test("route", () => { writeCaddyFiles(dir); });\n',
+      "b.test.ts": 'test("route @caddy", () => { writeCaddyFiles(dir); });\n',
     });
-    expect(untagged(dir, DEVSITE_NODE)).toEqual(["a.test.ts"]);
+    expect(untagged(dir, CADDY)).toEqual(["a.test.ts"]);
   });
 
   test("names a test file that runs `caddy run` and holds no tag", () => {
@@ -123,6 +117,6 @@ test("every package test file that starts a devsite node holds the tag @devsite-
   expect(untagged(PACKAGE_TESTS, DEVSITE_NODE)).toEqual([]);
 });
 
-test("every package test file that runs `caddy run` holds the tag @caddy", () => {
+test("every package test file that runs `caddy run` or reads devsite's route holds the tag @caddy", () => {
   expect(untagged(PACKAGE_TESTS, CADDY)).toEqual([]);
 });

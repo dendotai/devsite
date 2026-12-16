@@ -101,11 +101,6 @@ package struct DevsiteVariables {
         address("DEVSITE_CADDY_AT")
     }
 
-    /// This node as other machines reach it.
-    package var selfAt: (host: String, port: Int)? {
-        address("DEVSITE_SELF_AT")
-    }
-
     /// The port two test nodes on one machine share for each other.
     package var peerPort: Int? {
         port("DEVSITE_PEER_PORT")
@@ -146,10 +141,6 @@ package struct DevsiteVariables {
     /// The quiet time after a change in Homebrew's `opt`.
     package var brewSettle: Double? {
         seconds("DEVSITE_BREW_SETTLE_MS")
-    }
-
-    package var tailnetRefresh: Double? {
-        seconds("DEVSITE_TAILNET_REFRESH_MS")
     }
 
     package var devServerIdle: Double? {

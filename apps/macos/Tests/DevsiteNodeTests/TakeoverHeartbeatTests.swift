@@ -91,12 +91,12 @@ import Testing
 
     @Test func `a main machine that goes while this node reads the route moves it at once`() async throws {
         try await twoMachines(route: [macBook.ip]) { machines, main, other in
-            machines.dns.hold()
+            machines.dns.gate.hold()
             async let read = other.readRouteAgain()
-            #expect(await eventually(within: 30) { machines.dns.isHolding })
+            #expect(await eventually(within: 30) { machines.dns.gate.isHolding })
             let went = machines.clock.now
             try await machines.stop(main)
-            machines.dns.release()
+            machines.dns.gate.release()
             #expect(await eventually(within: 30) { machines.dns.writes.map(\.ip) == [macMini.ip] })
             #expect(machines.dns.writes.first?.moment == went)
             _ = try await read

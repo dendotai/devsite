@@ -18,8 +18,6 @@ final class MemoryClock: Sendable {
         /// The machines whose waits do not end: they sleep, or their process is stopped.
         var stopped: Set<String> = []
         var ended = false
-        /// Each machine's repeated work that runs now, by its interval.
-        var working: [String: Set<Double>] = [:]
     }
 
     private let state = NIOLockedValueBox(State())
@@ -40,9 +38,11 @@ final class MemoryClock: Sendable {
         }
     }
 
-    /// The intervals of the machine's repeated work that runs now.
-    func working(_ machine: String) -> Set<Double> {
-        state.withLockedValue { $0.working[machine] ?? [] }
+    /// The intervals of the machine's repeated work that waits for its next time; work that runs now, or that did not start yet, is not in it.
+    func waitingRepeats(_ machine: String) -> Set<Double> {
+        state.withLockedValue { state in
+            Set(state.sleepers.values.filter { $0.machine == machine && $0.repeats }.map(\.seconds))
+        }
     }
 
     /// The seconds of each time limit of the machine that runs, as that of a call with no answer.
@@ -81,11 +81,8 @@ final class MemoryClock: Sendable {
         let due = state.withLockedValue { state in
             body(&state)
             let due = state.sleepers.filter { $1.until <= state.now && !state.stopped.contains($1.machine) }
-            for (id, sleeper) in due {
+            for id in due.keys {
                 state.sleepers[id] = nil
-                if sleeper.repeats {
-                    state.working[sleeper.machine, default: []].insert(sleeper.seconds)
-                }
             }
             return due.values
         }
@@ -107,9 +104,6 @@ final class MemoryClock: Sendable {
                         machine: machine, until: state.now.addingTimeInterval(seconds),
                         seconds: seconds, repeats: repeats, wake: wake,
                     )
-                    if repeats {
-                        state.working[machine]?.remove(seconds)
-                    }
                     return false
                 }
                 if refused {

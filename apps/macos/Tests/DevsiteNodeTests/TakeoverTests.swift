@@ -191,14 +191,7 @@ import Testing
 private extension TestMachine {
     /// The address the node listens on for the others, as `GET /status` names it.
     func tailnetListener() async throws -> String? {
-        struct Status: Decodable {
-            let tailnetListeners: [Listener]
-        }
-        struct Listener: Decodable {
-            let address: String
-            let fallback: String?
-        }
-        let listener = try await JSONDecoder().decode(Status.self, from: call("GET", "/status")).tailnetListeners.first
+        let listener = try await status().tailnetListeners?.first
         return listener?.fallback ?? listener?.address
     }
 }

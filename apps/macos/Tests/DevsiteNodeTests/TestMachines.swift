@@ -8,10 +8,29 @@ import Foundation
 import NIOConcurrencyHelpers
 import Testing
 
+/// The time after which a node reads its tailnet again, and tries a taken port again.
+let tailnetRefreshSeconds = Double(tailnetRefreshMilliseconds) / 1000
+
 // In the order of a takeover.
 let iMac = Peer(machine: "iMac", ip: "100.64.0.3")
 let macMini = Peer(machine: "Mac mini", ip: "100.64.0.2")
 let macBook = Peer(machine: "MacBook Pro", ip: "100.64.0.1")
+
+/// What a test sets on a machine before its node starts.
+struct MachineSetUp {
+    /// What the login Keychain holds.
+    var secret: String? = secretOfTailnet
+    var servesNames = true
+    var home = ScratchHome()
+    /// What the node's environment holds on top.
+    var env: [String: String] = [:]
+    var makeUpdater: MakeUpdater?
+
+    /// A machine whose node reads and writes no split DNS route, for a test of anything else.
+    static var withNoSecret: MachineSetUp {
+        MachineSetUp(secret: nil)
+    }
+}
 
 /// One machine and its node.
 final class TestMachine: Sendable {
@@ -22,15 +41,17 @@ final class TestMachine: Sendable {
     let secret: NIOLockedValueBox<String?>
     /// false once the node stopped, or its process hangs.
     fileprivate let runs = NIOLockedValueBox(true)
-    private let home: String
+    let home: ScratchHome
 
-    fileprivate init(_ peer: Peer, secret: String?, servesNames: Bool, on machines: TestMachines) throws {
+    fileprivate init(_ peer: Peer, _ setUp: MachineSetUp, on machines: TestMachines) throws {
         self.peer = peer
-        let keychain = NIOLockedValueBox(secret)
-        self.secret = keychain
-        home = FileManager.default.temporaryDirectory.appending(path: "devsite-machine-\(UUID().uuidString)").path
+        let keychain = NIOLockedValueBox(setUp.secret)
+        secret = keychain
+        home = setUp.home
         // Homebrew in a directory that does not exist, so the node repairs nothing of this Mac's.
-        let env = ["DEVSITE_USER_HOME": home, "DEVSITE_BREW_PREFIX": "\(home)/brew"]
+        let env = ["DEVSITE_USER_HOME": home.path, "DEVSITE_BREW_PREFIX": "\(home.path)/brew"]
+            .merging(setUp.env) { $1 }
+        let servesNames = setUp.servesNames
         let clock = machines.clock.clock(of: peer.ip)
         let dns = machines.dns
         let sources = NodeSources(
@@ -41,11 +62,7 @@ final class TestMachine: Sendable {
             ),
             sleep: sleepEvents, clock: clock,
         )
-        node = try Node(port: 0, peerPort: nodePort, env: env, sources: sources, makeUpdater: nil)
-    }
-
-    deinit {
-        try? FileManager.default.removeItem(atPath: home)
+        node = try Node(port: 0, peerPort: nodePort, env: env, sources: sources, makeUpdater: setUp.makeUpdater)
     }
 
     /// The moment of the last heartbeat this node heard from the main machine.
@@ -55,21 +72,12 @@ final class TestMachine: Sendable {
 
     /// `route` of `GET /status`, as `devsite doctor` reads it.
     func route() async throws -> RouteState {
-        struct Status: Decodable {
-            let route: RouteState
-        }
-        return try await JSONDecoder().decode(Status.self, from: call("GET", "/status")).route
+        try #require(await status().route)
     }
 
     /// `POST /route`, as `init` sends it once it stored the secret.
     func readRouteAgain() async throws -> RouteState {
-        try await JSONDecoder().decode(RouteState.self, from: call("POST", "/route"))
-    }
-
-    func call(_ method: String, _ path: String) async throws -> Data {
-        var request = try URLRequest(url: #require(URL(string: "http://127.0.0.1:\(node.port)\(path)")))
-        request.httpMethod = method
-        return try await URLSession.shared.data(for: request).0
+        try await ask(.POST, "/route").read(RouteState.self)
     }
 }
 
@@ -121,7 +129,8 @@ final class TestMachines: Sendable {
     }
 
     private func end() async {
-        dns.release()
+        dns.gate.release()
+        tailnet.reads.release()
         // Ended first, so no stop waits on a machine that gives no answer.
         clock.end()
         for machine in machines.withLockedValue({ $0 }) where machine.runs.withLockedValue({ $0 }) {
@@ -144,27 +153,37 @@ final class TestMachines: Sendable {
 
     @discardableResult
     func start(_ peer: Peer) async throws -> TestMachine {
-        try await start(peer, secret: secretOfTailnet, servesNames: true)
+        try await start(peer, MachineSetUp())
     }
 
     @discardableResult
     func start(_ peer: Peer, secret: String?) async throws -> TestMachine {
-        try await start(peer, secret: secret, servesNames: true)
+        try await start(peer, MachineSetUp(secret: secret))
     }
 
     @discardableResult
     func start(_ peer: Peer, servesNames: Bool) async throws -> TestMachine {
-        try await start(peer, secret: secretOfTailnet, servesNames: servesNames)
+        try await start(peer, MachineSetUp(servesNames: servesNames))
     }
 
-    private func start(_ peer: Peer, secret: String?, servesNames: Bool) async throws -> TestMachine {
-        tailnet.set(.inReach, of: peer.ip)
-        let machine = try TestMachine(peer, secret: secret, servesNames: servesNames, on: self)
+    @discardableResult
+    func start(_ peer: Peer, _ setUp: MachineSetUp) async throws -> TestMachine {
+        let machine = try make(peer, setUp)
+        try await start(machine)
+        return machine
+    }
+
+    /// A machine whose node holds its port on 127.0.0.1 and is not started.
+    func make(_ peer: Peer, _ setUp: MachineSetUp) throws -> TestMachine {
+        try TestMachine(peer, setUp, on: self)
+    }
+
+    func start(_ machine: TestMachine) async throws {
+        tailnet.set(.inReach, of: machine.peer.ip)
         try await machine.node.start()
         await machine.node.startEvents()
         machines.withLockedValue { $0.append(machine) }
         try await settle()
-        return machine
     }
 
     /// Ends the node as a clean stop does.
@@ -265,8 +284,9 @@ final class TestMachines: Sendable {
     private func work(
         of peer: Peer, _ pulse: MainMachine.Pulse, main: MainMachine.Pulse?, followers: ClosedRange<Int>,
     ) -> String? {
-        if clock.working(peer.ip).contains(heartbeat) {
-            return "sends its heartbeats"
+        let waitingRepeats = clock.waitingRepeats(peer.ip)
+        if !waitingRepeats.contains(heartbeat) {
+            return "starts or sends its heartbeats"
         }
         if tailnet.hasCall(from: peer.ip) {
             return "calls another machine"
@@ -286,10 +306,10 @@ final class TestMachines: Sendable {
         }
         // A call with no answer, or a test that holds Tailscale's API: the rest goes on only after that.
         let asks = (lost.dropped.contains(peerSeconds) || lost.unanswered > 0) && timeLimits.contains(peerSeconds)
-        if asks || dns.isHolding {
+        if asks || dns.gate.isHolding {
             return nil
         }
-        if !clock.working(peer.ip).isEmpty || pulse.busy {
+        if !waitingRepeats.contains(tailnetRefreshSeconds) || pulse.busy {
             return "reads the tailnet or the route"
         }
         if pulse.checking || pulse.lastBeat.timeIntervalSince(pulse.heardAt) > missedHeartbeats * heartbeat {

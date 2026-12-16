@@ -96,11 +96,11 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     let vite = try DevServer()
     defer { node.stop(); vite.stop() }
     try node.register("web", port: vite.port)
-    var sockets: [Channel] = []
+    var sockets: [RawConnection] = []
     for _ in 0 ..< 34 {
         try await sockets.append(openWebSocket(nodePort: node.port, host: "web.localhost"))
     }
-    defer { sockets.forEach { $0.close(promise: nil) } }
+    defer { sockets.forEach { $0.close() } }
     #expect(try await burst(64, to: node.port, host: "web.localhost", connections: 64).allSatisfy { $0 == 200 })
     #expect(vite.counts.withLockedValue(\.upgrades) == 34)
 }

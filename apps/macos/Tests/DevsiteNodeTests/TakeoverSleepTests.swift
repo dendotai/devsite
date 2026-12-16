@@ -43,11 +43,11 @@ import Testing
         try await twoMachines(route: [macBook.ip]) { machines, main, other in
             let reads = machines.dns.reads
             // The vote reads the route again before it writes; the sleep comes during that read.
-            machines.dns.hold()
+            machines.dns.gate.hold()
             try await machines.stop(main)
-            #expect(await eventually(within: 30) { machines.dns.isHolding })
+            #expect(await eventually(within: 30) { machines.dns.gate.isHolding })
             await other.sleepEvents.sleep()
-            machines.dns.release()
+            machines.dns.gate.release()
             try await machines.pass(4 * heartbeat)
             #expect(machines.dns.reads > reads)
             #expect(machines.dns.writes.isEmpty)

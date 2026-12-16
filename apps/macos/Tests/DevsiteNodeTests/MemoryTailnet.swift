@@ -8,6 +8,7 @@ import NIOPosix
 
 /// The Tailscale user of every machine.
 private let user = 1001
+private let anotherUser = 2002
 
 /// How a machine answers the others.
 enum Reach: Sendable {
@@ -42,6 +43,12 @@ final class MemoryTailnet: Sendable {
         var callers: [Int: String] = [:]
         /// The IPs whose devices answer `tailscale ping` though their node does not.
         var pongs: Set<String> = []
+        /// The IPs whose owner Tailscale names as another user.
+        var foreign: Set<String> = []
+        /// The addresses where a machine drops each connect, though it is in reach.
+        var silent: Set<String> = []
+        /// The IPs each machine asked the owner of, by that machine's IP.
+        var whois: [String: [String]] = [:]
         var links: [Link] = []
         /// How many connects of each machine wait for an answer of 127.0.0.1.
         var opening: [String: Int] = [:]
@@ -56,6 +63,8 @@ final class MemoryTailnet: Sendable {
     private let state = NIOLockedValueBox(State())
     /// What a blocked machine's firewall does with each connection.
     private let firewall: any Channel
+    /// Each read of the tailnet waits here.
+    let reads = Gate()
 
     init() throws {
         firewall = try ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
@@ -100,6 +109,16 @@ final class MemoryTailnet: Sendable {
         state.withLockedValue { _ = $0.pongs.insert(ip) }
     }
 
+    /// Tailscale names another user as the owner of the machine, so the others take no call from it.
+    func giveToAnotherUser(_ ip: String) {
+        state.withLockedValue { _ = $0.foreign.insert(ip) }
+    }
+
+    /// The address takes no connection and refuses none, as a port a firewall drops.
+    func silence(_ ip: String, port: Int) {
+        state.withLockedValue { _ = $0.silent.insert(addressOf(ip, port)) }
+    }
+
     /// Cuts every open connection of the machine once.
     func cut(_ ip: String) {
         for link in state.withLockedValue({ state in state.links.filter { $0.ends.contains(ip) } }) {
@@ -114,6 +133,16 @@ final class MemoryTailnet: Sendable {
 
     func free(_ ip: String, port: Int) {
         state.withLockedValue { $0.ports[addressOf(ip, port)] = nil }
+    }
+
+    /// Whether something listens at the address.
+    func listens(_ ip: String, port: Int) -> Bool {
+        state.withLockedValue { $0.ports[addressOf(ip, port)] != nil }
+    }
+
+    /// The IPs the machine asked Tailscale the owner of, in order.
+    func whoisCalls(of ip: String) -> [String] {
+        state.withLockedValue { $0.whois[ip] ?? [] }
     }
 
     // MARK: - What a test waits for
@@ -152,8 +181,12 @@ final class MemoryTailnet: Sendable {
         )
     }
 
-    fileprivate func owner(of ip: String) -> (user: Int, ips: [String])? {
-        state.withLockedValue { $0.machines }.contains { $0.peer.ip == ip } ? (user, [ip]) : nil
+    fileprivate func owner(of ip: String, for asker: String) -> (user: Int, ips: [String])? {
+        state.withLockedValue { state in
+            state.whois[asker, default: []].append(ip)
+            guard state.machines.contains(where: { $0.peer.ip == ip }) else { return nil }
+            return (state.foreign.contains(ip) ? anotherUser : user, [ip])
+        }
     }
 
     fileprivate func pongs(_ ip: String) -> Bool {
@@ -165,7 +198,7 @@ final class MemoryTailnet: Sendable {
     }
 
     /// Whether bytes pass between the two machines now.
-    fileprivate func joins(_ ends: [String]) -> Bool {
+    func joins(_ ends: [String]) -> Bool {
         state.withLockedValue { state in
             ends.allSatisfy { state.reach(of: $0).answers }
         }
@@ -180,7 +213,7 @@ final class MemoryTailnet: Sendable {
 
     fileprivate func way(from caller: String, to ip: String, port: Int) -> Way {
         state.withLockedValue { state in
-            guard state.reach(of: caller).answers else { return .dropped }
+            guard state.reach(of: caller).answers, !state.silent.contains(addressOf(ip, port)) else { return .dropped }
             switch state.reach(of: ip) {
             case .gone: return .dropped
             case .ended: return .refused
@@ -246,14 +279,16 @@ final class MemoryTailnet: Sendable {
     fileprivate func listen(
         on ip: String, port: Int, loops: any EventLoopGroup, setUp: @escaping ChannelSetUp,
     ) async throws -> (channel: any Channel, port: Int) {
-        let address = addressOf(ip, port)
-        guard state.withLockedValue({ $0.ports[address] == nil }) else {
+        guard state.withLockedValue({ $0.ports[addressOf(ip, port)] == nil }) else {
             throw IOError(errnoCode: EADDRINUSE, reason: "bind")
         }
         let channel = try await ServerBootstrap(group: loops)
             .childChannelInitializer(setUp)
             .bind(host: "127.0.0.1", port: 0).get()
         let real = channel.localAddress?.port ?? 0
+        // The OS gives a port when a node asks for 0.
+        let given = port == 0 ? real : port
+        let address = addressOf(ip, given)
         state.withLockedValue { $0.ports[address] = real }
         channel.closeFuture.whenComplete { _ in
             self.state.withLockedValue { state in
@@ -262,7 +297,7 @@ final class MemoryTailnet: Sendable {
                 }
             }
         }
-        return (channel, port)
+        return (channel, given)
     }
 }
 
@@ -276,11 +311,12 @@ struct MemoryTailscale: Tailscale {
     let net: MemoryTailnet
 
     func tailnet() async -> Tailnet? {
-        net.tailnet(of: machine)
+        await net.reads.pass()
+        return net.tailnet(of: machine)
     }
 
     func whois(_ ip: String) async -> (user: Int, ips: [String])? {
-        net.owner(of: ip)
+        net.owner(of: ip, for: machine.ip)
     }
 
     func pongs(_ ip: String) async -> Bool {
@@ -313,82 +349,3 @@ struct MemoryTailscale: Tailscale {
 }
 
 // swiftlint:enable async_without_await
-
-/// One connection between two machines, at the caller's end: it holds the bytes of both directions while one machine is out of reach, and passes them once both are back.
-private final class Link: ChannelDuplexHandler, @unchecked Sendable {
-    typealias InboundIn = ByteBuffer
-    typealias OutboundIn = ByteBuffer
-
-    let caller: String
-    let target: String
-    private weak var net: MemoryTailnet?
-    private let waiting = NIOLockedValueBox(false)
-    private let channel = NIOLockedValueBox<(any Channel)?>(nil)
-    // On the channel's loop.
-    private var context: ChannelHandlerContext?
-    private var heldIn: [NIOAny] = []
-    private var heldOut: [(NIOAny, EventLoopPromise<Void>?)] = []
-
-    var ends: [String] {
-        [caller, target]
-    }
-
-    /// The caller wrote last, so an answer is due.
-    var waits: Bool {
-        waiting.withLockedValue { $0 }
-    }
-
-    init(caller: String, target: String, net: MemoryTailnet) {
-        self.caller = caller
-        self.target = target
-        self.net = net
-    }
-
-    func handlerAdded(context: ChannelHandlerContext) {
-        self.context = context
-        channel.withLockedValue { $0 = context.channel }
-    }
-
-    func handlerRemoved(context _: ChannelHandlerContext) {
-        context = nil
-        waiting.withLockedValue { $0 = false }
-    }
-
-    private var isOpen: Bool {
-        net?.joins(ends) ?? true
-    }
-
-    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
-        guard isOpen else { return heldIn.append(data) }
-        waiting.withLockedValue { $0 = false }
-        context.fireChannelRead(data)
-    }
-
-    func write(context: ChannelHandlerContext, data: NIOAny, promise: EventLoopPromise<Void>?) {
-        waiting.withLockedValue { $0 = true }
-        guard isOpen else { return heldOut.append((data, promise)) }
-        context.write(data, promise: promise)
-    }
-
-    func close() {
-        channel.withLockedValue { $0 }?.close(promise: nil)
-    }
-
-    /// One of the two machines is in reach again, or out of it.
-    func changed() {
-        channel.withLockedValue { $0 }?.eventLoop.execute {
-            guard self.isOpen, let context = self.context else { return }
-            let (reads, writes) = (self.heldIn, self.heldOut)
-            (self.heldIn, self.heldOut) = ([], [])
-            for (data, promise) in writes {
-                context.writeAndFlush(data, promise: promise)
-            }
-            for data in reads {
-                self.channelRead(context: context, data: data)
-            }
-            if !reads.isEmpty {
-                context.fireChannelReadComplete()
-            }
-        }
-    }
-}
