@@ -1,4 +1,5 @@
 // The node (ADR 0005, ADR 0006): the devsite server that stays on, one per machine. Caddy proxies every `*.internal` and `*.localhost` request here, and the node sends it to the project's dev server, relays it to the machine where the name is live, or answers the offline page; clients register projects through its API on the same port.
+import DevsiteForwarding
 import DevsiteMachine
 import DevsiteNodeApi
 import Foundation
@@ -23,8 +24,6 @@ final class NodeCore: @unchecked Sendable {
 
     /// A copy of `state.projects` for the connections on the other loops.
     private let publishedProjects = NIOLockedValueBox<[String: StoredProject]>([:])
-    /// The connections to each live project's dev server, by its port.
-    private let pools = NIOLockedValueBox<[Int: DevServerPool]>([:])
     /// The watch on each dev server's process. On the loop.
     var processWatches: [DevServerProcess: any DispatchSourceProcess] = [:]
     private let writes = DispatchQueue(label: "devsite.state")
@@ -49,7 +48,7 @@ final class NodeCore: @unchecked Sendable {
     let peerPorts: PeerPorts
     let caller: PeerCaller
     let mainMachine: MainMachine
-    let relay: Relay
+    let forwarder: Forwarder
     let livePeers = NIOLockedValueBox<[String: (peer: Peer, until: Date)]>([:])
     /// The names whose offline page went to the log since each was last live, as an open page of a stopped dev server asks again every second.
     let loggedOffline = NIOLockedValueBox<Set<String>>([])
@@ -83,7 +82,7 @@ final class NodeCore: @unchecked Sendable {
         caller = PeerCaller(ports: ports) { saveLater.withLockedValue { $0 }?() }
         let lastRead = tailnetBox
         mainMachine = MainMachine(env: env, tailnet: { lastRead.withLockedValue { $0 } }, caller: caller)
-        relay = Relay(env: env)
+        forwarder = Forwarder(loop: loop, env: env)
         var name = [CChar](repeating: 0, count: 256)
         gethostname(&name, name.count)
         let host = name.withUnsafeBufferPointer { $0.baseAddress.flatMap(String.init(validatingCString:)) } ?? ""
@@ -168,40 +167,11 @@ final class NodeCore: @unchecked Sendable {
         return (head, renderOfflinePage(host: host, run: run, noList: noList))
     }
 
-    /// The pool for the dev server on the port, made at its first request, from any thread.
-    func pool(_ port: Int) -> DevServerPool {
-        let idle = env.devsite.devServerIdle
-            .map { TimeAmount.milliseconds(Int64(($0 * 1000).rounded())) } ?? devServerIdleTimeout
-        return pools.withLockedValue { pools in
-            if let pool = pools[port] {
-                return pool
-            }
-            let pool = DevServerPool(port: port, loop: loop, idleTimeout: idle)
-            // A request that read its project just before the port stopped gets a pool that takes no request.
-            guard publishedProjects.withLockedValue({ $0.values.contains { $0.live && $0.port == port } }) else {
-                pool.retire()
-                return pool
-            }
-            pools[port] = pool
-            return pool
-        }
-    }
-
-    /// Publishes the projects to the other loops, and retires the pool of each port no live project uses: under the pools' lock both, so no request makes a pool for a port that just stopped.
+    /// Publishes the projects to the other loops, their ports to the forwarder first, so no request reads a project whose port the forwarder does not take yet.
     private func publish() {
         let current = state.projects
-        let live = Set(current.values.filter(\.live).map(\.port))
-        let retired = pools.withLockedValue { pools in
-            publishedProjects.withLockedValue { $0 = current }
-            let gone = pools.filter { !live.contains($0.key) }
-            for port in gone.keys {
-                pools[port] = nil
-            }
-            return gone.values
-        }
-        for pool in retired {
-            pool.retire()
-        }
+        forwarder.setLivePorts(Set(current.values.filter(\.live).map(\.port)))
+        publishedProjects.withLockedValue { $0 = current }
     }
 }
 

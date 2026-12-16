@@ -1,23 +1,36 @@
-// One request passed to a project's dev server, or relayed to another machine's Caddy, and its answer streamed back as it comes.
+// One request sent to a project's dev server, or to another machine's Caddy, and its answer streamed back as it comes.
 import NIOCore
 import NIOHTTP1
 
 /// Headers that describe one connection, never the request or the answer.
 private let hopByHop = ["connection", "keep-alive", "proxy-connection"]
 
+/// Where an exchange gets its connection, and where the connection goes after the answer: what differs between a dev server and another machine's Caddy. Each call but `release` comes on the browser's loop.
+protocol Connector: Sendable {
+    /// Headers the upstream needs on top of the browser's.
+    var extraHeaders: HTTPHeaders { get }
+    /// The connection to the upstream, its HTTP client handlers in place.
+    func open(for exchange: Exchange) -> EventLoopFuture<Channel>
+    /// A new connection for a request the upstream dropped before any answer; nil when the drop was no fault of a reused connection.
+    func openAgain() -> EventLoopFuture<Channel>?
+    /// Once: the answer's head came, or the exchange ended.
+    func settled(_ exchange: Exchange)
+    /// Takes a connection whose answer ended, and that can carry another request, with the exchange's handler gone from it. On the connection's loop.
+    func release(_ connection: Channel)
+}
+
 /// The upstream may run on another event loop (a stream of the relay's connection), so each call from one side to the other runs on that side's own loop; the browser's side is its connection's loop.
-final class Exchange: @unchecked Sendable {
-    enum Outcome {
+package final class Exchange: @unchecked Sendable {
+    package enum Outcome {
         /// The upstream's whole answer, of this status, went to the browser.
         case done(HTTPResponseStatus)
-        /// No answer came: the dev server is gone (the browser gets the offline page), or the relay failed with the error.
-        case unreachable(Error?)
+        /// No answer came.
+        case failed(ForwardFailure)
         /// The upstream stopped mid-answer: the browser's connection closes.
         case broken
     }
 
-    /// Opens the connection to the upstream, its HTTP client handlers in place.
-    private let open: () -> EventLoopFuture<Channel>
+    private let connector: any Connector
     private let downstream: ChannelHandlerContext
     /// The browser's connection, which the upstream's loop may read; its context is for the connection's own loop alone.
     private let browser: Channel
@@ -25,14 +38,11 @@ final class Exchange: @unchecked Sendable {
     private let version: HTTPVersion
     private let keepAlive: Bool
     /// Called once the upstream takes bytes again, so the browser's connection reads on.
-    var onUpstreamWritable: (() -> Void)?
-    /// Called once, when the answer's head arrives or the exchange ends, so the relay stops tracking it. Dropped then, as it may hold this exchange.
-    var onSettled: (() -> Void)?
-    /// Takes the upstream's connection once its answer ends, for the next request; nil closes it.
-    var reuse: (@Sendable (Channel) -> Void)?
-    /// A new connection for a request the upstream dropped before any answer, when the request is safe to send again; nil when it is not. Asked once.
-    var retry: (() -> EventLoopFuture<Channel>?)?
-    /// The parts already written to the upstream, kept while a retry may send them again.
+    private let onWritable: () -> Void
+    private var isSettled = false
+    /// Whether the request may go to the upstream again, which happens once: a GET or a HEAD is safe to send twice.
+    private var maySendAgain: Bool
+    /// The parts already written to the upstream, kept while they may go again.
     private var sent: [HTTPClientRequestPart] = []
     /// Whether the request's end went to the upstream: a connection that never got it cannot carry the next request.
     private var requestSent = false
@@ -43,28 +53,26 @@ final class Exchange: @unchecked Sendable {
     private var answered = false
     private var status = HTTPResponseStatus.ok
     private var over = false
-    /// Why the relay cut the exchange, given before the close it causes.
-    private var abortError: Error?
     /// Whether the upstream keeps its connection open after its answer.
     private var upstreamKeepsOpen = false
 
     init(
-        request: HTTPRequestHead, downstream: ChannelHandlerContext,
-        extraHeaders: HTTPHeaders,
-        open: @escaping () -> EventLoopFuture<Channel>,
-        onOutcome: @escaping (Outcome) -> Void,
+        request: HTTPRequestHead, downstream: ChannelHandlerContext, connector: any Connector,
+        onWritable: @escaping () -> Void, onOutcome: @escaping (Outcome) -> Void,
     ) {
-        self.open = open
+        self.connector = connector
+        self.onWritable = onWritable
         self.downstream = downstream
         browser = downstream.channel
         self.onOutcome = onOutcome
         version = request.version
         keepAlive = request.isKeepAlive
+        maySendAgain = request.method == .GET || request.method == .HEAD
         var head = request
         for name in hopByHop {
             head.headers.remove(name: name)
         }
-        head.headers.add(contentsOf: extraHeaders)
+        head.headers.add(contentsOf: connector.extraHeaders)
         pending = [.head(head)]
     }
 
@@ -77,19 +85,16 @@ final class Exchange: @unchecked Sendable {
     }
 
     func start() {
-        // With no reuse, the answer ends with its body or its close; on a relay stream the HTTP/2 codec drops the header.
-        if reuse == nil, case var .head(head) = pending.first {
-            head.headers.add(name: "connection", value: "close")
-            pending[0] = .head(head)
-        }
-        attach(open())
+        // The browser left before the first loop turn.
+        guard !over else { return }
+        attach(connector.open(for: self))
     }
 
     private func attach(_ opening: EventLoopFuture<Channel>) {
         opening.hop(to: browser.eventLoop).assumeIsolated().whenComplete { result in
             switch result {
             case let .failure(error):
-                self.end(.unreachable(error))
+                self.end(.failed(ForwardFailure(error)))
             case let .success(channel):
                 // The browser left, or the relay cut the exchange, while the connection opened.
                 if self.over {
@@ -118,14 +123,14 @@ final class Exchange: @unchecked Sendable {
         }
     }
 
-    func sendUp(_ part: HTTPClientRequestPart) {
+    package func sendUp(_ part: HTTPClientRequestPart) {
         guard let upstream, pending.isEmpty else { return pending.append(part) }
         write(part, to: upstream)
         upstream.flush()
     }
 
     private func write(_ part: HTTPClientRequestPart, to channel: Channel) {
-        if retry != nil {
+        if maySendAgain {
             sent.append(part)
         }
         if case .end = part {
@@ -135,7 +140,7 @@ final class Exchange: @unchecked Sendable {
     }
 
     /// Whether the browser's connection may read more of the request: the upstream takes bytes. Before the connection to it, the parts wait in `pending`.
-    var upstreamIsWritable: Bool {
+    package var upstreamIsWritable: Bool {
         upstream?.isWritable ?? true
     }
 
@@ -144,26 +149,25 @@ final class Exchange: @unchecked Sendable {
     }
 
     /// The browser takes bytes again, so the upstream's connection reads on.
-    func browserWritable() {
+    package func browserWritable() {
         answerHandler?.resumeRead()
     }
 
     fileprivate func upstreamWritable() {
-        onUpstreamWritable?()
+        onWritable()
     }
 
     /// A browser that leaves mid-answer: the upstream's request ends with it.
-    func browserLeft() {
+    package func browserLeft() {
         over = true
         settle()
         upstream?.close(promise: nil)
     }
 
     /// The relay ends an exchange that waits on a machine that went to sleep.
-    func abort(_ error: Error) {
+    func abort(_ failure: ForwardFailure) {
         guard !answered else { return }
-        abortError = error
-        end(.unreachable(error))
+        end(.failed(failure))
         upstream?.close(promise: nil)
     }
 
@@ -195,10 +199,10 @@ final class Exchange: @unchecked Sendable {
 
     private func keepOrClose() {
         guard let upstream else { return }
-        guard let reuse, upstreamKeepsOpen, requestSent, let answerHandler else { return upstream.close(promise: nil) }
-        upstream.pipeline.removeHandler(answerHandler).whenComplete { removed in
+        guard upstreamKeepsOpen, requestSent, let answerHandler else { return upstream.close(promise: nil) }
+        upstream.pipeline.removeHandler(answerHandler).whenComplete { [connector] removed in
             if case .success = removed {
-                reuse(upstream)
+                connector.release(upstream)
             } else {
                 upstream.close(promise: nil)
             }
@@ -208,8 +212,8 @@ final class Exchange: @unchecked Sendable {
     /// The upstream's connection closed or failed: before an answer, the upstream is gone; during one, the answer is cut.
     fileprivate func upstreamClosed() {
         guard !over else { return }
-        if !answered, abortError == nil, let again = retry?() {
-            retry = nil
+        if !answered, maySendAgain, let again = connector.openAgain() {
+            maySendAgain = false
             upstream = nil
             answerHandler = nil
             requestSent = false
@@ -217,14 +221,13 @@ final class Exchange: @unchecked Sendable {
             sent = []
             return attach(again)
         }
-        retry = nil
-        end(answered ? .broken : .unreachable(abortError))
+        end(answered ? .broken : .failed(.unreachable))
     }
 
     private func settle() {
-        let settled = onSettled
-        onSettled = nil
-        settled?()
+        guard !isSettled else { return }
+        isSettled = true
+        connector.settled(self)
     }
 
     private func end(_ outcome: Outcome) {
@@ -306,66 +309,6 @@ private final class AnswerHandler: ChannelDuplexHandler, RemovableChannelHandler
     func channelInactive(context: ChannelHandlerContext) {
         let target = exchange
         target.onBrowserLoop { target.upstreamClosed() }
-        context.fireChannelInactive()
-    }
-
-    func errorCaught(context: ChannelHandlerContext, error _: Error) {
-        context.close(promise: nil)
-    }
-}
-
-/// One end of a byte tunnel: what one connection reads, the other writes. Each end reads only while the other end takes bytes. The two connections may run on two event loops, so an end reaches its partner only through the partner's channel, whose calls are safe from any thread.
-final class TunnelEnd: ChannelDuplexHandler, RemovableChannelHandler, @unchecked Sendable {
-    typealias InboundIn = ByteBuffer
-    typealias OutboundIn = ByteBuffer
-    typealias OutboundOut = ByteBuffer
-
-    let channel: Channel
-    /// Set before either end joins its pipeline.
-    weak var partner: TunnelEnd?
-    private var context: ChannelHandlerContext?
-    private var readPending = false
-
-    init(channel: Channel) {
-        self.channel = channel
-    }
-
-    func handlerAdded(context: ChannelHandlerContext) {
-        self.context = context
-    }
-
-    func handlerRemoved(context _: ChannelHandlerContext) {
-        context = nil
-    }
-
-    func read(context: ChannelHandlerContext) {
-        if partner?.channel.isWritable ?? true {
-            context.read()
-        } else {
-            readPending = true
-        }
-    }
-
-    func channelWritabilityChanged(context: ChannelHandlerContext) {
-        if context.channel.isWritable {
-            partner?.resumeRead()
-        }
-        context.fireChannelWritabilityChanged()
-    }
-
-    private func resumeRead() {
-        guard channel.eventLoop.inEventLoop else { return channel.eventLoop.execute { self.resumeRead() } }
-        guard readPending else { return }
-        readPending = false
-        context?.read()
-    }
-
-    func channelRead(context _: ChannelHandlerContext, data: NIOAny) {
-        partner?.channel.writeAndFlush(unwrapInboundIn(data), promise: nil)
-    }
-
-    func channelInactive(context: ChannelHandlerContext) {
-        partner?.channel.close(promise: nil)
         context.fireChannelInactive()
     }
 

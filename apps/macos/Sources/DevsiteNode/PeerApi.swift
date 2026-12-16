@@ -43,9 +43,9 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
     func channelInactive(context: ChannelHandlerContext) {
         if let ips = heartbeatIps {
             let channel = context.channel
-            let (mainMachine, relay) = (core.mainMachine, core.relay)
+            let mainMachine = core.mainMachine
             Task { await mainMachine.removeFollower(channel) }
-            relay.gone(ips)
+            core.forwarder.gone(ips)
         }
         context.fireChannelInactive()
     }

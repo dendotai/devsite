@@ -1,4 +1,5 @@
 // Whether a live project's dev server still runs: a request it did not answer, and `GET /status`, check its port, as a dev server that stops with Ctrl-C or a crash sends no stop.
+import DevsiteForwarding
 import NIOCore
 import NIOPosix
 
@@ -20,7 +21,7 @@ extension NodeCore {
             .connectTimeout(.milliseconds(300))
             .connect(host: "127.0.0.1", port: port)
             .flatMap { channel in channel.close().map { false } }
-            .recover(isRefused)
+            .recover { ConnectFailure($0) == .refused }
     }
 
     /// The answer is whether the dev server on the port was gone.
@@ -38,12 +39,4 @@ extension NodeCore {
         guard let project = state.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
         return markNotLiveIfGone(name, port: project.port).map { _ in }
     }
-}
-
-/// Whether a connect failed because nothing listens on the port. A connect by host name wraps the socket's error in a `NIOConnectionError`.
-func isRefused(_ error: Error) -> Bool {
-    if let failure = error as? NIOConnectionError {
-        return failure.connectionErrors.contains { isRefused($0.error) }
-    }
-    return (error as? IOError)?.errnoCode == ECONNREFUSED
 }

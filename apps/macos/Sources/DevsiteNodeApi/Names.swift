@@ -20,6 +20,11 @@ package func hostname(of host: String) -> String {
     return !port.isEmpty && port.allSatisfy(isDigit) ? String(host[..<colon]) : host
 }
 
+/// An IP address with its port; an IPv6 address takes brackets.
+package func addressOf(_ ip: String, _ port: Int) -> String {
+    ip.contains(":") ? "[\(ip)]:\(port)" : "\(ip):\(port)"
+}
+
 /// One DNS label, as names.mjs checks a devSite.name.
 package func isName(_ name: some StringProtocol) -> Bool {
     let bytes = Array(name.utf8)

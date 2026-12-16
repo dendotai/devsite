@@ -1,9 +1,9 @@
 // One connection to the node on 127.0.0.1: requests for a project's host go to its dev server, or to the machine where it is live, requests to the node's own address go to the API, and any other host gets a 421.
+import DevsiteForwarding
 import DevsiteMachine
 import DevsiteNodeApi
 import NIOCore
 import NIOHTTP1
-import NIOPosix
 
 final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
     typealias InboundIn = HTTPServerRequestPart
@@ -162,11 +162,14 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         {
             mode = .waiting
             guard let name else { return refuseUpgrade(context: context) }
-            return upgrade(context: context, head: head, name: name)
+            if let project = core.project(name), project.live {
+                return openTunnel(context: context, head: head, name: name, to: .devServer(port: project.port))
+            }
+            return relayUpgrade(context: context, head: head, name: name)
         }
         if let name {
             if let project = core.project(name), project.live {
-                return proxy(context: context, head: head, name: name, port: project.port)
+                return forward(context: context, head: head, name: name, to: .devServer(port: project.port))
             }
             return relay(context: context, head: head, name: name)
         }
@@ -248,81 +251,109 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
             take(queued.removeFirst(), context: context)
         }
     }
+}
 
-    private func proxy(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, port: Int) {
-        let pool = core.pool(port)
-        let ticket = PoolTicket(loop: context.eventLoop)
-        let exchange = Exchange(request: head, downstream: context, extraHeaders: [:]) {
-            pool.acquire(ticket, fresh: false)
+extension RequestHandler {
+    /// Sends the request to the dev server of the name here, or to the machine where the name is live, and answers for an upstream that does not.
+    func forward(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, to upstream: Upstream) {
+        let held = if case let .finding(held) = mode {
+            held
+        } else {
+            [HTTPServerRequestPart]()
+        }
+        let exchange = core.forwarder.forward(head, to: upstream, from: context) { [weak self] in
+            self?.resumeRead()
         } onOutcome: { [weak self] outcome in
             guard let self else { return }
             switch outcome {
-            case .done:
-                answered(context: context, keepAlive: head.isKeepAlive)
-            case .unreachable:
-                mode = .waiting
-                core.stillListens(name, port: port).hop(to: context.eventLoop).assumeIsolated().whenSuccess { listens in
-                    guard context.channel.isActive else { return }
-                    if listens {
-                        self.respondDropped(context: context, head: head, port: port)
-                    } else {
-                        self.respondOffline(context: context, head: head, name: name, others: [], why: [])
-                    }
+            case let .done(status):
+                // An answer of the dev server there shows the name is still live there; an offline page from that machine is a 404 or 503.
+                if case let .machine(machine, ip) = upstream, status.code < 400 {
+                    core.keepLive(name, on: Peer(machine: machine, ip: ip))
                 }
+                answered(context: context, keepAlive: head.isKeepAlive)
+            case let .failed(failure):
+                respondFailed(context: context, head: head, name: name, upstream: upstream, failure: failure)
             case .broken:
                 context.close(promise: nil)
             }
         }
-        exchange.onSettled = { pool.cancel(ticket) }
-        exchange.reuse = { pool.release($0) }
-        // Safe to send twice, as the dev server may close a reused connection just as a request arrives.
-        if head.method == .GET || head.method == .HEAD {
-            exchange.retry = { ticket.reused ? pool.acquire(ticket, fresh: true) : nil }
-        }
-        start(exchange)
-    }
-
-    func start(_ exchange: Exchange) {
-        exchange.onUpstreamWritable = { [weak self] in self?.resumeRead() }
         mode = .proxy(exchange)
-        exchange.start()
+        resumeRead()
+        // Parts read while the machine was looked for.
+        for part in held {
+            switch part {
+            case let .body(chunk): exchange.sendUp(.body(.byteBuffer(chunk)))
+            case .end: exchange.sendUp(.end(nil))
+            case .head: break
+            }
+        }
     }
-}
 
-extension RequestHandler {
-    /// A 502 for this request alone: the dev server still listens, so the next request goes to it.
-    private func respondDropped(context: ChannelHandlerContext, head: HTTPRequestHead, port: Int) {
+    private func respondFailed(
+        context: ChannelHandlerContext, head: HTTPRequestHead, name: String, upstream: Upstream,
+        failure: ForwardFailure,
+    ) {
         let host = head.headers.first(name: "host") ?? ""
-        let why = "the dev server of \(host) on port \(port) did not answer: it was busy, or it closed the connection"
+        switch upstream {
+        case let .devServer(port):
+            mode = .waiting
+            core.stillListens(name, port: port).hop(to: context.eventLoop).assumeIsolated().whenSuccess { listens in
+                guard context.channel.isActive else { return }
+                guard listens else {
+                    return self.respondOffline(context: context, head: head, name: name, others: [], why: [])
+                }
+                // For this request alone: the dev server still listens, so the next request goes to it.
+                let why = "the dev server of \(host) on port \(port) did not answer: "
+                    + "it was busy, or it closed the connection"
+                self.respondBadGateway(
+                    context: context, head: head, why: why,
+                    body: "devsite: \(why). It still runs: reload the page.\n",
+                )
+            }
+        case let .machine(machine, ip):
+            core.forgetLive(name)
+            let text = core.forwarder.explain(failure, host: host, machine: machine, ip: ip)
+            respondBadGateway(
+                context: context, head: head, why: "at \(host): \(text.trimmingCharacters(in: .newlines))", body: text,
+            )
+        }
+    }
+
+    private func respondBadGateway(context: ChannelHandlerContext, head: HTTPRequestHead, why: String, body: String) {
         logError("502 for \(head.uri): \(why)")
         respond(
             context: context, head: head, status: .badGateway,
-            headers: ["content-type": "text/plain; charset=utf-8", "cache-control": "no-store"],
-            body: "devsite: \(why). It still runs: reload the page.\n",
+            headers: ["content-type": "text/plain; charset=utf-8", "cache-control": "no-store"], body: body,
         )
     }
 
     /// HMR: Vite's WebSocket goes through as raw bytes once the upgrade request reaches the dev server, here or on the machine where the name is live.
-    private func upgrade(context: ChannelHandlerContext, head: HTTPRequestHead, name: String) {
-        guard let project = core.project(name), project.live else {
-            return relayUpgrade(context: context, head: head, name: name)
-        }
-        ClientBootstrap(group: context.eventLoop).connectTimeout(devServerConnectTimeout)
-            .connect(host: "127.0.0.1", port: project.port).assumeIsolated()
-            .whenComplete { result in
-                switch result {
-                case let .failure(error):
-                    // A browser that left before the connect needs no answer, and its failure says nothing of the dev server.
-                    if context.channel.isActive {
-                        _ = self.core.stillListens(name, port: project.port)
-                        logError("\(head.headers.first(name: "host") ?? name): \(error)")
-                    }
-                    context.close(promise: nil)
-                case let .success(upstream):
-                    guard context.channel.isActive else { return upstream.close(promise: nil) }
-                    self.splice(context: context, upstream: upstream, first: requestHead(head))
+    func openTunnel(context: ChannelHandlerContext, head: HTTPRequestHead, name: String, to upstream: Upstream) {
+        core.forwarder.openTunnel(head, to: upstream, from: context) {
+            let pipeline = context.pipeline.syncOperations
+            pipeline.removeHandler(context: context, promise: nil)
+            pipeline.removeHandler(name: "errors", promise: nil)
+            pipeline.removeHandler(name: "decoder", promise: nil)
+            pipeline.removeHandler(name: "encoder", promise: nil)
+        } onFailure: { error in
+            let host = head.headers.first(name: "host") ?? name
+            switch upstream {
+            case let .devServer(port):
+                // A browser that left before the connect needs no answer, and its failure says nothing of the dev server.
+                if context.channel.isActive {
+                    _ = self.core.stillListens(name, port: port)
+                    logError("\(host): \(error)")
                 }
+                context.close(promise: nil)
+            case let .machine(machine, ip):
+                // A browser shows no text for a refused WebSocket, so the reason goes to the log.
+                let text = self.core.forwarder.explain(error, host: host, machine: machine, ip: ip)
+                logError(text.trimmingCharacters(in: .newlines))
+                self.core.forgetLive(name)
+                self.refuseUpgrade(context: context)
             }
+        }
     }
 
     /// A 503 with no body: a browser shows no text for a refused WebSocket.
@@ -338,36 +369,4 @@ extension RequestHandler {
         context.writeAndFlush(wrapOutboundOut(.end(nil))).assumeIsolated()
             .whenComplete { _ in context.close(mode: .output, promise: nil) }
     }
-
-    /// Joins this connection to the upstream's, which may run on another loop: the upstream's end joins first, then the HTTP handlers leave this connection, and from there on bytes pass both ways untouched. The decoder hands on the bytes it read past the upgrade request, after `first`, the request as the upstream reads it.
-    func splice(context: ChannelHandlerContext, upstream: Channel, first: String) {
-        let browserEnd = TunnelEnd(channel: context.channel)
-        let upstreamEnd = TunnelEnd(channel: upstream)
-        browserEnd.partner = upstreamEnd
-        upstreamEnd.partner = browserEnd
-        upstream.writeAndFlush(ByteBuffer(string: first), promise: nil)
-        upstream.pipeline.addHandler(upstreamEnd).hop(to: context.eventLoop).assumeIsolated().whenComplete { added in
-            let pipeline = context.pipeline.syncOperations
-            do {
-                try added.get()
-                try pipeline.addHandler(browserEnd)
-                pipeline.removeHandler(context: context, promise: nil)
-                pipeline.removeHandler(name: "errors", promise: nil)
-                pipeline.removeHandler(name: "decoder", promise: nil)
-                pipeline.removeHandler(name: "encoder", promise: nil)
-            } catch {
-                upstream.close(promise: nil)
-                context.close(promise: nil)
-            }
-        }
-    }
-}
-
-/// An upgrade request as the dev server reads it, with the headers as the browser sent them.
-func requestHead(_ head: HTTPRequestHead) -> String {
-    var lines = ["\(head.method.rawValue) \(head.uri) HTTP/\(head.version.major).\(head.version.minor)"]
-    for (name, value) in head.headers {
-        lines.append("\(name): \(value)")
-    }
-    return lines.joined(separator: "\r\n") + "\r\n\r\n"
 }
