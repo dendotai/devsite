@@ -76,10 +76,21 @@ import Testing
     }
 }
 
+/// Posts on a thread that runs no Swift task, as macOS does: the sleep blocks it until the node's task ends.
+private func post(_ name: Notification.Name) async {
+    await withCheckedContinuation { posted in
+        Thread.detachNewThread {
+            NSWorkspace.shared.notificationCenter.post(name: name, object: nil)
+            posted.resume()
+        }
+    }
+}
+
 @Test func `macOS's sleep waits until the node told the others, its wake reaches the node, and a stop ends both`(
 ) async {
     let heard = NIOLockedValueBox<[String]>([])
-    let events = MacSleepEvents()
+    // Longer than the node holds it, as a busy runner can take long to start a task.
+    let events = MacSleepEvents(holdSeconds: 60)
     events.start(
         sleep: {
             await Task.yield()
@@ -87,12 +98,11 @@ import Testing
         },
         wake: { heard.withLockedValue { $0.append("wake") } },
     )
-    let center = NSWorkspace.shared.notificationCenter
-    center.post(name: NSWorkspace.willSleepNotification, object: nil)
+    await post(NSWorkspace.willSleepNotification)
     #expect(heard.withLockedValue { $0 } == ["sleep"])
-    center.post(name: NSWorkspace.didWakeNotification, object: nil)
+    await post(NSWorkspace.didWakeNotification)
     #expect(await eventually(within: 30) { heard.withLockedValue { $0 } == ["sleep", "wake"] })
     events.stop()
-    center.post(name: NSWorkspace.willSleepNotification, object: nil)
+    await post(NSWorkspace.willSleepNotification)
     #expect(heard.withLockedValue { $0 } == ["sleep", "wake"])
 }

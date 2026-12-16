@@ -57,7 +57,9 @@ package struct NodeSources: Sendable {
 
     package static func thisMac(_ env: [String: String]) -> Self {
         Self(
-            tailscale: MacTailscale(env: env), mainMachine: .thisMac(env), sleep: MacSleepEvents(), clock: MacClock(),
+            tailscale: MacTailscale(env: env), mainMachine: .thisMac(env),
+            // The node needs about half a second to tell the other nodes.
+            sleep: MacSleepEvents(holdSeconds: 10), clock: MacClock(),
         )
     }
 }
