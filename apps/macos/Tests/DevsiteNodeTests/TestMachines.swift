@@ -304,6 +304,11 @@ final class TestMachines: Sendable {
         if timeLimits.count < lost.dropped.count + lost.unanswered {
             return "starts the time limit of a call"
         }
+        // The check whether the main machine is gone makes two calls at once, each with a time limit from its own start: a question, which may go out on an open connection, and a new connection.
+        let waitingCalls = lost.dropped.count { $0 == peerSeconds } + lost.unanswered
+        if pulse.checking, let ip = pulse.mainIp, tailnet.drops(ip), waitingCalls < 2 {
+            return "starts or ends its two calls to the main machine"
+        }
         // A call with no answer, or a test that holds Tailscale's API: the rest goes on only after that.
         let asks = (lost.dropped.contains(peerSeconds) || lost.unanswered > 0) && timeLimits.contains(peerSeconds)
         if asks || dns.gate.isHolding {

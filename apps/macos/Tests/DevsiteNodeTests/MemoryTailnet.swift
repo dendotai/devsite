@@ -152,6 +152,11 @@ final class MemoryTailnet: Sendable {
         state.withLockedValue { $0.reach(of: ip).answers }
     }
 
+    /// The machine drops every packet, so each connect to it waits until its time is over.
+    func drops(_ ip: String) -> Bool {
+        state.withLockedValue { $0.reach(of: ip) == .gone }
+    }
+
     /// A call of the machine is on its way to a machine that answers.
     func hasCall(from ip: String) -> Bool {
         state.withLockedValue { state in
