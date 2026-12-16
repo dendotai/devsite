@@ -1,15 +1,21 @@
 // The node's port on 127.0.0.1, which it takes before it builds a part and listens on once every part is ready.
 @testable import DevsiteNode
-import DevsiteNodeApi
+import NIOConcurrencyHelpers
 import Testing
 
-@Test func `a node that has its port and does not listen yet refuses a connection`() async throws {
+@Test func `a browser that connects before the node listens gets its answer once it does`() async throws {
     let node = try Node(port: 0, peerPort: nil, env: ["DEVSITE_USER_HOME": "/nonexistent"], makeUpdater: nil)
-    #expect(isPort(node.port))
-    await #expect(throws: (any Error).self) { try await Browser(nodePort: node.port) }
+    let connected = NIOLockedValueBox(false)
+    let connecting = Task {
+        let browser = try await Browser(nodePort: node.port)
+        connected.withLockedValue { $0 = true }
+        return browser
+    }
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(!connected.withLockedValue { $0 })
     let channel = try node.listen()
     defer { channel.close(promise: nil) }
-    let browser = try await Browser(nodePort: node.port)
+    let browser = try await connecting.value
     defer { browser.close() }
     #expect(try await browser.get(host: "127.0.0.1:\(node.port)").status == 404)
 }

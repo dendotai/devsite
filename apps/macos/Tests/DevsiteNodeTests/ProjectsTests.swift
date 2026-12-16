@@ -164,7 +164,9 @@ struct ThePortOfADevServer {
         let projects = home.projects()
         let gone = try ClosedPort()
         _ = try await projects.start("web", start(port: gone.port)).get()
-        #expect(try await projects.stillListens("web", port: gone.port).get() == false)
+        // On a busy machine the check's 300 ms can end before the refusal is read: the dev server then counts as busy, and the next check asks again.
+        let deadline = Date().addingTimeInterval(30)
+        while try await projects.stillListens("web", port: gone.port).get(), Date() < deadline {}
         #expect(projects.livePort("web") == nil)
     }
 

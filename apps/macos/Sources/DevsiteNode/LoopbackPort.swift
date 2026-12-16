@@ -1,4 +1,4 @@
-// The node's port on 127.0.0.1, taken before any part of the node is built: each part gets the number, and a connection is refused until the node listens.
+// The node's port on 127.0.0.1, taken before any part of the node is built: each part gets the number, and macOS lets a connection wait until the node listens.
 import Darwin
 import NIOCore
 
