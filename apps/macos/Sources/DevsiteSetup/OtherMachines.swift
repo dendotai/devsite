@@ -155,3 +155,29 @@ struct PeerPort {
         return .success(PeerPort(machine: String(value[..<equals]), port: number))
     }
 }
+
+extension Context {
+    /// The port of --peer-port, which the node saves at once when it answers; the port still to save once the steps start the node, or nil.
+    func peerToSaveLater(_ peer: PeerPort?, dryRun: Bool) async throws -> PeerPort? {
+        guard let peer else { return nil }
+        let nodeRuns = await readNode().isAnswered
+        if dryRun {
+            if nodeRuns, let why = await savePeerPort(peer, check: true) {
+                throw StopError(why)
+            }
+            write("--dry-run: would save port \(peer.port) for \(peer.machine).\n")
+            return nil
+        }
+        guard nodeRuns else { return peer }
+        try await saveAndReport(peer)
+        return nil
+    }
+
+    func saveAndReport(_ peer: PeerPort?) async throws {
+        guard let peer else { return }
+        if let why = await savePeerPort(peer, check: false) {
+            throw StopError("\(why); nothing changed.")
+        }
+        write("Saved port \(peer.port) for \(peer.machine): this machine's node calls it there.\n")
+    }
+}

@@ -1,5 +1,4 @@
 // `devsite doctor`: checks the devsite node first, prints how this machine is set up, then checks the outcomes devsite needs, whoever set them up. It writes nothing and runs no sudo, so it is safe to run any time; it exits 1 on any red check, so a script can use it as a gate.
-import DevsiteDaemons
 import DevsiteMachine
 import DevsiteNodeApi
 import DevsiteSteps
@@ -14,65 +13,10 @@ package func doctorCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).doctor()
 }
 
-/// The Setup section names each place devsite writes, written or not, so a user sees every place to look.
-private func pathOrMissing(_ path: String, _ missing: String) -> String {
-    exists(path) ? path : "\(path) (\(missing))"
-}
-
-private func pathOrNotWritten(_ path: String) -> String {
-    pathOrMissing(path, "not written")
-}
-
 extension Context {
     /// As root, `doctor` would check the wrong user: `security verify-cert` reads the trust settings of the user who runs it, and with no `storage` line the storage path comes from root's home. A script that runs `doctor` under sudo gets exit 1, not a gate on the wrong keychain.
     private func refuseRoot() -> Bool {
         refuseRoot("doctor", sudoNote: "it never needs sudo", rerun: "bunx devsite doctor")
-    }
-
-    private func printSetup(_ reading: MachineReading) {
-        func line(_ text: String) {
-            write("  \(text)\n")
-        }
-        func rootLines() {
-            let (dnsmasq, caddyFirewall) = (dnsmasqPaths, caddyFirewallPaths)
-            line("dnsmasq: \(describe(reading.dns))")
-            let rootFiles = [dnsmasqConf(env), dnsmasq.watcher, caddyFirewall.watcher]
-                + FirewallRecord.allCases.map { $0.path(env) }
-            line("devsite's root files: \(rootFiles.map(pathOrNotWritten).joined(separator: ", "))")
-            line("devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(dnsmasq.plist))")
-            line("devsite's Caddy firewall LaunchDaemon: \(pathOrNotWritten(caddyFirewall.plist))")
-        }
-        write("\n\(paint(.bold, "Setup"))\n")
-        line("devsite's files: \(supportDir)")
-        line("devsite's settings: \(settingsFile)")
-        line("devsite.app: \(pathOrMissing(appPath, "not installed"))")
-        line("devsite node log: \(nodeLog)")
-        if case .missing = reading.secret {
-            line("Tailscale secret: \(secretItem) (not stored)")
-        } else {
-            line("Tailscale secret: \(secretItem)")
-        }
-        guard case let .known(install, storage) = reading.caddy else {
-            if case let .unknown(why) = reading.caddy {
-                line("Caddy: an install devsite does not know (\(why))")
-            }
-            rootLines()
-            return
-        }
-        line("Caddy: \(describeKind(install))")
-        line("Caddy config: \(install.config.path ?? "none") (\(install.configSource))")
-        if case let .caddyfile(config) = install.config {
-            line("devsite's Caddy config: \(install.devsiteDir)")
-            let backups = ["\(config).pre-devsite", "\(config).bak"].map(pathOrNotWritten)
-            line("Caddyfile backups: \(backups.joined(separator: ", "))")
-        }
-        line("Caddy log: \(install.log ?? "unknown")")
-        let manager = install.manager
-            ?? (install.installed ? "none, Caddy does not run" : "none, Caddy is not installed")
-        line("Service manager: \(manager)")
-        line("Runs as: \(install.user == .root ? "root" : "you") (\(install.userSource))")
-        line("Caddy storage: \(storage.root ?? "not read by devsite") (\(storage.source))")
-        rootLines()
     }
 
     /// A name the node holds for a folder outside this repo belongs to another project: the two would take turns at one URL.
@@ -129,7 +73,10 @@ extension Context {
             printSection(section.heading, section.checks)
         }
         var checks = reading.checks
-        printSetup(reading)
+        write("\n\(paint(.bold, "Setup"))\n")
+        for line in describeThings(reading) {
+            write("  \(line)\n")
+        }
         for section in reading.sections {
             printSection(section.heading, section.checks)
         }

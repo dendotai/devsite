@@ -26,21 +26,27 @@ let package = Package(
         // The machine commands (ADR 0007): the setup, the checks `doctor` runs, `uninstall`, and `ca`.
         .target(
             name: "DevsiteSetup",
-            dependencies: ["DevsiteDaemons", "DevsiteMachine", "DevsiteNodeApi", "DevsiteSteps"],
-            // A link to the npm package's page, as DevsiteNode's offline.html: the "node not running" page Caddy answers.
-            resources: [.embedInCode("node-down.html")],
+            dependencies: ["DevsiteCaddy", "DevsiteDaemons", "DevsiteMachine", "DevsiteNodeApi", "DevsiteSteps"],
         ),
         // The facts of this Mac for the node and the setup: paths, settings, programs, Homebrew, the firewall, Tailscale, the Keychain.
         .target(name: "DevsiteMachine"),
         // What the node and its clients agree on: the answers, the ports, the headers, the name rule, the version comparison.
         .target(name: "DevsiteNodeApi"),
-        // What the machine commands share: a check, a step, the one sudo call, the questions, the diff, and how a command runs and prints.
+        // What the machine commands share: a check, a step, the one sudo call, the questions, the diff, the local HTTP calls, and how a command runs and prints.
         .target(name: "DevsiteSteps", dependencies: ["DevsiteMachine"]),
+        // Caddy: its install, config, process, and CA root, for the setup and for the node's repair after a Homebrew upgrade.
+        .target(
+            name: "DevsiteCaddy",
+            dependencies: ["DevsiteMachine", "DevsiteNodeApi", "DevsiteSteps"],
+            // A link to the npm package's page, as DevsiteNode's offline.html: the "node not running" page Caddy answers.
+            resources: [.embedInCode("node-down.html")],
+        ),
         // The two root LaunchDaemons, for the setup and for the node's repair after a Homebrew upgrade.
         .target(name: "DevsiteDaemons", dependencies: ["DevsiteMachine", "DevsiteSteps"]),
         .target(
             name: "DevsiteNode",
             dependencies: [
+                "DevsiteCaddy",
                 "DevsiteDaemons",
                 "DevsiteMachine",
                 "DevsiteNodeApi",
@@ -76,6 +82,7 @@ let package = Package(
             name: "DevsiteSetupTests",
             dependencies: [
                 "devsite",
+                "DevsiteCaddy",
                 "DevsiteDaemons",
                 "DevsiteMachine",
                 // For the sudo script of the root steps, which a test runs without sudo.

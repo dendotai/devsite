@@ -164,3 +164,17 @@ private func xmlEscaped(_ text: String) -> String {
     text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         .replacingOccurrences(of: ">", with: "&gt;")
 }
+
+package extension Context {
+    /// The lines `doctor` prints above the checks: the root files of both daemons and the records of the firewall entries devsite added.
+    func describeRootDaemons() -> [String] {
+        let (dnsmasq, caddyFirewall) = (dnsmasqPaths, caddyFirewallPaths)
+        let files = [dnsmasqConf(env), dnsmasq.watcher, caddyFirewall.watcher]
+            + FirewallRecord.allCases.map { $0.path(env) }
+        return [
+            "devsite's root files: \(files.map(pathOrNotWritten).joined(separator: ", "))",
+            "devsite's dnsmasq LaunchDaemon: \(pathOrNotWritten(dnsmasq.plist))",
+            "devsite's Caddy firewall LaunchDaemon: \(pathOrNotWritten(caddyFirewall.plist))",
+        ]
+    }
+}

@@ -1,4 +1,5 @@
 // `devsite uninstall` scenarios for devsite's objects in a JSON config and in a live config with no file, an admin API that does not answer, caddy.run manual, and the Caddy plan with no terminal. The built program runs over the scratch machine of Tests/DevsiteSetupTests/UninstallMachine.swift.
+@testable import DevsiteCaddy
 import DevsiteMachine
 @testable import DevsiteSetup
 import Foundation

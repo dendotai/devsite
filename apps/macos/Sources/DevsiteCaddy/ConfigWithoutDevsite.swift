@@ -1,4 +1,12 @@
-// devsite's part of the user's Caddy config, as `uninstall` removes it: the objects the setup tags `devsite.*` in a JSON config or a live one (CaddyJson.swift), and the lines the setup writes in a Caddyfile (CaddyFiles.swift), each matched as the setup writes it, so an object or a line of the user's own stays.
+// devsite's part of the user's Caddy config, as `uninstall` removes it: the objects the setup tags `devsite.*` in a JSON config or a live one (CaddyJson.swift), and the lines the setup writes in a Caddyfile (Caddyfile.swift), each matched as the setup writes it, so an object or a line of the user's own stays.
+
+/// The user's config file as it is and without devsite's part. details: the objects a JSON file loses, for the plan. firstBackup: Caddyfile.pre-devsite, when the setup saved one.
+struct ConfigWithoutDevsite {
+    let text: String
+    let next: String
+    let details: [String]
+    let firstBackup: String?
+}
 
 private func isDevsiteTag(_ tag: String) -> Bool {
     tag.hasPrefix("devsite.")

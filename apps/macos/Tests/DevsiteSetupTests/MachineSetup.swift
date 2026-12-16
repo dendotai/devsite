@@ -1,4 +1,5 @@
 // The parts of the scratch machine that only the setup's tests use: a node that devsite.app's register starts, the requests the node got, and the terminal a person answers the setup's prompt on.
+@testable import DevsiteCaddy
 @testable import DevsiteSetup
 import Foundation
 import Testing

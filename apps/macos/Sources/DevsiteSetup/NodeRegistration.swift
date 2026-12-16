@@ -23,6 +23,11 @@ extension Set<CheckId> {
 }
 
 extension Context {
+    /// The lines `doctor` prints above the checks.
+    func describeNode() -> [String] {
+        ["devsite.app: \(pathOrMissing(appPath, "not installed"))", "devsite node log: \(nodeLog)"]
+    }
+
     /// A project whose devsite is newer than the node may need what the node lacks.
     func nodeChecks(_ node: NodeAnswer) -> [Check] {
         let label = "the devsite node answers on \(nodeAddress)"

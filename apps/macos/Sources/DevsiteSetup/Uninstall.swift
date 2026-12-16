@@ -1,59 +1,10 @@
 // `devsite uninstall`: removes what the setup wrote on this machine (ADR 0007), then asks before it changes the Caddy config or a thing the user or other machines also use. `bunx devsite uninstall` runs it.
-import DevsiteDaemons
-import DevsiteMachine
+import DevsiteCaddy
 import DevsiteSteps
-import Foundation
 
 /// Prints to the process's stdout and stderr; 1 when it stopped, a change failed, or it could not read the Caddy config.
 package func uninstallCommand(env: [String: String], cwd: String) async -> Int32 {
     await Context(env: env, cwd: cwd).uninstall()
-}
-
-/// The steps that remove devsite's part of the Caddy config, and the diff of the config file they change. firstBackup: Caddyfile.pre-devsite, when the setup saved one.
-struct CaddyRemoval {
-    let steps: [Step]
-    let changes: [FileChange]
-    let firstBackup: String?
-}
-
-/// nothing: the Caddy config holds nothing of devsite's. unreadable: why uninstall cannot read it.
-enum CaddyRemovalPlan {
-    case nothing
-    case unreadable(String)
-    case plan(CaddyRemoval)
-}
-
-/// One question about a thing the user or other machines also use. The question carries no [Y/n]: the prompt adds it from defaultYes.
-struct SharedItem {
-    let heading: String
-    let details: [String]
-    let question: String
-    let defaultYes: Bool
-    let done: String
-    let kept: String
-    let run: () async throws -> Void
-}
-
-/// What uninstall asks about after devsite's own files, and what it only says. Read before devsite's own files go: the node answers for the other machines only while it runs, and the settings and the secret go with devsite's files. route: asked once the user says yes to the plan and before its steps run, because the steps delete the secret the route's deletion needs.
-struct SharedPlan {
-    var route: SharedItem?
-    var items: [SharedItem] = []
-    var notes: [String] = []
-    var showOauthClientLink = false
-}
-
-extension Context {
-    /// A failed sudo call leaves root files in place, so uninstall stops before it reports them removed.
-    func runOrStop(_ steps: [Step]) async throws {
-        guard try await runSteps(steps, afterRoot: {}) else {
-            throw StepFailure("\ndevsite uninstall stopped: the sudo call failed. Run `bunx devsite uninstall` again.")
-        }
-    }
-
-    /// A step's failure prints its own message; any other error prints as Swift describes it.
-    func writeFailure(_ error: Error) {
-        writeError("\((error as? StepFailure)?.message ?? String(describing: error))\n")
-    }
 }
 
 extension Context {
@@ -75,10 +26,10 @@ extension Context {
 
     private func runUninstall(_ temps: TempFiles) async throws -> Int32 {
         write("\(paint(.bold, "devsite uninstall"))\n")
-        let steps = ownSteps()
+        let steps = planRemoval()
         let caddy = await planCaddyRemoval(temps)
         let terminal = askTerminal(stdinPiped: false)
-        if steps.isEmpty, case .nothing = caddy {
+        if steps.isEmpty, caddy.isNothing {
             return await uninstallWithNothingLeft(temps, terminal)
         }
         guard let terminal else {
@@ -91,7 +42,7 @@ extension Context {
             guard let asked = try await removeOwnFiles(steps, shared, terminal) else { return 1 }
             routeOk = asked
         }
-        let caddyOk = try await removeCaddyPart(caddy, temps, terminal)
+        let caddyOk = try await removeCaddyConfig(caddy, temps, terminal)
         let asked = await askShared(shared, terminal)
         return asked && routeOk && caddyOk ? 0 : 1
     }
@@ -104,7 +55,7 @@ extension Context {
             return 0
         }
         let shared = await planShared(temps)
-        guard !shared.items.isEmpty || !shared.notes.isEmpty else {
+        guard !shared.items.isEmpty || shared.route?.note != nil else {
             write(nothing)
             return 0
         }
@@ -112,13 +63,11 @@ extension Context {
         return await askShared(shared, terminal) ? 0 : 1
     }
 
-    private func printPlanWithNoTerminal(_ steps: [Step], _ caddy: CaddyRemovalPlan, _ temps: TempFiles) throws {
+    private func printPlanWithNoTerminal(_ steps: [Step], _ caddy: CaddyRemoval, _ temps: TempFiles) throws {
         if !steps.isEmpty {
             printSteps("Plan", steps)
         }
-        if case let .plan(removal) = caddy {
-            try printCaddyRemoval(removal, temps)
-        }
+        try printCaddyRemoval(caddy, temps)
         writeError("""
         stdin is not a TTY — cannot ask for confirmation; nothing changed. \
         Run `bunx devsite uninstall` in a terminal.\n
@@ -133,67 +82,29 @@ extension Context {
             writeError("Stopped — nothing changed.\n")
             return nil
         }
-        let routeOk = if let route = shared.route {
-            await askItem(route, terminal)
+        let routeOk = if let item = shared.route?.item {
+            await askItem(item, terminal)
         } else {
             true
         }
-        try await runOrStop(steps)
+        try await runRemoval(steps)
         printNextSteps(steps)
         write("\n\(paint(.green, "devsite's own files are removed from this machine."))\n")
         return routeOk
     }
 
-    /// False when uninstall could not read the Caddy config.
-    private func removeCaddyPart(_ caddy: CaddyRemovalPlan, _ temps: TempFiles,
-                                 _ terminal: Int32) async throws -> Bool
-    {
-        switch caddy {
-        case .nothing:
-            return true
-        case let .unreadable(why):
-            writeError("\n\(why)\nuninstall leaves your Caddy config as it is.\n")
-            return false
-        case let .plan(removal):
-            try await removeCaddyConfig(removal, temps, terminal)
-            return true
+    /// True when every change the user said yes to ran.
+    private func askShared(_ plan: SharedPlan, _ terminal: Int32) async -> Bool {
+        var succeeded = true
+        if let note = plan.route?.note {
+            write("\n\(paint(.dim, note))\n")
         }
-    }
-
-    // MARK: - devsite's own files
-
-    /// What the setup wrote that is devsite's alone; one y removes all of it.
-    private func ownSteps() -> [Step] {
-        var steps = [removeNodeStep()].compactMap(\.self)
-        let homeDirs = [supportDir, (nodeLog as NSString).deletingLastPathComponent].filter(exists)
-        if !homeDirs.isEmpty {
-            steps.append(Step(
-                text: "remove devsite's files in your home folder: its state, settings and log",
-                details: homeDirs, fixes: [],
-                action: .run {
-                    for dir in homeDirs {
-                        try? FileManager.default.removeItem(atPath: dir)
-                    }
-                },
-            ))
+        for item in plan.items {
+            succeeded = await askItem(item, terminal) && succeeded
         }
-        steps += rootFileSteps()
-        steps += [removeSecretStep()].compactMap(\.self)
-        return sortSteps(steps)
-    }
-
-    /// devsite's root LaunchDaemons and files, then the firewall entries devsite added, removed in the one sudo call. The directory of the root files holds the records of those entries, so it goes last in the last step: a removal that fails ends that step's chain and keeps the records for the next run.
-    private func rootFileSteps() -> [Step] {
-        var removals = [removeCaddyFirewallWatcher(), removeDnsmasq(), removeFirewallEntries()].compactMap(\.self)
-        let dir = rootFilesDir(env)
-        if exists(dir) {
-            var last = removals.popLast() ?? RootRemoval(text: "remove devsite's root files", files: [], commands: [])
-            last.files.append(dir)
-            last.commands.append(RootCommand(["rm", "-rf", dir]))
-            removals.append(last)
+        if plan.route != nil {
+            printOauthClientNote()
         }
-        return removals.map { removal in
-            Step(text: removal.text, details: removal.files, fixes: [], action: .root(removal.commands))
-        }
+        return succeeded
     }
 }

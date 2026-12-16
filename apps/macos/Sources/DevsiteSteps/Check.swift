@@ -1,4 +1,5 @@
 // What a check is, and how `doctor` and the setup print a list of them. The module that reads a thing declares its checks' ids beside them.
+import DevsiteMachine
 
 package let initFix = "run `bunx devsite init`"
 
@@ -81,6 +82,28 @@ package struct Check {
         }
         return false
     }
+}
+
+/// Who prints the checks: where no setup step fixes a red check, the setup's fix line names no rerun of the setup.
+package enum ChecksPrinter {
+    case doctor
+    case setup
+}
+
+package extension [Check] {
+    /// The checks a setup step can change that are not green: each gets its step.
+    var needingStep: Set<CheckId> {
+        Set(filter { $0.hasStep && !$0.isGreen }.map(\.id))
+    }
+}
+
+/// `doctor` names each place devsite writes, written or not, so a user sees every place to look.
+package func pathOrMissing(_ path: String, _ missing: String) -> String {
+    exists(path) ? path : "\(path) (\(missing))"
+}
+
+package func pathOrNotWritten(_ path: String) -> String {
+    pathOrMissing(path, "not written")
 }
 
 package extension Context {
