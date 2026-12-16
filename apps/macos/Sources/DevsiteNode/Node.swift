@@ -187,6 +187,8 @@ package final class Node: Sendable {
         updater?.start()
     }
 
+    // Only the tests call it, which run several nodes in one process, and the analyzer reads no test.
+    // swiftlint:disable unused_declaration
     /// Ends the node and leaves the process: it tells the nodes that follow it that it is going, then closes its ports and its connections.
     func stop() async {
         refreshes.withLockedValue { $0?.cancel() }
@@ -198,6 +200,8 @@ package final class Node: Sendable {
             try? await loops.shutdownGracefully()
         }
     }
+
+    // swiftlint:enable unused_declaration
 
     /// Runs the main thread's run loop, where macOS posts sleep and wake, until SIGTERM or SIGINT: the node then tells the nodes that follow it that it is going, and the process ends.
     package func run() -> Never {

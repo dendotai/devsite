@@ -1,5 +1,4 @@
 // What the node takes from Tailscale: the tailnet, the owner of an IP, and the connections to and from the other machines. A test gives several nodes one tailnet in memory.
-import DevsiteForwarding
 import DevsiteMachine
 import DevsiteNodeApi
 import Foundation

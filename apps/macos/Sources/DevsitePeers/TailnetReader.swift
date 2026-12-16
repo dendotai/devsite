@@ -1,6 +1,5 @@
 // The node's part of the tailnet (#66): this machine's Tailscale IPs and user, the other machines, and the user and the IPs of a device that calls.
 import DevsiteMachine
-import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 
