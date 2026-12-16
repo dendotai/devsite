@@ -161,7 +161,7 @@ extension NodeCore {
             guard let port = jsonInt(sent?["port"]), isPort(port), let ip = peerIp(of: who.ips) else {
                 return errorReply(.badRequest, "the body needs a port (1-65535)")
             }
-            try? await loop.flatSubmit { self.keepPeerPort(ip, port) }.get()
+            try? await keepPeerPort(ip, port)
             return .json(.ok, "{}")
         }
         if head.method == .GET, path == "/heartbeats" {
@@ -177,20 +177,14 @@ extension NodeCore {
     private func peerProject(_ name: String, steps: SlowAnswerLog) async -> PeerProject? {
         guard isName(name) else { return nil }
         // A live project whose dev server does not answer is told as not live.
-        _ = try? await loop.flatSubmit {
-            steps.mark("wait for the loop")
-            return self.checkLive(name)
-        }.get()
+        _ = try? await projects.checkLive(name).get()
         steps.mark("dev server check")
-        return try? await loop.submit { () -> PeerProject? in
-            steps.mark("wait to read the project")
-            guard let here = self.state.projects[name] else { return nil }
-            return PeerProject(
-                folder: self.shownFolder(here.folder), live: here.live, project: here.project,
-                lastUsed: here.lastUsed,
-                startLine: here.startCommand.map { startLine(of: $0, shown: self.shownFolder) },
+        return projects[name].map { here in
+            PeerProject(
+                folder: shownDir(env, here.folder), live: here.live, project: here.project,
+                lastUsed: here.lastUsed, startLine: projects.startLine(of: here),
             )
-        }.get()
+        }
     }
 }
 

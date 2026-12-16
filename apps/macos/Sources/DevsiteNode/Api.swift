@@ -1,6 +1,7 @@
 // The API on the node's own address: `GET /status`, `GET /peers`, `POST /peer-ports`, `POST /route`, `PUT /projects/<name>`, `POST /projects/<name>/stop`, and Caddy's certificate ask.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteProjects
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -71,15 +72,12 @@ extension RequestHandler {
                 )
             }
             if head.method == .POST, parts.count == 3, parts[2] == "stop" {
-                let (core, port) = (core, jsonInt((json as? [String: Any])?["port"]))
-                return afterChange(context: context) {
-                    if let port {
-                        core.markNotLive(name, port: port, because: "its dev server stopped")
-                    }
-                    return core.loop.makeSucceededVoidFuture()
-                } answer: {
-                    self.respondJson(context: context, head: head, status: .ok, core.project(name)?.answer)
+                let port = jsonInt((json as? [String: Any])?["port"])
+                let stopped = port.map { core.projects.stop(name, port: $0).hop(to: context.eventLoop) }
+                (stopped ?? context.eventLoop.makeSucceededVoidFuture()).assumeIsolated().whenSuccess {
+                    self.respondJson(context: context, head: head, status: .ok, self.core.projects[name])
                 }
+                return
             }
         }
         respondError(context: context, head: head, status: .notFound, "no \(head.method.rawValue) \(path)")
@@ -90,7 +88,7 @@ extension RequestHandler {
         guard let asked = projectName(ofHost: domain) else {
             return respond(context: context, head: head, status: .forbidden, headers: [:], body: "")
         }
-        if core.project(asked) != nil {
+        if core.projects[asked] != nil {
             return respond(context: context, head: head, status: .ok, headers: [:], body: "")
         }
         let node = core
@@ -100,14 +98,6 @@ extension RequestHandler {
         promise.futureResult.assumeIsolated().whenSuccess { known in
             self.respond(context: context, head: head, status: known ? .ok : .forbidden, headers: [:], body: "")
         }
-    }
-
-    /// A change to the records runs on the node's loop, and the answer goes out on the connection's loop after it.
-    private func afterChange(
-        context: ChannelHandlerContext, _ change: @escaping @Sendable () -> EventLoopFuture<Void>,
-        answer: @escaping () -> Void,
-    ) {
-        core.loop.flatSubmit(change).hop(to: context.eventLoop).assumeIsolated().whenSuccess { answer() }
     }
 
     /// An answer that waits on async work: the work runs in a task, and the answer goes out on the connection's loop.
@@ -131,17 +121,14 @@ extension RequestHandler {
 
     private func status(context: ChannelHandlerContext, head: HTTPRequestHead) {
         let core = core
-        let checks = core.loop.flatSubmit {
-            EventLoopFuture.andAllComplete(core.state.projects.keys.map { core.checkLive($0) }, on: core.loop)
-        }
         let promise = context.eventLoop.makePromise(of: (RouteState, Bool?).self)
         promise.completeWithTask { await (core.mainMachine.current, core.answersOnTailnet()) }
-        checks.hop(to: context.eventLoop).and(promise.futureResult).assumeIsolated()
+        core.projects.checkAllLive().hop(to: context.eventLoop).and(promise.futureResult).assumeIsolated()
             .whenComplete { result in
                 let (route, answers) = (try? result.get().1) ?? (.unknown(why: "the route is not read yet"), nil)
                 let name = core.tailnet?.name ?? ""
                 let body = Status(
-                    version: devsiteVersion, pid: Int(getpid()), projects: core.projects.mapValues(\.answer),
+                    version: devsiteVersion, pid: Int(getpid()), projects: core.projects.all,
                     runtime: Bundle.main.executablePath ?? CommandLine.arguments[0],
                     answersOnTailnet: answers,
                     tailnetListeners: core.tailnetListeners(), route: route,
@@ -162,58 +149,43 @@ extension RequestHandler {
                 "the body needs a port (1-65535) and a folder",
             )
         }
-        let pid = jsonInt(fields["pid"]).flatMap { $0 > 0 ? $0 : nil }
-        let env = npmEnv(of: fields["env"])
+        let start = DevServerStart(
+            project: fields["project"] as? String ?? name, port: port, folder: folder,
+            devsiteVersion: fields["devsiteVersion"] as? String ?? "",
+            pid: jsonInt(fields["pid"]).flatMap { $0 > 0 ? $0 : nil },
+            npmEnv: (fields["env"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String },
+        )
         let core = core
-        let promise = context.eventLoop.makePromise(of: Registered.self)
+        let promise = context.eventLoop.makePromise(of: StartAnswer.self)
         promise.completeWithTask {
             if let elsewhere = await core.liveElsewhere(name) {
                 return .elsewhere(elsewhere)
             }
-            guard let pid else { return .found(nil) }
-            return await withCheckedContinuation { continuation in
-                DispatchQueue.global().async {
-                    continuation.resume(returning: .found(findStartCommand(pid: pid, env: env)))
-                }
-            }
+            let started = try await core.projects.start(name, start).get()
+            core.loggedOffline.withLockedValue { _ = $0.remove(name) }
+            return .started(started)
         }
-        // The state changes once the start command is found, so another request's change made during the wait is not lost.
-        promise.futureResult.assumeIsolated().whenSuccess { registered in
-            guard case let .found(startCommand) = registered else {
-                if case let .elsewhere(text) = registered {
-                    self.respondError(context: context, head: head, status: .conflict, text)
-                }
-                return
-            }
-            let projectVersion = fields["devsiteVersion"] as? String ?? ""
-            let project = StoredProject(
-                project: fields["project"] as? String ?? name, port: port, folder: folder, machine: core.machine,
-                live: true,
-                lastUsed: moment(Date()), devsiteVersion: projectVersion,
-                startCommand: startCommand, process: pid.flatMap { DevServerProcess(pid: $0) },
-            )
-            let first = NIOLockedValueBox<StoredProject?>(nil)
-            self.afterChange(context: context) {
-                let saved = core.register(name, project)
-                first.withLockedValue { $0 = core.state.earlier[name]?.last }
-                return saved
-            } answer: {
-                let headers = self.headers(forStartOf: projectVersion, first: first.withLockedValue { $0 })
-                let answer = core.project(name)?.answer
-                self.respondJson(context: context, head: head, status: .ok, answer, headers: headers)
+        promise.futureResult.assumeIsolated().whenSuccess { answer in
+            switch answer {
+            case let .elsewhere(text):
+                self.respondError(context: context, head: head, status: .conflict, text)
+            case let .started(started):
+                self.respondJson(
+                    context: context, head: head, status: .ok, started.project, headers: self.headers(for: started),
+                )
             }
         }
     }
 }
 
 extension RequestHandler {
-    /// What `bun dev` tells its user after a start. first: the dev server that gets the name back when this one ends.
-    private func headers(forStartOf projectVersion: String, first: StoredProject?) -> HTTPHeaders {
+    /// What `bun dev` tells its user after a start.
+    private func headers(for started: Started) -> HTTPHeaders {
         var headers = HTTPHeaders()
-        if core.startUpdateCheck(forProjectVersion: projectVersion) {
+        if core.startUpdateCheck(forProjectVersion: started.project.devsiteVersion) {
             headers.add(name: updateHeader, value: devsiteVersion)
         }
-        if let path = (first?.folder).map(core.shownFolder)?
+        if let path = (started.earlier?.folder).map({ shownDir(core.env, $0) })?
             .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
         {
             headers.add(name: alsoInHeader, value: path)
@@ -231,10 +203,10 @@ func splitUri(_ uri: String) -> (String, [String: String]) {
     return (components?.path ?? uri, query)
 }
 
-private enum Registered: Sendable {
+private enum StartAnswer: Sendable {
     /// The name is live on another machine: the start is refused with this text.
     case elsewhere(String)
-    case found(StartCommand?)
+    case started(Started)
 }
 
 /// A JSON value as JavaScript's String() writes it, for an error that names what the client sent: the answer stays word for word the one the TypeScript node gave, which the npm package's tests expect (#186).
@@ -299,7 +271,7 @@ extension NodeCore {
         }
         let check = (fields?["check"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue }
         if check != true {
-            try await loop.flatSubmit { self.keepPeerPort(peer.ip, port) }.get()
+            try await keepPeerPort(peer.ip, port)
         }
         return (.ok, [String: String]())
     }

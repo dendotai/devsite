@@ -1,6 +1,7 @@
 // A call from this node to another machine's node, and the ports it tries.
 import DevsiteForwarding
 import DevsiteNodeApi
+import DevsiteProjects
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -205,8 +206,16 @@ func peerAnswer(of error: Error) -> PeerAnswer {
     }
 }
 
-/// Peer IP → the port its node told this one. The loop's state.json keeps them; a call reads them from any thread.
+/// Peer IP → the port its node told this one. DevsiteProjects keeps them in state.json; a call reads them from any thread.
 typealias PeerPorts = NIOLockedValueBox<[String: Int]>
+
+extension Projects {
+    /// The state file takes the ports as they are when the change runs, so the last change wins.
+    @discardableResult
+    func savePeerPorts(_ ports: PeerPorts) -> EventLoopFuture<Void> {
+        savePorts { $0.peers = ports.withLockedValue { $0 } }
+    }
+}
 
 /// Calls to the other nodes: at the port the peer's node told, then at the peer port; after a refusal or another program's answer there, at the fallback ports, all at once.
 final class PeerCaller: Sendable {

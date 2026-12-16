@@ -1,6 +1,7 @@
 // The parts of the proxy tests: a node on a free port of 127.0.0.1 with a scratch home, a stand-in dev server that counts its connections, and a browser's connections to the node.
 @testable import DevsiteForwarding
 @testable import DevsiteNode
+import DevsiteProjects
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -9,8 +10,10 @@ import NIOPosix
 
 /// The node's own listener and request handling, with no tailnet: a name not live here gets the offline page. An idle connection to a dev server stays a minute, so a test the machine slows down never meets the idle limit by chance.
 final class TestNode {
-    /// One loop per core, as the node runs, so a browser connection and the node's records can sit on different loops.
+    /// One loop per core, as the node runs, so a browser connection and the projects' state can sit on different loops.
     private let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
+    /// The loop of the projects' state and of the count of each dev server's connections.
+    private let loop: EventLoop
     private let home: String
     let core: NodeCore
     private let channel: Channel
@@ -22,8 +25,9 @@ final class TestNode {
 
     init(idleMilliseconds: Int) throws {
         home = FileManager.default.temporaryDirectory.appending(path: "devsite-node-\(UUID().uuidString)").path
+        loop = group.next()
         core = NodeCore(
-            loop: group.next(),
+            loop: loop,
             env: ["DEVSITE_USER_HOME": home, "DEVSITE_DEV_SERVER_IDLE_MS": String(idleMilliseconds)],
         )
         channel = try listen(core: core, group: group, port: 0)
@@ -32,22 +36,22 @@ final class TestNode {
 
     /// A start of the project's dev server on the port, as the Vite plugin registers it.
     func register(_ name: String, port: Int) throws {
-        let today = ISO8601DateFormatter().string(from: Date()).prefix(10)
-        try core.loop.submit { [core] in
-            core.register(name, StoredProject(
-                project: name, port: port, folder: "/Users/me/\(name)", machine: core.machine, live: true,
-                lastUsed: String(today), devsiteVersion: "0.0.0", startCommand: nil, process: nil,
-            ))
-        }.wait()
+        _ = try core.projects.start(name, DevServerStart(
+            project: name, port: port, folder: "/Users/me/\(name)", devsiteVersion: "0.0.0", pid: nil, npmEnv: [:],
+        )).wait()
     }
 
     /// Requests that wait in the node for a connection to the dev server on the port.
     func waiting(port: Int) throws -> Int {
-        try core.loop.submit { [core] in core.forwarder.pool(port).waiting.count }.wait()
+        try loop.submit { [core] in core.forwarder.pool(port).waiting.count }.wait()
     }
 
-    func isLive(_ name: String) throws -> Bool {
-        try core.loop.submit { [core] in core.state.projects[name]?.live ?? false }.wait()
+    func isLive(_ name: String) -> Bool {
+        core.projects.livePort(name) != nil
+    }
+
+    func savedState() throws -> String {
+        try String(contentsOfFile: "\(home)/Library/Application Support/devsite/state.json", encoding: .utf8)
     }
 
     func stop() {

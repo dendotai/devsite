@@ -1,4 +1,4 @@
-// The dev servers behind each name (#276): which one the name opens, which earlier ones still run, and the end of each one's process. All on the node's loop.
+// The dev servers behind each name (#276): which one the name opens, which earlier ones still run, and the end of each one's process.
 import Darwin
 import DevsiteMachine
 import Dispatch
@@ -25,7 +25,7 @@ struct DevServerProcess: Codable, Hashable {
     }
 }
 
-extension NodeState {
+extension SavedState {
     /// The newest earlier dev server of the name gets it, else the name is not live.
     private mutating func giveBack(_ name: String) {
         if let earlier = earlier[name]?.popLast() {
@@ -38,23 +38,21 @@ extension NodeState {
         }
     }
 
-    /// Every dev server that `ended` names leaves the state, and its name goes back to the newest one left. The answer names each project that is no longer live.
-    mutating func end(where ended: (StoredProject) -> Bool) -> [String] {
+    /// Every dev server that `ended` names leaves the state, and its name goes back to the newest one left; with none left, the project is no longer live.
+    mutating func end(where ended: (StoredProject) -> Bool) {
         for (name, held) in earlier {
             let left = held.filter { !ended($0) }
             earlier[name] = left.isEmpty ? nil : left
         }
-        let gone = projects.filter { $0.value.live && ended($0.value) }.map(\.key).sorted()
-        for name in gone {
+        for (name, project) in projects where project.live && ended(project) {
             giveBack(name)
         }
-        return gone.filter { projects[$0]?.live != true }
     }
 
     /// A start of a project's dev server: it gets the name, and the one that held it waits behind it. The same process on a new port, as after a restart inside Vite, replaces its old port.
     mutating func start(_ name: String, _ project: StoredProject) {
         // A port the OS gave a dead dev server can go to the next one.
-        _ = end { $0.port == project.port }
+        end { $0.port == project.port }
         let process = project.process
         earlier[name]?.removeAll { process != nil && $0.process == process }
         if let held = projects[name], held.live, process == nil || held.process != process {
@@ -71,63 +69,47 @@ extension NodeState {
     }
 }
 
-extension NodeCore {
-    /// The answer completes once the start is on disk.
-    @discardableResult
-    func register(_ name: String, _ project: StoredProject) -> EventLoopFuture<Void> {
-        var next = state
-        next.start(name, project)
-        _ = removeUnused(&next)
-        state = next
-        loggedOffline.withLockedValue { _ = $0.remove(name) }
-        watchProcesses()
-        return save()
+/// The log lines for the names that moved to another dev server or are no longer live.
+func logChanges(from old: SavedState, to next: SavedState, because reason: String, env: [String: String]) {
+    for (name, project) in old.projects.sorted(by: { $0.key < $1.key }) where project.live {
+        guard let now = next.projects[name], now.port != project.port || !now.live else { continue }
+        logError(now.live
+            ? "\(name) goes back to the dev server in \(shownDir(env, now.folder)): \(reason)"
+            : "\(name) is not live: \(reason)")
     }
+}
 
-    /// A dev server of the name that stopped, or that a request or a check could not reach.
+extension Projects {
+    /// A dev server of the name that stopped, or that a request or a check could not reach. On the loop.
     func markNotLive(_ name: String, port: Int, because reason: String) {
-        var next = state
-        guard let held = next.projects[name], (held.live && held.port == port)
-            || next.earlier[name]?.contains(where: { $0.port == port }) == true
+        let current = state.value
+        guard let held = current.projects[name], (held.live && held.port == port)
+            || current.earlier[name]?.contains(where: { $0.port == port }) == true
         else { return }
         // A port belongs to one dev server, so the port alone names it.
-        _ = next.end { $0.port == port }
-        change(to: next, because: reason)
+        end(because: reason) { $0.port == port }
     }
 
-    /// Ends each dev server whose process ended while the node did not run.
-    func endStoppedProcesses() {
-        var next = state
-        _ = next.end { $0.process?.runs == false }
-        change(to: next, because: "its dev server ended")
-        watchProcesses()
+    private func end(because reason: String, where ended: (StoredProject) -> Bool) {
+        let old = state.value
+        var next = old
+        next.end(where: ended)
+        guard next != old else { return }
+        logChanges(from: old, to: next, because: reason, env: env)
+        keep(next)
     }
 
-    private func change(to next: NodeState, because reason: String) {
-        let old = state
-        for (name, project) in old.projects.sorted(by: { $0.key < $1.key }) where project.live {
-            guard let now = next.projects[name], now.port != project.port || !now.live else { continue }
-            logError(now.live
-                ? "\(name) goes back to the dev server in \(shownFolder(now.folder)): \(reason)"
-                : "\(name) is not live: \(reason)")
-        }
-        guard next.projects != old.projects || next.earlier != old.earlier else { return }
-        state = next
-        save()
-        watchProcesses()
-    }
-
-    /// Hears the end of each dev server's process, and no longer of one that left the state.
-    private func watchProcesses() {
-        let wanted = state.processes
-        for (process, watch) in processWatches where !wanted.contains(process) {
+    /// Hears the end of each dev server's process, and no longer of one that left the state. On the loop.
+    func watchProcesses() {
+        let wanted = state.value.processes
+        for (process, watch) in processWatches.value where !wanted.contains(process) {
             watch.cancel()
-            processWatches[process] = nil
+            processWatches.value[process] = nil
         }
-        for process in wanted where processWatches[process] == nil {
+        for process in wanted where processWatches.value[process] == nil {
             let ended: @Sendable () -> Void = { [weak self] in
                 guard let self else { return }
-                loop.execute { self.processEnded(process) }
+                loop.execute { self.end(because: "its dev server ended") { $0.process == process } }
             }
             let watch = DispatchSource.makeProcessSource(
                 identifier: pid_t(process.pid), eventMask: .exit, queue: .global(),
@@ -135,14 +117,8 @@ extension NodeCore {
             // Read once the watch is in place, so a process that ended just before it is not missed.
             watch.setRegistrationHandler { if !process.runs { ended() } }
             watch.setEventHandler(handler: ended)
-            processWatches[process] = watch
+            processWatches.value[process] = watch
             watch.activate()
         }
-    }
-
-    private func processEnded(_ process: DevServerProcess) {
-        var next = state
-        _ = next.end { $0.process == process }
-        change(to: next, because: "its dev server ended")
     }
 }

@@ -66,14 +66,25 @@ private struct Lenient<Value: Decodable>: Decodable {
     }
 }
 
-/// earlier: the dev servers of a name that still run behind a newer one, oldest first. fallbackPort: the port the OS last gave this node's listener for other machines, which it asks for again first. peerPorts: the port each other machine's node told, by that machine's Tailscale IP.
-struct NodeState: Codable {
+/// The ports the state file keeps for the calls between machines. fallback: the port the OS last gave this node's listener for other machines, which it asks for again first. peers: the port each other machine's node told, by that machine's Tailscale IP.
+package struct SavedPorts: Equatable, Sendable {
+    package var fallback: Int?
+    package var peers: [String: Int]
+}
+
+/// The whole file. earlier: the dev servers of a name that still run behind a newer one, oldest first.
+struct SavedState: Codable, Equatable {
     var projects: [String: StoredProject] = [:]
     var earlier: [String: [StoredProject]] = [:]
     var fallbackPort: Int?
     var peerPorts: [String: Int] = [:]
 
     init() {}
+
+    var ports: SavedPorts {
+        get { SavedPorts(fallback: fallbackPort, peers: peerPorts) }
+        set { (fallbackPort, peerPorts) = (newValue.fallback, newValue.peers) }
+    }
 
     /// Each part is optional, as in a file an earlier node wrote; a port that is not a port is dropped.
     init(from decoder: Decoder) throws {
@@ -93,19 +104,19 @@ func stateFile(_ env: [String: String]) -> String {
     "\(supportDir(env))/state.json"
 }
 
-func readState(_ file: String) -> NodeState {
+func readState(_ file: String) -> SavedState {
     do {
-        return try JSONDecoder().decode(NodeState.self, from: Data(contentsOf: URL(fileURLWithPath: file)))
+        return try JSONDecoder().decode(SavedState.self, from: Data(contentsOf: URL(fileURLWithPath: file)))
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-        return NodeState()
+        return SavedState()
     } catch {
         logError("\(file) is unreadable (\(error.localizedDescription)); starting empty")
-        return NodeState()
+        return SavedState()
     }
 }
 
 /// Write-then-rename: a reader, or a kill mid-write, never sees a truncated file.
-func writeState(_ file: String, _ state: NodeState) throws {
+func writeState(_ file: String, _ state: SavedState) throws {
     let url = URL(fileURLWithPath: file)
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     let encoder = JSONEncoder()
@@ -122,12 +133,12 @@ func moment(_ date: Date) -> String {
     date.ISO8601Format()
 }
 
-let unusedDays = 90
+private let unusedDays = 90
 
-/// An unused project leaves the state, so its name leaves the offline page and Caddy's certificate ask; its next start writes the entry again. lastUsed changes only at a start, so a live project stays whatever its date.
-func removeUnused(_ state: inout NodeState) -> Bool {
-    let cutoff = moment(Date().addingTimeInterval(-Double(unusedDays) * 86400))
-    let before = state.projects.count
-    state.projects = state.projects.filter { $0.value.live || $0.value.lastUsed > cutoff }
-    return state.projects.count != before
+extension SavedState {
+    /// An unused project leaves the state, so its name leaves the offline page and Caddy's certificate ask; its next start writes the entry again. lastUsed changes only at a start, so a live project stays whatever its date.
+    mutating func removeUnused() {
+        let cutoff = moment(Date().addingTimeInterval(-Double(unusedDays) * 86400))
+        projects = projects.filter { $0.value.live || $0.value.lastUsed > cutoff }
+    }
 }

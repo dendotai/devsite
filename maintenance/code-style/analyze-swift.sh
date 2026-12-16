@@ -19,7 +19,8 @@ case $# in
         # `clean`, because a build with nothing to recompile logs no compiler calls, and `unused_declaration` needs every file.
         swift package --package-path apps/macos --scratch-path "$out/build" clean
         if ! swift build --package-path apps/macos --scratch-path "$out/build" -v >"$log" 2>&1; then
-            grep -E '^/.*: error: ' "$log" | sort -u >&2 || tail -n 40 "$log" >&2
+            # The compiler colours the word `error` in the log too.
+            grep -E $'^/.*: (\e\\[[0-9;]*m)*error: ' "$log" | sort -u >&2 || tail -n 40 "$log" >&2
             exit 1
         fi
         ;;

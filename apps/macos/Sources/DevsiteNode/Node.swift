@@ -2,6 +2,7 @@
 import DevsiteForwarding
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsiteProjects
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -11,37 +12,16 @@ import NIOPosix
 /// A registration is a few hundred bytes; the cap keeps a stray client from filling the node's memory.
 let maxBody = 64 * 1024
 
-/// Everything the node knows. The browser connections run on one loop per core (#273); `state` changes and is read in full on `loop` alone, which carries no connection (#278), so it needs no lock, and a connection on another loop reads its projects from `projects`. What the async work of the tailnet also reads sits in a lock.
+/// The parts of the node. The browser connections run on one loop per core (#273). What the async work of the tailnet also reads sits in a lock.
 final class NodeCore: @unchecked Sendable {
-    let loop: EventLoop
     let env: [String: String]
-    let file: String
-    let machine: String
-    /// Each change is one assignment, so the other loops never read a change half made.
-    var state: NodeState {
-        didSet { publish() }
-    }
-
-    /// A copy of `state.projects` for the connections on the other loops.
-    private let publishedProjects = NIOLockedValueBox<[String: StoredProject]>([:])
-    /// The watch on each dev server's process. On the loop.
-    var processWatches: [DevServerProcess: any DispatchSourceProcess] = [:]
-    private let writes = DispatchQueue(label: "devsite.state")
+    let projects: Projects
     private let boundPortBox = NIOLockedValueBox(0)
 
     /// The port the loopback listener binds; it differs from the port asked for only when that is 0.
     var boundPort: Int {
         get { boundPortBox.withLockedValue { $0 } }
         set { boundPortBox.withLockedValue { $0 = newValue } }
-    }
-
-    /// The projects as `loop` last left them, from any thread.
-    var projects: [String: StoredProject] {
-        publishedProjects.withLockedValue { $0 }
-    }
-
-    func project(_ name: String) -> StoredProject? {
-        publishedProjects.withLockedValue { $0[name] }
     }
 
     let tailnetBox = NIOLockedValueBox<Tailnet?>(nil)
@@ -71,68 +51,26 @@ final class NodeCore: @unchecked Sendable {
         return true
     }
 
+    /// loop: the loop of the projects' state and of the count of each dev server's connections, which carries no browser connection (#278).
     init(loop: EventLoop, env: [String: String]) {
-        self.loop = loop
         self.env = env
-        file = stateFile(env)
-        state = readState(file)
-        let ports = PeerPorts(state.peerPorts)
-        peerPorts = ports
-        let saveLater = NIOLockedValueBox<(@Sendable () -> Void)?>(nil)
-        caller = PeerCaller(ports: ports) { saveLater.withLockedValue { $0 }?() }
+        forwarder = Forwarder(loop: loop, env: env)
+        projects = Projects(loop: loop, env: env, forwarder: forwarder)
+        peerPorts = PeerPorts(projects.savedPorts.peers)
+        caller = PeerCaller(ports: peerPorts) { [projects, peerPorts] in
+            projects.savePeerPorts(peerPorts)
+        }
         let lastRead = tailnetBox
         mainMachine = MainMachine(env: env, tailnet: { lastRead.withLockedValue { $0 } }, caller: caller)
-        forwarder = Forwarder(loop: loop, env: env)
-        var name = [CChar](repeating: 0, count: 256)
-        gethostname(&name, name.count)
-        let host = name.withUnsafeBufferPointer { $0.baseAddress.flatMap(String.init(validatingCString:)) } ?? ""
-        machine = host.hasSuffix(".local") ? String(host.dropLast(".local".count)) : host
-        if removeUnused(&state) {
-            save()
-        }
-        publish()
-        saveLater.withLockedValue { save in
-            save = { [weak self] in
-                guard let self else { return }
-                loop.execute { self.save() }
-            }
-        }
-    }
-
-    /// On the loop. The disk write runs on a queue of its own, one after another, so the file ends with the last change. The answer completes once this change is on disk.
-    @discardableResult
-    func save() -> EventLoopFuture<Void> {
-        state.peerPorts = peerPorts.withLockedValue { $0 }
-        let written = loop.makePromise(of: Void.self)
-        let current = state
-        writes.async { [file] in
-            do { try writeState(file, current) } catch { logError("cannot write \(file): \(error)") }
-            written.succeed()
-        }
-        return written.futureResult
-    }
-
-    /// Completes once every change made so far is on disk.
-    func saved() async {
-        try? await loop.submit {}.get()
-        await withCheckedContinuation { done in writes.async { done.resume() } }
-    }
-
-    var home: String {
-        userHome(env)
-    }
-
-    func shownFolder(_ folder: String) -> String {
-        folder == home || folder.hasPrefix("\(home)/") ? "~" + folder.dropFirst(home.count) : folder
     }
 
     /// The newest run of a name, from this machine's state or another machine's node.
     func lastRun(_ name: String, others: [PeerRecord]) -> LastRun? {
-        var newest = project(name).map { here in
+        var newest = projects[name].map { here in
             LastRun(
                 project: here.project, folder: here.folder, machine: here.machine, live: here.live,
                 lastUsed: here.lastUsed,
-                startLine: here.startCommand.map { startLine(of: $0, shown: shownFolder) },
+                startLine: projects.startLine(of: here),
             )
         }
         for record in others {
@@ -165,13 +103,6 @@ final class NodeCore: @unchecked Sendable {
             headers: headers,
         )
         return (head, renderOfflinePage(host: host, run: run, noList: noList))
-    }
-
-    /// Publishes the projects to the other loops, their ports to the forwarder first, so no request reads a project whose port the forwarder does not take yet.
-    private func publish() {
-        let current = state.projects
-        forwarder.setLivePorts(Set(current.values.filter(\.live).map(\.port)))
-        publishedProjects.withLockedValue { $0 = current }
     }
 }
 
@@ -221,7 +152,7 @@ package final class RunningNode: Sendable {
         let done = DispatchSemaphore(value: 0)
         Task {
             async let told: Void = stopped.mainMachine.close()
-            async let saved: Void = stopped.saved()
+            async let saved: Void = stopped.projects.saved()
             _ = await (told, saved)
             done.signal()
         }
@@ -285,16 +216,15 @@ package func startNode(
     env: [String: String],
     updater: (any NodeUpdater)?,
 ) throws -> RunningNode {
-    // A page's burst parses and writes on every core; the node's records have a loop with no connection on it.
+    // A page's burst parses and writes on every core; the projects' state has a loop with no connection on it.
     let group = MultiThreadedEventLoopGroup(numberOfThreads: System.coreCount)
-    let core = NodeCore(loop: recordsGroup.next(), env: env)
+    let core = NodeCore(loop: projectsGroup.next(), env: env)
     if let updater {
         core.checkForUpdate = { Task { @MainActor in updater.checkNow() } }
     }
     // Read before the first request: with no list of the other machines, a name live on one of them would get the offline page.
     let net = blocking { await readTailnet(env: env) }
-    try core.loop.submit { core.endStoppedProcesses() }.wait()
-    blocking { await core.saved() }
+    blocking { await core.projects.saved() }
     core.tailnetBox.withLockedValue { $0 = net }
     let channel: Channel
     do {
@@ -322,8 +252,8 @@ package func startNode(
     return node
 }
 
-/// The loop of the node's records, for as long as the process runs.
-private let recordsGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+/// The loop of the projects' state, for as long as the process runs.
+private let projectsGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
 
 /// The signal sources live as long as the process.
 private let signalSources = NIOLockedValueBox<[DispatchSourceSignal]>([])

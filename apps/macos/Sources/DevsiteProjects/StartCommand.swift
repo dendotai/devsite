@@ -3,20 +3,6 @@ import DevsiteMachine
 import DevsiteNodeApi
 import Foundation
 
-let npmEnvKeys = ["INIT_CWD", "npm_package_json", "npm_package_name", "npm_lifecycle_event"]
-
-/// The npm values the dev server's process sends; only it can read them.
-func npmEnv(of sent: Any?) -> [String: String] {
-    guard let fields = sent as? [String: Any] else { return [:] }
-    var env: [String: String] = [:]
-    for key in npmEnvKeys {
-        if let value = fields[key] as? String {
-            env[key] = value
-        }
-    }
-    return env
-}
-
 /// program: the executable, from ps's comm column, as a path can hold a space; rest: the arguments after it, with a leading space.
 private struct Proc {
     let pid: Int
@@ -169,7 +155,7 @@ private func cwd(of pid: Int) -> String? {
     return out?.split(separator: "\n").first { $0.hasPrefix("n") }.map { String($0.dropFirst()) }
 }
 
-/// Runs ps and lsof, so it blocks: the caller runs it off the event loop.
+/// Runs ps and lsof, so it blocks: the caller runs it off the event loop. env: the npm values of the process.
 func findStartCommand(pid: Int, env: [String: String]) -> StartCommand? {
     guard let table = run("/bin/ps", ["-ww", "-A", "-o", "pid=,ppid=,tpgid=,tty=,args="]),
           let comms = run("/bin/ps", ["-ww", "-A", "-o", "pid=,comm="]),

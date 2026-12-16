@@ -10,6 +10,12 @@ package func userHome(_ env: [String: String]) -> String {
     env.devsite.userHome ?? FileManager.default.homeDirectoryForCurrentUser.path
 }
 
+/// A directory as a page or a log line names it: `~` for the home.
+package func shownDir(_ env: [String: String], _ dir: String) -> String {
+    let home = userHome(env)
+    return dir == home || dir.hasPrefix("\(home)/") ? "~" + dir.dropFirst(home.count) : dir
+}
+
 /// devsite's directory in the user's Application Support: the node's state, the settings, and the update's marker.
 package func supportDir(_ env: [String: String]) -> String {
     "\(userHome(env))/Library/Application Support/devsite"

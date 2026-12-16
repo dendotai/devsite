@@ -164,39 +164,6 @@ export async function startDevServer(name = "web", onPort = 0) {
   };
 }
 
-// A dev server in a process of its own, as `bun dev` runs one: crash() ends it with no stop request.
-export async function startDevServerProcess(
-  name: string,
-): Promise<{ port: number; pid: number; crash: () => Promise<void> }> {
-  const child = spawn(
-    process.execPath,
-    [
-      "-e",
-      `const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("${name}") }); console.log("port " + s.port);`,
-    ],
-    { stdio: ["ignore", "pipe", "inherit"] },
-  );
-  children.push(child);
-  const port = await new Promise<number>((resolve, reject) => {
-    let out = "";
-    child.stdout?.on("data", (d) => {
-      out += d;
-      const m = out.match(/port (\d+)\n/);
-      if (m) resolve(Number(m[1]));
-    });
-    child.once("exit", (code) => reject(new Error(`the dev server exited ${code}: ${out}`)));
-  });
-  const ended = new Promise<void>((r) => child.once("exit", () => r()));
-  return {
-    port,
-    pid: child.pid ?? 0,
-    crash: () => {
-      child.kill("SIGKILL");
-      return ended;
-    },
-  };
-}
-
 // A request to the node as Caddy sends it: the visited host in the Host header. agent: Caddy's pool of kept connections, for a burst larger than the node's listen queue.
 export function viaNode(
   node: TestNode,

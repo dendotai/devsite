@@ -3,20 +3,36 @@ import DevsiteForwarding
 import NIOCore
 import NIOPosix
 
-extension NodeCore {
-    /// A request the dev server did not answer: the project stays live while its port takes a new connection, as one failed connect in a burst says nothing of the dev server (#240). The answer is whether it stays live. From any thread.
+package extension Projects {
+    /// A request the dev server did not answer: the project stays live while its port takes a new connection, as one failed connect in a burst says nothing of the dev server (#240). The answer is whether it stays live.
     func stillListens(_ name: String, port: Int) -> EventLoopFuture<Bool> {
         loop.flatSubmit { [self] in
-            guard let project = state.projects[name], project.live, project.port == port else {
+            let project = state.value.projects[name]
+            guard let project, project.live, project.port == port else {
                 // Stopped since the request started: not live. Started again on another port: still live there.
-                return loop.makeSucceededFuture(state.projects[name]?.live ?? false)
+                return loop.makeSucceededFuture(project?.live ?? false)
             }
             return markNotLiveIfGone(name, port: port).map { !$0 }
         }
     }
 
+    /// Checks the dev server of each live project, so the projects read next are live only when it answers.
+    func checkAllLive() -> EventLoopFuture<Void> {
+        loop.flatSubmit { [self] in
+            .andAllComplete(state.value.projects.keys.map { checkLive($0) }, on: loop)
+        }
+    }
+
+    /// As `checkAllLive`, for one project.
+    func checkLive(_ name: String) -> EventLoopFuture<Void> {
+        loop.flatSubmit { [self] in
+            guard let project = state.value.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
+            return markNotLiveIfGone(name, port: project.port).map { _ in }
+        }
+    }
+
     /// Whether the dev server on the port is gone: a connect with a short limit that is refused, as nothing holds the port. A full listen queue resets the connect, and a slow one times out: the dev server is busy, not gone (#267).
-    func isGone(_ port: Int) -> EventLoopFuture<Bool> {
+    private func isGone(_ port: Int) -> EventLoopFuture<Bool> {
         ClientBootstrap(group: loop)
             .connectTimeout(.milliseconds(300))
             .connect(host: "127.0.0.1", port: port)
@@ -26,17 +42,11 @@ extension NodeCore {
 
     /// The answer is whether the dev server on the port was gone.
     private func markNotLiveIfGone(_ name: String, port: Int) -> EventLoopFuture<Bool> {
-        isGone(port).assumeIsolated().map { gone in
+        isGone(port).map { gone in
             if gone {
                 self.markNotLive(name, port: port, because: "nothing listens on port \(port)")
             }
             return gone
-        }.nonisolated()
-    }
-
-    /// A live project whose dev server is gone is no longer live.
-    func checkLive(_ name: String) -> EventLoopFuture<Void> {
-        guard let project = state.projects[name], project.live else { return loop.makeSucceededVoidFuture() }
-        return markNotLiveIfGone(name, port: project.port).map { _ in }
+        }
     }
 }

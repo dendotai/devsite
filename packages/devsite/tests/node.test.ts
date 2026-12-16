@@ -22,7 +22,6 @@ import {
   openRequest,
   register,
   startDevServer,
-  startDevServerProcess,
   startedByAgent,
   startFailingDevServer,
   startTestNode,
@@ -105,16 +104,6 @@ test("the offline page shows the command that last started the dev server, in it
   });
 });
 
-test("a start whose command the node cannot find drops the earlier start's command @devsite-node", async () => {
-  const node = await startTestNode();
-  const dev = await startDevServer();
-  const { pid } = await startedByAgent();
-  await register(node, "web", { port: dev.port, pid });
-  await register(node, "web", { port: dev.port });
-  await dev.close();
-  expect((await viaNode(node, "web.localhost")).body).not.toContain("started with");
-});
-
 test("a dev server that died with no stop: the next request shows the offline page, and the project is no longer live @devsite-node", async () => {
   const node = await startTestNode();
   const dev = await startDevServer();
@@ -160,119 +149,8 @@ test("status asks each live project's dev server, so a dead one reads as not liv
   expect((await status(node)).projects.web?.live).toBe(false);
 });
 
-test("a stop for an old port leaves the project live on its new port @devsite-node", async () => {
-  const node = await startTestNode();
-  const dev = await startDevServer();
-  await register(node, "web", { port: dev.port });
-  await fetch(`${node.url}/projects/web/stop`, {
-    method: "POST",
-    body: JSON.stringify({ port: 1 }),
-  });
-  expect((await status(node)).projects.web?.live).toBe(true);
-});
-
-test("a port the OS gives a second project ends the first one's claim to it @devsite-node", async () => {
-  const node = await startTestNode();
-  const dev = await startDevServer();
-  await register(node, "web", { port: dev.port });
-  await register(node, "api", { port: dev.port });
-  expect((await status(node)).projects.web?.live).toBe(false);
-  expect((await viaNode(node, "web.internal")).status).toBe(503);
-});
-
 const stop = (node: { url: string }, name: string, port: number) =>
   fetch(`${node.url}/projects/${name}/stop`, { method: "POST", body: JSON.stringify({ port }) });
-
-test("a dev server that crashed: its name never opens another program that took its port @devsite-node", async () => {
-  const node = await startTestNode();
-  const dev = await startDevServerProcess("web");
-  await register(node, "web", { port: dev.port, pid: dev.pid });
-  expect((await viaNode(node, "web.localhost")).body).toBe("web");
-  await dev.crash();
-  await startDevServer("other", dev.port);
-  await until(() => node.log().includes("web is not live"), 5000);
-  const page = await viaNode(node, "web.localhost");
-  expect(page.status).toBe(503);
-  expect(page.body).not.toContain("other");
-});
-
-test("a dev server that ended while the node was stopped: its name never opens another program that took its port @devsite-node", async () => {
-  const node = await startTestNode();
-  const dev = await startDevServerProcess("web");
-  await register(node, "web", { port: dev.port, pid: dev.pid });
-  await node.stop();
-  await dev.crash();
-  await startDevServer("other", dev.port);
-  const again = await startTestNode(node.home);
-  expect((await viaNode(again, "web.localhost")).status).toBe(503);
-});
-
-test("a saved pid that macOS gave to another process does not keep a dev server live @devsite-node", async () => {
-  const node = await startTestNode();
-  const dev = await startDevServerProcess("web");
-  await register(node, "web", { port: dev.port, pid: dev.pid });
-  await node.stop();
-  await dev.crash();
-  const other = await startDevServerProcess("other");
-  const file = join(node.home, "Library", "Application Support", "devsite", "state.json");
-  const saved = JSON.parse(readFileSync(file, "utf8"));
-  saved.projects.web.port = other.port;
-  saved.projects.web.process.pid = other.pid;
-  writeFileSync(file, JSON.stringify(saved));
-  const again = await startTestNode(node.home);
-  expect((await viaNode(again, "web.localhost")).status).toBe(503);
-});
-
-test("a second dev server of one name that crashes gives the name back to the first @devsite-node", async () => {
-  const node = await startTestNode();
-  const first = await startDevServerProcess("first");
-  const second = await startDevServerProcess("second");
-  await register(node, "web", { port: first.port, pid: first.pid });
-  await register(node, "web", { port: second.port, pid: second.pid });
-  expect((await viaNode(node, "web.localhost")).body).toBe("second");
-  await second.crash();
-  await until(async () => (await status(node)).projects.web?.port === first.port, 5000);
-  expect((await viaNode(node, "web.localhost")).body).toBe("first");
-});
-
-test("a second dev server of one name that stops gives the name back to the first, after a restart of the node too @devsite-node", async () => {
-  const node = await startTestNode();
-  const first = await startDevServer("first");
-  const second = await startDevServer("second");
-  await register(node, "web", { port: first.port });
-  await register(node, "web", { port: second.port });
-  await node.stop();
-  const again = await startTestNode(node.home);
-  await stop(again, "web", second.port);
-  expect((await viaNode(again, "web.localhost")).body).toStartWith("first ");
-});
-
-test("one process with two names, or on a new port, keeps each name on its newest port @devsite-node", async () => {
-  const node = await startTestNode();
-  const old = await startDevServer("old");
-  const web = await startDevServer("web");
-  const api = await startDevServer("api");
-  await register(node, "web", { port: old.port, pid: process.pid });
-  await register(node, "web", { port: web.port, pid: process.pid });
-  await register(node, "api", { port: api.port, pid: process.pid });
-  expect((await viaNode(node, "web.localhost")).body).toStartWith("web ");
-  expect((await viaNode(node, "api.localhost")).body).toStartWith("api ");
-  // The old port went with the restart, so the name does not go back to it.
-  await stop(node, "web", web.port);
-  expect((await viaNode(node, "web.localhost")).status).toBe(503);
-});
-
-test("a first dev server that stops leaves the name with the second, and never gets it back @devsite-node", async () => {
-  const node = await startTestNode();
-  const first = await startDevServer("first");
-  const second = await startDevServer("second");
-  await register(node, "web", { port: first.port });
-  await register(node, "web", { port: second.port });
-  await stop(node, "web", first.port);
-  expect((await viaNode(node, "web.localhost")).body).toStartWith("second ");
-  await stop(node, "web", second.port);
-  expect((await viaNode(node, "web.localhost")).status).toBe(503);
-});
 
 test("a name no project used on this machine: the offline page says so, with 404 @devsite-node", async () => {
   const node = await startTestNode();
@@ -338,67 +216,6 @@ test("a node that stops right after many changes leaves the last of each in its 
   const live = Object.keys(projects).filter((name) => projects[name].live);
   expect(live).toEqual(["last"]);
   expect(Object.keys(projects)).toHaveLength(41);
-});
-
-const daysAgo = (days: number) =>
-  new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
-
-// A state.json as an earlier node left it, in a new scratch home.
-function homeWithState(
-  projects: Record<string, { live: boolean; lastUsed: string; port?: number }>,
-) {
-  const home = mkdtempSync(join(tmpdir(), "devsite-home-"));
-  const dir = join(home, "Library", "Application Support", "devsite");
-  mkdirSync(dir, { recursive: true });
-  const full = Object.fromEntries(
-    Object.entries(projects).map(([name, p], i) => [
-      name,
-      {
-        project: name,
-        port: p.port ?? 1 + i,
-        folder: `/Users/me/Projects/${name}`,
-        machine: "machine-1",
-        devsiteVersion: "",
-        ...p,
-      },
-    ]),
-  );
-  writeFileSync(join(dir, "state.json"), JSON.stringify({ projects: full }));
-  return { home, file: join(dir, "state.json") };
-}
-
-const savedNames = (file: string) =>
-  Object.keys(JSON.parse(readFileSync(file, "utf8")).projects).sort();
-
-test("at start, the node removes each project unused for 90 days, and keeps a live one and a newer one @devsite-node", async () => {
-  const { home, file } = homeWithState({
-    old: { live: false, lastUsed: daysAgo(90) },
-    recent: { live: false, lastUsed: daysAgo(89) },
-    "long-running": { live: true, lastUsed: daysAgo(200) },
-  });
-  const node = await startTestNode(home);
-  expect(savedNames(file)).toEqual(["long-running", "recent"]);
-  const page = await viaNode(node, "old.localhost");
-  expect(page.status).toBe(404);
-  expect(page.body).toContain(
-    'No project named <em class="host">old</em> has run on this machine.',
-  );
-  expect((await fetch(`${node.url}/tls-allowed?domain=old.internal`)).status).toBe(403);
-});
-
-test("a project start removes a project that became unused while the node ran @devsite-node", async () => {
-  const gone = await startDevServer("gone");
-  const { home, file } = homeWithState({
-    "long-running": { live: true, lastUsed: daysAgo(200), port: gone.port },
-  });
-  await gone.close();
-  const node = await startTestNode(home);
-  // The first request finds the dead dev server, so the project is no longer live.
-  expect((await viaNode(node, "long-running.localhost")).status).toBe(503);
-  expect(savedNames(file)).toEqual(["long-running"]);
-  const dev = await startDevServer();
-  await register(node, "web", { port: dev.port });
-  expect(savedNames(file)).toEqual(["web"]);
 });
 
 test("status names the node's devsite version @devsite-node", async () => {
@@ -537,20 +354,6 @@ test("an upgrade request for a host that is no project gets a 503 and no API ans
   const node = await startTestNode();
   const got = await upgrade(node, `127.0.0.1:${node.port}`, "ping");
   expect(got).toStartWith("HTTP/1.1 503");
-});
-
-test("a project entry the node cannot read leaves the other projects in place @devsite-node", async () => {
-  const dev = await startDevServer();
-  const { home, file } = homeWithState({
-    web: { live: true, lastUsed: daysAgo(1), port: dev.port },
-  });
-  const saved = JSON.parse(readFileSync(file, "utf8"));
-  saved.projects.broken = { live: false };
-  writeFileSync(file, JSON.stringify(saved));
-  const node = await startTestNode(home);
-  expect((await viaNode(node, "web.internal")).body).toStartWith("web ");
-  await register(node, "api", { port: dev.port + 1 });
-  expect(JSON.parse(readFileSync(file, "utf8")).projects.web).toBeDefined();
 });
 
 test("two requests sent at once on one connection get their answers in order @devsite-node", async () => {

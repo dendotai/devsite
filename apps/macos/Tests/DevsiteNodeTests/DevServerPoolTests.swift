@@ -118,7 +118,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     let dropped = try await browser.get(host: "web.localhost")
     #expect(dropped.status == 502)
     #expect(dropped.body.contains("web.localhost"))
-    #expect(try node.isLive("web"))
+    #expect(node.isLive("web"))
     #expect(try await browser.get(host: "web.localhost").status == 200)
 }
 
@@ -132,7 +132,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     let answer = try await browser.get(host: "web.localhost")
     #expect(answer.status == 503)
     #expect(answer.body.contains("<html"))
-    #expect(try !node.isLive("web"))
+    #expect(!node.isLive("web"))
 }
 
 @Test func `a dev server too busy to take a connection gets a 502, and the project stays live`() async throws {
@@ -144,7 +144,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     defer { browser.close() }
     let answer = try await browser.get(host: "web.localhost")
     #expect(answer.status == 502)
-    #expect(try node.isLive("web"))
+    #expect(node.isLive("web"))
 }
 
 @Test func `a dev server that never answers a connect gets a 502, and the project stays live`() async throws {
@@ -156,7 +156,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     defer { browser.close() }
     let answer = try await browser.get(host: "web.localhost")
     #expect(answer.status == 502)
-    #expect(try node.isLive("web"))
+    #expect(node.isLive("web"))
 }
 
 @Test func `a GET the dev server drops on a reused connection is sent again once; a POST is not`() async throws {
@@ -171,7 +171,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     #expect(try await browser.get(host: "web.localhost").status == 200)
     #expect(try await browser.request(.POST, host: "web.localhost").status == 502)
     #expect(vite.counts.withLockedValue(\.methods) == ["GET", "GET", "GET", "POST"])
-    #expect(try node.isLive("web"))
+    #expect(node.isLive("web"))
 }
 
 @Test func `an idle connection to the dev server closes at the idle limit`() async throws {
@@ -252,7 +252,7 @@ private func burst(_ count: Int, to nodePort: Int, host: String, connections: In
     #expect(try await waited.value == 502)
     before.release()
     #expect(try await busy.value.allSatisfy { $0 == 200 })
-    #expect(try node.isLive("web"))
+    #expect(node.isLive("web"))
     #expect(try await waiting.get(host: "web.localhost").status == 200)
     #expect(after.counts.withLockedValue(\.methods) == ["GET"])
 }
