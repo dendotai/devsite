@@ -1,4 +1,5 @@
 // How the node finds the Tailscale CLI and reads the other machines from it.
+import DevsiteNodeApi
 import DevsitePeers
 import Foundation
 import Testing
@@ -35,7 +36,10 @@ import Testing
              "b":{"HostName":"shared","UserID":2,"OS":"macOS","TailscaleIPs":["100.64.0.3"],"Online":true},
              "c":{"HostName":"mine","UserID":1,"OS":"macOS","TailscaleIPs":["127.0.0.1"],"Online":true}}}
     """, to: program)
-    let node = try TestNode(peerPort: ClosedPort().port, env: ["DEVSITE_TAILSCALE": program])
+    // It answers as a node does, so the node asks no fallback port, where another test's dev server may listen.
+    let mine = try DevServer { _ in .status(.badRequest, [protocolHeader: "2"]) }
+    defer { mine.stop() }
+    let node = try TestNode(peerPort: mine.port, env: ["DEVSITE_TAILSCALE": program])
     defer { node.stop() }
     #expect(try await node.peers().map(\.machine) == ["mine"])
 }
