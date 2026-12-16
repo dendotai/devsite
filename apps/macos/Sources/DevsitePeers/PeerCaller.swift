@@ -1,4 +1,5 @@
 // The calls from this node to the other machines' nodes, and the port each one listens on.
+import DevsiteMachine
 import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
@@ -20,14 +21,20 @@ package final class PeerCaller: Sendable {
     /// The port every node listens on for the others.
     let peerPort: Int
     private let saved: any SavedPeerPorts
-    private let connections = PeerConnections()
+    private let tailscale: any Tailscale
+    private let connections: PeerConnections
     /// Peer IP → the fallback port its node answered on.
     private let found = NIOLockedValueBox<[String: Int]>([:])
 
-    package init(loops: any EventLoopGroup, peerPort: Int, saved: any SavedPeerPorts) {
+    package init(
+        loops: any EventLoopGroup, peerPort: Int, saved: any SavedPeerPorts, tailscale: any Tailscale,
+        clock: any NodeClock,
+    ) {
         self.loops = loops
         self.peerPort = peerPort
         self.saved = saved
+        self.tailscale = tailscale
+        connections = PeerConnections(tailscale: tailscale, clock: clock)
     }
 
     /// Another one for each call, so a slow machine's calls never hold up the others'.
@@ -84,6 +91,13 @@ package final class PeerCaller: Sendable {
         saved.peerPorts[peer.ip] ?? found.withLockedValue { $0[peer.ip] } ?? peerPort
     }
 
+    /// Opens a connection to the peer's node, at the port `portOf` gives.
+    package func connect(
+        to peer: Peer, within seconds: Double, setUp: @escaping ChannelSetUp,
+    ) -> EventLoopFuture<any Channel> {
+        tailscale.connect(to: peer.ip, port: portOf(peer), within: seconds, on: loop, setUp: setUp)
+    }
+
     /// A port another machine's node listens on, by that machine's IP; that machine's peer port deletes the saved one. Returns once it is on disk.
     package func keepPort(_ port: Int, of ip: String) async throws {
         let kept: Int? = port == peerPort ? nil : port
@@ -100,12 +114,10 @@ package enum Silence {
 
 package extension PeerCaller {
     /// A call to a peer's node, with the ping and the connection that tell why it gave no answer, at once, so a machine that sleeps costs one wait.
-    func reach(
-        _ peer: Peer, _ path: String, pinging tailnet: TailnetReader,
-    ) async -> (answer: PeerAnswer, silence: Silence?) {
+    func reach(_ peer: Peer, _ path: String) async -> (answer: PeerAnswer, silence: Silence?) {
         async let answer = ask(peer, path)
-        async let opened = connects(on: loop, ip: peer.ip, port: portOf(peer), seconds: peerSeconds)
-        async let pong = tailnet.pongs(peer.ip)
+        async let opened = takesConnection(peer)
+        async let pong = tailscale.pongs(peer.ip)
         let (got, open, isUp) = await (answer, opened, pong)
         switch got {
         case .timeout:
@@ -118,17 +130,24 @@ package extension PeerCaller {
     }
 
     /// What each machine's node answers now, for `GET /peers`, in the order of the machines.
-    func states(of peers: [Peer], pinging tailnet: TailnetReader) async -> [PeerState] {
+    func states(of peers: [Peer]) async -> [PeerState] {
         await withTaskGroup(of: (Int, PeerState).self) { group in
             for (index, peer) in peers.enumerated() {
-                group.addTask { await (index, self.state(of: peer, pinging: tailnet)) }
+                group.addTask { await (index, self.state(of: peer)) }
             }
             return await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }.map(\.1)
         }
     }
 
-    private func state(of peer: Peer, pinging tailnet: TailnetReader) async -> PeerState {
-        let (answer, silence) = await reach(peer, "/hello", pinging: tailnet)
+    /// A hung node's machine still accepts the connection, while a Tailscale access rule drops it.
+    private func takesConnection(_ peer: Peer) async -> Bool {
+        let channel = try? await connect(to: peer, within: peerSeconds) { $0.eventLoop.makeSucceededVoidFuture() }.get()
+        try? await channel?.close()
+        return channel != nil
+    }
+
+    private func state(of peer: Peer) async -> PeerState {
+        let (answer, silence) = await reach(peer, "/hello")
         // An HTTP answer comes from another program, never from a firewall, which closes the connection.
         let program = if case .notANode(http: true) = answer {
             true

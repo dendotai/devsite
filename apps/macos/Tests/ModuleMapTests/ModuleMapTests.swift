@@ -32,7 +32,6 @@ private struct Target: Decodable {
 
 private struct Row {
     let module: String
-    let planned: Bool
     let mayImport: Set<String>
 }
 
@@ -62,15 +61,14 @@ private func readMap() throws -> [Row] {
             cell.matches(of: /`([^`]+)`/).map { String($0.1) }
         }
         return Row(
-            module: names(cells[0]).first ?? "", planned: cells[0].contains("(planned)"),
-            mayImport: Set(names(cells.last ?? "")),
+            module: names(cells[0]).first ?? "", mayImport: Set(names(cells.last ?? "")),
         )
     }
 }
 
-@Test func `each target is in the module map, and a planned module has no target yet`() throws {
+@Test func `the module map lists each target and nothing else`() throws {
     let map = try readMap()
-    #expect(try Set(readTargets().map(\.name)) == Set(map.filter { !$0.planned }.map(\.module)))
+    #expect(try Set(readTargets().map(\.name)) == Set(map.map(\.module)))
 }
 
 @Test func `a target depends only on the modules the map lists for it`() throws {

@@ -18,11 +18,11 @@ import {
   startedByAgent,
   startFailingDevServer,
   type TestNode,
+  until,
   upgrade,
   useNodes,
   viaNode,
 } from "./node-helpers";
-import { until } from "./takeover-helpers";
 import { freePort, OTHER_MACHINE, THIS_MACHINE, twoMachines } from "./two-machines";
 
 useNodes();

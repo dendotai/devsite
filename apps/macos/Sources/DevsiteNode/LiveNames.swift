@@ -1,4 +1,5 @@
 // Where a name is live (#294): here, on another machine, or nowhere, and why. Every request, tunnel, start, and certificate ask takes the answer from here.
+import DevsiteMachine
 import DevsiteNodeApi
 import DevsitePeers
 import DevsiteProjects
@@ -35,12 +36,14 @@ final class LiveNames: Sendable {
     let projects: Projects
     let tailnet: TailnetReader
     private let caller: PeerCaller
+    private let clock: any NodeClock
     private let state = NIOLockedValueBox(State())
 
-    init(projects: Projects, tailnet: TailnetReader, caller: PeerCaller) {
+    init(projects: Projects, tailnet: TailnetReader, caller: PeerCaller, clock: any NodeClock) {
         self.projects = projects
         self.tailnet = tailnet
         self.caller = caller
+        self.clock = clock
     }
 
     /// Where a request for the name goes. Complete at once when the node knows it. The peer list is the last refresh's, as this runs for each request of a page; the requests of a page's burst share one question, as hundreds of calls at once fail (#267).
@@ -52,7 +55,7 @@ final class LiveNames: Sendable {
         if relayed {
             return loop.makeSucceededFuture(.nowhere(records: [], why: []))
         }
-        if let kept = state.withLockedValue({ $0.kept[name] }), kept.until > Date() {
+        if let kept = state.withLockedValue({ $0.kept[name] }), kept.until > clock.now {
             return loop.makeSucceededFuture(.elsewhere(kept.peer))
         }
         let question = state.withLockedValue { state in
@@ -73,7 +76,7 @@ final class LiveNames: Sendable {
         // The answer is kept before the question ends, so no request comes between to ask again.
         state.withLockedValue { state in
             if let live = found.live {
-                state.kept[name] = (live.peer, Date().addingTimeInterval(livePeerSeconds))
+                state.kept[name] = (live.peer, clock.now.addingTimeInterval(livePeerSeconds))
                 state.loggedOffline.remove(name)
             }
             state.asking[name] = nil
@@ -83,7 +86,7 @@ final class LiveNames: Sendable {
 
     /// An answer came from the dev server on that machine. A page that loads for longer than livePeerSeconds then asks no question in the middle of its burst, when that machine's node can be too busy to answer in time (#269).
     func keepLive(_ name: String, on peer: Peer) {
-        state.withLockedValue { $0.kept[name] = (peer, Date().addingTimeInterval(livePeerSeconds)) }
+        state.withLockedValue { $0.kept[name] = (peer, clock.now.addingTimeInterval(livePeerSeconds)) }
     }
 
     /// The machine where the name was live gave no answer: the next request asks again.

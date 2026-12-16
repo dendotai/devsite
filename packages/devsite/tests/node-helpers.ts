@@ -22,17 +22,14 @@ export function nodeCommand(port: string): [string, string[]] {
   return [SWIFT_NODE, node];
 }
 
-// pause: SIGSTOP, as a machine that hangs or loses its network: its sockets stay open and it sends nothing. resume: SIGCONT, as that machine coming back.
 export type TestNode = {
   url: string;
   port: number;
   home: string;
   pid: number;
   stop: () => Promise<void>;
-  pause: () => void;
   // Ends the node with no word to the other nodes, as a crash does.
   kill: () => void;
-  resume: () => void;
   // What the node wrote to stderr so far: the lines `node.log` gets.
   log: () => string;
   // The directory of the stand-in tailscale's answers and its whois-calls.
@@ -70,14 +67,12 @@ function stopChild(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
     child.once("exit", () => resolve());
-    // A paused node handles SIGTERM only once it runs again.
-    child.kill("SIGCONT");
     child.kill("SIGTERM");
   });
 }
 
-// The answers the fake tailscale (tests/bin/tailscale) gives this node: `status --json`, `whois --json <ip>` per IP, and a pong to `ping` for each IP in pongs.
-export type FakeTailnet = { status: object; whois?: Record<string, object>; pongs?: string[] };
+// The answers the fake tailscale (tests/bin/tailscale) gives this node: `status --json`, and `whois --json <ip>` per IP.
+export type FakeTailnet = { status: object; whois?: Record<string, object> };
 
 export type TestNodeOptions = {
   tailnet?: FakeTailnet;
@@ -95,7 +90,6 @@ export async function startTestNode(
     for (const [ip, who] of Object.entries(tailnet.whois ?? {})) {
       writeFileSync(join(answers, `whois-${ip}.json`), JSON.stringify(who));
     }
-    for (const ip of tailnet.pongs ?? []) writeFileSync(join(answers, `pong-${ip}`), "");
   }
   const [program, args] = nodeCommand("0");
   const child = spawn(program, args, {
@@ -129,9 +123,7 @@ export async function startTestNode(
     home,
     pid: child.pid ?? 0,
     stop: () => stopChild(child),
-    pause: () => child.kill("SIGSTOP"),
     kill: () => child.kill("SIGKILL"),
-    resume: () => child.kill("SIGCONT"),
     log: () => log,
     fakeTailscale: answers,
   };
@@ -162,6 +154,15 @@ export async function startDevServer(name = "web", onPort = 0) {
         server.close(() => r());
       }),
   };
+}
+
+export async function until(check: () => boolean | Promise<boolean>, ms: number): Promise<number> {
+  const start = Date.now();
+  while (!(await check())) {
+    if (Date.now() - start > ms) throw new Error(`not within ${ms} ms`);
+    await Bun.sleep(20);
+  }
+  return Date.now() - start;
 }
 
 // A request to the node as Caddy sends it: the visited host in the Host header. agent: Caddy's pool of kept connections, for a burst larger than the node's listen queue.

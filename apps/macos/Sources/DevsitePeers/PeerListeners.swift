@@ -5,7 +5,6 @@ import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
-import NIOPosix
 
 /// A listener for the other nodes on one Tailscale IP, and the connections it took, which a stop closes too.
 private final class PeerListener: Sendable {
@@ -46,47 +45,72 @@ package final class PeerListeners: Sendable {
         var failed: [String: String] = [:]
         /// Whether another machine may hold a port other than the peer port for this node: true at the start, as an earlier run may have told one.
         var away = true
+        /// The node stops, and listens no more.
+        var stopped = false
     }
 
     private let env: [String: String]
     private let loops: any EventLoopGroup
     private let caller: PeerCaller
+    private let tailscale: any Tailscale
     private let saved: any SavedPeerPorts
     private let answers: @Sendable () -> any ChannelHandler
     private let state = NIOLockedValueBox(State())
 
     /// answers: the handler of one connection, which reads the calls and writes the node's answers.
     package init(
-        env: [String: String], loops: any EventLoopGroup, caller: PeerCaller, saved: any SavedPeerPorts,
-        answers: @escaping @Sendable () -> any ChannelHandler,
+        env: [String: String], loops: any EventLoopGroup, caller: PeerCaller, tailscale: any Tailscale,
+        saved: any SavedPeerPorts, answers: @escaping @Sendable () -> any ChannelHandler,
     ) {
         self.env = env
         self.loops = loops
         self.caller = caller
+        self.tailscale = tailscale
         self.saved = saved
         self.answers = answers
     }
 
     private func bind(_ ip: String, _ port: Int) async throws -> PeerListener {
-        let address = try SocketAddress(ipAddress: ip, port: port)
         let children = NIOLockedValueBox<[ObjectIdentifier: Channel]>([:])
-        let channel = try await ServerBootstrap(group: loops)
-            .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
-            .childChannelInitializer { [answers] channel in
-                children.withLockedValue { $0[ObjectIdentifier(channel)] = channel }
-                channel.closeFuture.whenComplete { _ in
-                    children.withLockedValue { $0[ObjectIdentifier(channel)] = nil }
-                }
-                return channel.eventLoop.makeCompletedFuture {
-                    let ops = channel.pipeline.syncOperations
-                    try ops.addHandler(HTTPResponseEncoder())
-                    try ops.addHandler(ByteToMessageHandler(HTTPRequestDecoder()))
-                    try ops.addHandler(HTTPServerProtocolErrorHandler())
-                    try ops.addHandler(answers())
-                }
+        let bound = try await tailscale.listen(on: ip, port: port, loops: loops) { [answers] channel in
+            children.withLockedValue { $0[ObjectIdentifier(channel)] = channel }
+            channel.closeFuture.whenComplete { _ in
+                children.withLockedValue { $0[ObjectIdentifier(channel)] = nil }
             }
-            .bind(to: address).get()
-        return PeerListener(channel: channel, port: channel.localAddress?.port ?? port, children: children)
+            return channel.eventLoop.makeCompletedFuture {
+                let ops = channel.pipeline.syncOperations
+                try ops.addHandler(HTTPResponseEncoder())
+                try ops.addHandler(ByteToMessageHandler(HTTPRequestDecoder()))
+                try ops.addHandler(HTTPServerProtocolErrorHandler())
+                try ops.addHandler(answers())
+            }
+        }
+        return PeerListener(channel: bound.channel, port: bound.port, children: children)
+    }
+
+    /// Keeps the new listener, or stops it when the node stopped during the bind.
+    private func hold(_ listener: PeerListener, on ip: String) {
+        let stopped = state.withLockedValue { state in
+            if !state.stopped {
+                state.held[ip] = listener
+            }
+            return state.stopped
+        }
+        if stopped {
+            listener.stop()
+        }
+    }
+
+    /// Closes every listener and the connections it took.
+    package func stop() {
+        let held = state.withLockedValue { state in
+            state.stopped = true
+            defer { state.held = [:] }
+            return state.held
+        }
+        for listener in held.values {
+            listener.stop()
+        }
     }
 
     /// Listens on each Tailscale IP of this machine, at the peer port, or at a fallback port while another program holds it; Tailscale can start after the node or give it a new IP. One call at a time.
@@ -110,10 +134,8 @@ package final class PeerListeners: Sendable {
                 let listener = try await bind(ip, peerPort)
                 // The fallback port takes no new call; the heartbeat connections on it stay, so the nodes that follow this one miss no heartbeat.
                 held?.channel.close(promise: nil)
-                state.withLockedValue { state in
-                    state.held[ip] = listener
-                    state.failed[ip] = nil
-                }
+                hold(listener, on: ip)
+                state.withLockedValue { $0.failed[ip] = nil }
                 continue
             } catch {
                 let first = state.withLockedValue { $0.failed.updateValue(errorCode(error), forKey: ip) == nil }
@@ -131,7 +153,7 @@ package final class PeerListeners: Sendable {
         let fromOs = saved.fallbackPort.map { [$0, 0] } ?? [0]
         for port in Array(fallbackPorts(caller.peerPort)) + fromOs {
             guard let listener = try? await bind(ip, port) else { continue }
-            state.withLockedValue { $0.held[ip] = listener }
+            hold(listener, on: ip)
             let bound = listener.port
             if fromOs.contains(port) {
                 try? await saved.saveFallbackPort(bound)

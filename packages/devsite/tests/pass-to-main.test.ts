@@ -8,8 +8,8 @@ import { type AddressInfo, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
+import { startDnsServer } from "./dns-server";
 import { writeCaddyFiles } from "./node-helpers";
-import { serving } from "./serving";
 import { freePort } from "./two-machines";
 
 // Each test starts up to two Caddys.
@@ -151,7 +151,7 @@ function send(
 // The old main machine, whose node is stopped, and the main machine.
 async function twoCaddys() {
   const [old, main] = [await freePort(), await freePort()];
-  const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
+  const dns = await startDnsServer("127.0.0.1");
   await startCaddy(old, { node: deadPort, main, dns });
   const mainCaddy = await startCaddy(main, { node: nodePort, main, dns });
   return { old, main, mainCaddy };
@@ -190,7 +190,7 @@ test("the main machine's Caddy refuses the connection: the page @caddy", async (
 
 test("Tailscale's DNS names this machine itself, or gives no answer: the page @caddy", async () => {
   const self = await freePort();
-  const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
+  const dns = await startDnsServer("127.0.0.1");
   await startCaddy(self, { node: deadPort, main: self, dns });
   expect(await send(self)).toMatchObject({ status: 502, body: PAGE });
   const noDns = await freePort();
@@ -238,7 +238,7 @@ test("a main machine that accepts the connection and then says nothing: the page
   const silent = createTcpServer();
   await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
   const old = await freePort();
-  const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
+  const dns = await startDnsServer("127.0.0.1");
   await startCaddy(old, { node: deadPort, main: (silent.address() as AddressInfo).port, dns });
   const start = Date.now();
   expect(await send(old)).toMatchObject({ status: 502, body: PAGE });
@@ -249,7 +249,7 @@ test("a main machine that accepts the connection and then says nothing: the page
 
 test("a node that dies while it answers: the request is not sent a second time @caddy", async () => {
   const [old, main] = [await freePort(), await freePort()];
-  const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
+  const dns = await startDnsServer("127.0.0.1");
   const dying = createServer((req) => req.socket.destroy());
   await new Promise<void>((r) => dying.listen(0, "127.0.0.1", r));
   await startCaddy(old, { node: (dying.address() as AddressInfo).port, main, dns });
@@ -273,7 +273,7 @@ test("an answer that takes 12 s comes through, as with no pass @caddy", async ()
 
 // Every machine serves from one CA root (#104), so the old main machine's Caddy checks the main machine's certificate against that root; the system's trust store holds it on a real machine.
 test("the main machine's certificate from the shared CA root passes the check; one from another root gets the page @caddy", async () => {
-  const dns = (await serving("127.0.0.1")).DEVSITE_DNSMASQ_AT;
+  const dns = await startDnsServer("127.0.0.1");
   const shared = mkdtempSync(join(tmpdir(), "devsite-pass-"));
   const main = await freePort();
   await startCaddy(main, { node: nodePort, main, dns }, { dir: shared });
@@ -305,7 +305,7 @@ test("a DNS server that never replies: the page after 10 s for each nameserver o
     );
   const expected = nameservers * option("attempts", 2) * option("timeout", 5) * 1000;
   const old = await freePort();
-  const dns = (await serving("127.0.0.1", { dns: null })).DEVSITE_DNSMASQ_AT;
+  const dns = await startDnsServer(null);
   await startCaddy(old, { node: deadPort, main: await freePort(), dns });
   const start = Date.now();
   expect(await send(old)).toMatchObject({ status: 502, body: PAGE });

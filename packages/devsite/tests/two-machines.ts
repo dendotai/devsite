@@ -140,16 +140,14 @@ export const refused = (port: number, ip: string) =>
     socket.once("error", () => resolve(true));
   });
 
-// This machine's node and the other machine's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other machine's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this machine's node's home, for a state file the test wrote. peerPort: a port the test set up first. up: each node's `tailscale ping` of the other gets a pong, as between two machines that are up. beforeThere: what the test waits for before the other machine's node starts, for a machine that starts later.
+// This machine's node and the other machine's node, each of user ME, each seeing the other as a peer. On loopback a call comes from the address it goes to, so each node's whois answer is keyed by its own address. otherSeesCaller: the user the other machine's whois names for every caller. hereEnv, thereEnv: what each node's process gets on top. hereHome: this machine's node's home, for a state file the test wrote. peerPort: a port the test set up first.
 export async function twoMachines(
   opts: {
     otherSeesCaller?: number;
     hereEnv?: Record<string, string>;
     thereEnv?: Record<string, string>;
     peerPort?: number;
-    up?: boolean;
     hereHome?: string;
-    beforeThere?: () => Promise<unknown>;
   } = {},
 ) {
   const peerPort = opts.peerPort ?? (await freePort());
@@ -159,17 +157,14 @@ export async function twoMachines(
     tailnet: {
       status: statusJson(THIS_MACHINE, [OTHER_MACHINE]),
       whois: { [THIS_MACHINE.ip]: whois(ME, OTHER_MACHINE) },
-      pongs: opts.up ? [OTHER_MACHINE.ip] : [],
     },
   });
-  await opts.beforeThere?.();
   const there = await startTestNode(undefined, {
     peerPort,
     env: opts.thereEnv,
     tailnet: {
       status: statusJson(OTHER_MACHINE, [THIS_MACHINE]),
       whois: { [OTHER_MACHINE.ip]: whois(opts.otherSeesCaller ?? ME, THIS_MACHINE) },
-      pongs: opts.up ? [THIS_MACHINE.ip] : [],
     },
   });
   return { here, there, peerPort };

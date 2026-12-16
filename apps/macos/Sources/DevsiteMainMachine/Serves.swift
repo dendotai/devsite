@@ -1,9 +1,9 @@
 // Whether this machine can serve `.internal` names (#110): a machine whose node answers but whose dnsmasq or Caddy does not would take every name down by taking the route.
 import Darwin
 import DevsiteMachine
-import DevsitePeers
 import Dispatch
 import NIOCore
+import NIOPosix
 
 private let dnsSeconds = 0.5
 private let caddySeconds = 0.5
@@ -88,10 +88,15 @@ private func records(in reply: [UInt8], type: UInt8) -> [[UInt8]] {
 
 private func caddyAccepts(_ ip: String, on loop: EventLoop, env: [String: String]) async -> Bool {
     let (host, port) = env.devsite.caddyAt ?? (ip, 443)
-    return await connects(on: loop, ip: host, port: port, seconds: caddySeconds)
+    guard let address = try? SocketAddress(ipAddress: host, port: port) else { return false }
+    let channel = try? await ClientBootstrap(group: loop)
+        .connectTimeout(.milliseconds(Int64(caddySeconds * 1000)))
+        .connect(to: address).get()
+    try? await channel?.close()
+    return channel != nil
 }
 
-func servesNames(_ ip: String, on loop: EventLoop, env: [String: String]) async -> Bool {
+func serves(_ ip: String, on loop: EventLoop, env: [String: String]) async -> Bool {
     async let caddy = caddyAccepts(ip, on: loop, env: env)
     let dns = await withCheckedContinuation { continuation in
         DispatchQueue.global().async { continuation.resume(returning: dnsmasqAnswers(ip, env: env)) }

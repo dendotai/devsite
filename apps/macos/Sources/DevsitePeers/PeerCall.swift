@@ -1,11 +1,14 @@
 // One call from this node to another machine's node, and what its answer, or its failure, says.
 import DevsiteForwarding
+import DevsiteMachine
 import DevsiteNodeApi
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
-import NIOPosix
+
+/// A machine that is asleep or off drops the packets, so a call waits this long for no answer. During a page's burst on the other machine, over a tailnet path through a Tailscale relay server, the slowest answer took 1.56 s, and a lost SYN adds 1 s (#271).
+let peerSeconds = 2.5
 
 /// denied: a node on this protocol refused the call (its whois named another user). refused: the machine is reachable and nothing listens on the port (no devsite, or its node stopped). timeout: no reply (the machine sleeps, is off, or its firewall drops the call). notANode: another program on the port: an HTTP answer with no protocol header (http), one that is no HTTP, or a connection it closes.
 package enum PeerAnswer: Sendable {
@@ -94,53 +97,57 @@ private let idlePerAddress = 4
 
 /// The calls to the other nodes, and the connections they left open.
 final class PeerConnections: Sendable {
+    private let tailscale: any Tailscale
+    private let clock: any NodeClock
     private let idle = NIOLockedValueBox<[String: [IdleCall]]>([:])
+
+    init(tailscale: any Tailscale, clock: any NodeClock) {
+        self.tailscale = tailscale
+        self.clock = clock
+    }
 
     /// One HTTP request to another node, with a limit on the whole call, on a connection an earlier call left open, or on a new one. A kept connection the other node closed meanwhile fails at once, and the call goes again on a new connection.
     private func httpCall(
-        on loop: EventLoop, to address: SocketAddress, head: HTTPRequestHead, body: Data?, seconds: Double,
+        on loop: EventLoop, to ip: String, port: Int, head: HTTPRequestHead, body: Data?,
     ) async -> Result<(HTTPResponseHead, ByteBuffer), Error> {
-        let key = "\(address)"
+        let key = addressOf(ip, port)
         while let call = idle.withLockedValue({ $0[key]?.popLast() }) {
             guard call.channel.isActive else { continue }
-            let result = await send(head, body: body, on: call, address: address, seconds: seconds)
+            let result = await send(head, body: body, on: call, address: key)
             if case let .failure(error) = result, error as? CallError == .closed || error is IOError {
                 continue
             }
             return result
         }
         let collector = Collector()
-        let connected = ClientBootstrap(group: loop)
-            .connectTimeout(.milliseconds(Int64(seconds * 1000)))
-            .channelInitializer { channel in
-                channel.eventLoop.makeCompletedFuture {
-                    try channel.pipeline.syncOperations.addHTTPClientHandlers()
-                    try channel.pipeline.syncOperations.addHandler(collector)
-                }
+        let connected = tailscale.connect(to: ip, port: port, within: peerSeconds, on: loop) { channel in
+            channel.eventLoop.makeCompletedFuture {
+                try channel.pipeline.syncOperations.addHTTPClientHandlers()
+                try channel.pipeline.syncOperations.addHandler(collector)
             }
-            .connect(to: address)
+        }
         do {
             let channel = try await connected.get()
-            return await send(head, body: body, on: IdleCall(channel: channel, collector: collector), address: address,
-                              seconds: seconds)
+            return await send(head, body: body, on: IdleCall(channel: channel, collector: collector), address: key)
         } catch {
             return .failure(error)
         }
     }
 
     private func send(
-        _ head: HTTPRequestHead, body: Data?, on call: IdleCall, address: SocketAddress, seconds: Double,
+        _ head: HTTPRequestHead, body: Data?, on call: IdleCall, address: String,
     ) async -> Result<(HTTPResponseHead, ByteBuffer), Error> {
         let channel = call.channel
         let promise = channel.eventLoop.makePromise(of: (HTTPResponseHead, ByteBuffer).self)
-        let limit = channel.eventLoop.scheduleTask(in: .milliseconds(Int64(seconds * 1000))) {
+        let limit = Task { [clock] in
+            guard await (try? clock.sleep(peerSeconds)) != nil else { return }
             promise.fail(CallError.timeout)
         }
         channel.eventLoop.execute {
             guard channel.isActive else { return promise.fail(CallError.closed) }
             call.collector.promise = promise
             var sent = head
-            sent.headers.replaceOrAdd(name: "host", value: addressOf(address.ipAddress ?? "", address.port ?? 0))
+            sent.headers.replaceOrAdd(name: "host", value: address)
             if let body {
                 sent.headers.replaceOrAdd(name: "content-length", value: String(body.count))
             }
@@ -153,7 +160,7 @@ final class PeerConnections: Sendable {
         defer { limit.cancel() }
         do {
             let answer = try await promise.futureResult.get()
-            keepOrClose(call, key: "\(address)", reusable: answer.0.isKeepAlive)
+            keepOrClose(call, key: address, reusable: answer.0.isKeepAlive)
             return .success(answer)
         } catch {
             channel.close(promise: nil)
@@ -173,12 +180,11 @@ final class PeerConnections: Sendable {
     }
 
     func ask(on loop: EventLoop, ip: String, port: Int, path: String, body: Data?) async -> PeerAnswer {
-        guard let address = try? SocketAddress(ipAddress: ip, port: port) else { return .notANode(http: false) }
         let head = HTTPRequestHead(
             version: .http1_1, method: body == nil ? .GET : .POST, uri: path,
             headers: [protocolHeader: String(peerProtocol)],
         )
-        let result = await httpCall(on: loop, to: address, head: head, body: body, seconds: peerSeconds)
+        let result = await httpCall(on: loop, to: ip, port: port, head: head, body: body)
         switch result {
         case let .success((head, body)):
             guard let theirs = head.headers.first(name: protocolHeader) else { return .notANode(http: true) }
@@ -206,14 +212,4 @@ package func peerAnswer(of error: Error) -> PeerAnswer {
     case .timedOut, .noRoute: .timeout
     case .busy: .notANode(http: false)
     }
-}
-
-/// A hung node's machine still accepts the connection, while a Tailscale access rule drops it.
-package func connects(on loop: EventLoop, ip: String, port: Int, seconds: Double) async -> Bool {
-    guard let address = try? SocketAddress(ipAddress: ip, port: port) else { return false }
-    let channel = try? await ClientBootstrap(group: loop)
-        .connectTimeout(.milliseconds(Int64(seconds * 1000)))
-        .connect(to: address).get()
-    try? await channel?.close()
-    return channel != nil
 }

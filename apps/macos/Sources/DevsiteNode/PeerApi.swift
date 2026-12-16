@@ -1,6 +1,7 @@
 // The routes another machine's node calls on this machine's Tailscale IPs: `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
 import DevsiteForwarding
 import DevsiteMachine
+import DevsiteMainMachine
 import DevsiteNodeApi
 import DevsitePeers
 import DevsiteProjects
@@ -58,7 +59,7 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
     }
 
     private func answer(context: ChannelHandlerContext, head: HTTPRequestHead, body: Data) {
-        let from = peerAddress(context.channel.remoteAddress?.ipAddress ?? "")
+        let from = api.tailscale.callerIp(of: context.channel.remoteAddress)
         let promise = context.eventLoop.makePromise(of: PeerReply.self)
         let steps = SlowAnswerLog()
         promise.completeWithTask { [api] in
@@ -144,6 +145,7 @@ private func errorReply(_ status: HTTPResponseStatus, _ text: String) -> PeerRep
 struct PeerApi: Sendable {
     let env: [String: String]
     let projects: Projects
+    let tailscale: any Tailscale
     let tailnet: TailnetReader
     let caller: PeerCaller
     let mainMachine: MainMachine
@@ -217,9 +219,4 @@ final class SlowAnswerLog: Sendable {
         }
         logError(String(format: "%@ took %.2f s: ", what, total) + parts.joined(separator: ", "))
     }
-}
-
-/// An IPv4 caller's address on a dual-stack socket, without its `::ffff:` prefix.
-func peerAddress(_ address: String) -> String {
-    address.hasPrefix("::ffff:") ? String(address.dropFirst(7)) : address
 }

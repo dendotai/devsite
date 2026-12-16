@@ -18,6 +18,10 @@ final class BrewUpgradeWatch: Sendable {
     private let queue = DispatchQueue(label: "devsite.brew-upgrades")
 
     deinit {
+        stop()
+    }
+
+    func stop() {
         source.withLockedValue { $0?.cancel() }
     }
 
