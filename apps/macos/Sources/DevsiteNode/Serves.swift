@@ -1,6 +1,7 @@
 // Whether this machine can serve `.internal` names (#110): a machine whose node answers but whose dnsmasq or Caddy does not would take every name down by taking the route.
 import Darwin
 import DevsiteMachine
+import DevsitePeers
 import Dispatch
 import NIOCore
 

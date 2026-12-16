@@ -1,8 +1,9 @@
 // The page for a project whose dev server does not answer, and for a name no project has used on this machine: assets/offline.html in the npm package, with its tokens filled.
 import DevsiteNodeApi
+import DevsitePeers
 
 /// What the offline page shows of a project.
-struct LastRun {
+private struct LastRun {
     let project: String
     let folder: String
     let machine: String
@@ -12,7 +13,7 @@ struct LastRun {
 }
 
 /// 404: no project of that name has run on this machine; 503: one has, and its dev server does not answer, or the node cannot ask the other machines yet.
-func offlineStatus(_ run: LastRun?, noList: Bool) -> Int {
+private func offlineStatus(_ run: LastRun?, noList: Bool) -> Int {
     run == nil && !noList ? 404 : 503
 }
 
@@ -42,7 +43,7 @@ private let template: String = {
 }()
 
 /// noList: the node has no list of the other machines yet, so a name live on one of them cannot be found.
-func renderOfflinePage(host: String, run: LastRun?, noList: Bool) -> String {
+private func renderOfflinePage(host: String, run: LastRun?, noList: Bool) -> String {
     let hostTag = "<em class=\"host\">\(html(host))</em>"
     let heading = noList
         ? "devsite cannot look for \(hostTag) on your other machines yet"
@@ -76,4 +77,36 @@ func renderOfflinePage(host: String, run: LastRun?, noList: Bool) -> String {
         page.replaceSubrange(range, with: facts)
     }
     return page
+}
+
+extension LiveNames {
+    /// The newest run of a name, from this machine's state or another machine's node.
+    private func lastRun(_ name: String, others: [PeerRecord]) -> LastRun? {
+        var newest = projects[name].map { here in
+            LastRun(
+                project: here.project, folder: here.folder, machine: here.machine, live: here.live,
+                lastUsed: here.lastUsed,
+                startLine: projects.startLine(of: here),
+            )
+        }
+        for record in others {
+            let lastUsed = record.project.lastUsed ?? ""
+            if let newest, newest.lastUsed >= lastUsed {
+                continue
+            }
+            newest = LastRun(
+                project: record.project.project ?? name, folder: record.project.folder, machine: record.peer.machine,
+                live: record.project.live, lastUsed: lastUsed, startLine: record.project.startLine,
+            )
+        }
+        return newest
+    }
+
+    /// The status and the page for a name that is live nowhere.
+    func offlinePage(host: String, name: String, others: [PeerRecord]) -> (status: Int, page: String) {
+        let run = lastRun(name, others: others)
+        // The node has no list of the other machines while Tailscale is not running, and a .localhost name never goes to another machine.
+        let noList = tailnet.last == nil && hostname(of: host.lowercased()).hasSuffix(".internal")
+        return (offlineStatus(run, noList: noList), renderOfflinePage(host: host, run: run, noList: noList))
+    }
 }

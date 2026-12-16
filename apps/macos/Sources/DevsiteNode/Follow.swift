@@ -1,6 +1,7 @@
 // The connection a node that follows the main machine keeps open to the main machine's node, which carries a heartbeat each interval (#110).
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsitePeers
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -86,7 +87,7 @@ extension MainMachine {
     func takeOverIfGone() async {
         guard let checked = follow, !checked.checking else { return }
         checked.checking = true
-        let (answer, silence) = await reachPeer(checked.peer, "/hello", caller: caller, env: env)
+        let (answer, silence) = await caller.reach(checked.peer, "/hello", pinging: tailnet)
         checked.checking = false
         guard follow === checked else { return }
         if case .refused = answer {

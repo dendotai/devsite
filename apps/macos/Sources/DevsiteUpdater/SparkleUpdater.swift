@@ -9,14 +9,18 @@ import Sparkle
 package final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
     /// Held to keep Sparkle running, and for a check at once.
     private var updater: SPUUpdater?
-    private var installing: (() -> Void)?
-    private var restart: (() -> Void)?
+    private let installing: @Sendable () -> Void
+    private let restart: @Sendable () -> Void
 
-    override package init() {}
-
-    package func start(installing: @escaping () -> Void, restart: @escaping () -> Void) {
+    package nonisolated init(
+        installing: @escaping @Sendable () -> Void, restart: @escaping @Sendable () -> Void,
+    ) {
         self.installing = installing
         self.restart = restart
+        super.init()
+    }
+
+    package func start() {
         let sparkle = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: nil)
         do {
             try sparkle.start()
@@ -85,13 +89,13 @@ package final class SparkleUpdater: NSObject, NodeUpdater, SPUUserDriver {
         retryTerminatingApplication _: () -> Void,
     ) {
         logError("update installing, app terminated: \(terminated)")
-        installing?()
+        installing()
     }
 
     package func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: () -> Void) {
         logError("update installed, relaunched: \(relaunched); the node restarts")
         acknowledgement()
-        restart?()
+        restart()
     }
 
     package func dismissUpdateInstallation() {}

@@ -1,6 +1,7 @@
 // Which machine is the main machine (#110): the one the `internal` split DNS route names. Its node writes the route; every other node follows it over one open connection that carries a heartbeat each interval, and takes over when the main machine says it is going or misses 3 heartbeats.
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsitePeers
 import Foundation
 import NIOCore
 import NIOHTTP1
@@ -21,7 +22,7 @@ private func byName(_ first: Peer, _ second: Peer) -> Bool {
 
 actor MainMachine {
     let env: [String: String]
-    private let tailnet: @Sendable () -> Tailnet?
+    let tailnet: TailnetReader
     let caller: PeerCaller
     let heartbeat: Double
     private var state = RouteState.unknown(why: "the route is not read yet")
@@ -41,7 +42,7 @@ actor MainMachine {
     private var lastTimer = Date()
     private var timer: Task<Void, Never>?
 
-    init(env: [String: String], tailnet: @escaping @Sendable () -> Tailnet?, caller: PeerCaller) {
+    init(env: [String: String], tailnet: TailnetReader, caller: PeerCaller) {
         self.env = env
         self.tailnet = tailnet
         self.caller = caller
@@ -116,7 +117,7 @@ actor MainMachine {
     }
 
     private func settle() async {
-        guard let net = tailnet() else { return set(.unknown(why: "Tailscale is not running")) }
+        guard let net = tailnet.last else { return set(.unknown(why: "Tailscale is not running")) }
         guard let loaded = await loadApi() else {
             stopFollowing()
             return set(.noSecret)
@@ -138,7 +139,7 @@ actor MainMachine {
         } else {
             nil
         }
-        if let net = tailnet(), let route {
+        if let net = tailnet.last, let route {
             return applyRoute(route, net)
         }
         // A read that failed runs again at the next tailnet refresh.
@@ -229,7 +230,7 @@ actor MainMachine {
         logError("\(peer.machine) \(why): a takeover of the split DNS route starts")
         stopFollowing()
         set(.unknown(why: "\(peer.machine) \(why)"))
-        guard let net = tailnet() else { return }
+        guard let net = tailnet.last else { return }
         // A read that still runs may have started before the main machine went, so the vote follows it.
         let running = busy
         Task {
@@ -295,7 +296,7 @@ extension MainMachine {
 
     /// Whether this node can take the route, for another node's vote: it holds a secret that Tailscale's API did not just refuse, and its machine serves `.internal` names and does not go to sleep. A node that just started reads the Keychain first, so it answers right.
     func canWrite() async -> Bool {
-        guard Date() >= sleepingUntil, let ip = tailnet()?.selfIp else { return false }
+        guard Date() >= sleepingUntil, let ip = tailnet.last?.selfIp else { return false }
         if api == nil, await loadApi() == nil {
             return false
         }

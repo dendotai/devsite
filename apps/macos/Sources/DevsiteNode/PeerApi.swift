@@ -1,6 +1,9 @@
 // The routes another machine's node calls on this machine's Tailscale IPs: `GET /hello`, `POST /port`, `GET /heartbeats`, `GET /projects/<name>`.
+import DevsiteForwarding
 import DevsiteMachine
 import DevsiteNodeApi
+import DevsitePeers
+import DevsiteProjects
 import Foundation
 import NIOConcurrencyHelpers
 import NIOCore
@@ -11,7 +14,7 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = HTTPServerRequestPart
     typealias OutboundOut = HTTPServerResponsePart
 
-    private let core: NodeCore
+    private let api: PeerApi
     private var head: HTTPRequestHead?
     private var body = ByteBuffer()
     /// An answer is on its way; parts read meanwhile are a pipelined request, which this node does not take.
@@ -19,8 +22,8 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
     /// The other node's IPs, once this connection carries heartbeats.
     private var heartbeatIps: [String]?
 
-    init(core: NodeCore) {
-        self.core = core
+    init(api: PeerApi) {
+        self.api = api
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -43,9 +46,9 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
     func channelInactive(context: ChannelHandlerContext) {
         if let ips = heartbeatIps {
             let channel = context.channel
-            let mainMachine = core.mainMachine
+            let mainMachine = api.mainMachine
             Task { await mainMachine.removeFollower(channel) }
-            core.forwarder.gone(ips)
+            api.forwarder.gone(ips)
         }
         context.fireChannelInactive()
     }
@@ -56,12 +59,11 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
 
     private func answer(context: ChannelHandlerContext, head: HTTPRequestHead, body: Data) {
         let from = peerAddress(context.channel.remoteAddress?.ipAddress ?? "")
-        let node = core
         let promise = context.eventLoop.makePromise(of: PeerReply.self)
         let steps = SlowAnswerLog()
-        promise.completeWithTask {
+        promise.completeWithTask { [api] in
             steps.mark("start")
-            return await node.peerReply(head: head, body: body, from: from, steps: steps)
+            return await api.reply(head: head, body: body, from: from, steps: steps)
         }
         promise.futureResult.assumeIsolated().whenSuccess { reply in
             steps.mark("wait to send")
@@ -118,7 +120,7 @@ final class PeerHandler: ChannelInboundHandler, @unchecked Sendable {
         context.writeAndFlush(wrapOutboundOut(.body(.byteBuffer(ByteBuffer(string: heartbeatLine)))), promise: nil)
         _ = try? context.channel.syncOptions?.setOption(.socketOption(.tcp_nodelay), value: 1)
         let channel = context.channel
-        let mainMachine = core.mainMachine
+        let mainMachine = api.mainMachine
         Task { await mainMachine.addFollower(channel) }
     }
 }
@@ -138,13 +140,21 @@ private func errorReply(_ status: HTTPResponseStatus, _ text: String) -> PeerRep
     .json(status, jsonText(["error": text]))
 }
 
-extension NodeCore {
-    fileprivate func peerReply(head: HTTPRequestHead, body: Data, from: String,
-                               steps: SlowAnswerLog) async -> PeerReply
-    {
-        let who = await whois(from, env: env)
+/// What the other machines' nodes can ask this one.
+struct PeerApi: Sendable {
+    let env: [String: String]
+    let projects: Projects
+    let tailnet: TailnetReader
+    let caller: PeerCaller
+    let mainMachine: MainMachine
+    let forwarder: Forwarder
+
+    fileprivate func reply(
+        head: HTTPRequestHead, body: Data, from: String, steps: SlowAnswerLog,
+    ) async -> PeerReply {
+        let who = await tailnet.whois(from)
         steps.mark("whois")
-        guard let net = tailnet, let who, who.user == net.user else {
+        guard let net = tailnet.last, let who, who.user == net.user else {
             return errorReply(.forbidden, "only a device of this machine's Tailscale user")
         }
         guard head.headers.first(name: protocolHeader) == String(peerProtocol) else {
@@ -161,7 +171,7 @@ extension NodeCore {
             guard let port = jsonInt(sent?["port"]), isPort(port), let ip = peerIp(of: who.ips) else {
                 return errorReply(.badRequest, "the body needs a port (1-65535)")
             }
-            try? await keepPeerPort(ip, port)
+            try? await caller.keepPort(port, of: ip)
             return .json(.ok, "{}")
         }
         if head.method == .GET, path == "/heartbeats" {
@@ -188,7 +198,7 @@ extension NodeCore {
     }
 }
 
-/// The time each step of an answer to another node took, for a log line when the whole answer passes 1 s, as another node waits 1.5 s for it (#269).
+/// The time each step of an answer to another node took, for a log line when the whole answer passes 1 s, as another node waits 2.5 s for it (#269).
 final class SlowAnswerLog: Sendable {
     private let started = Date()
     private let marks = NIOLockedValueBox<[(step: String, at: Date)]>([])

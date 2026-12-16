@@ -181,7 +181,9 @@ func `a settings file devsite cannot use: the node neither notifies nor restarts
     let brew = try Brew(caddyStarted: later, firewallOn: false)
     var env = brew.env
     env["DEVSITE_BREW_SETTLE_MS"] = "100"
-    watchBrewUpgrades(env: env)
+    let watch = BrewUpgradeWatch()
+    defer { withExtendedLifetime(watch) {} }
+    watch.start(env: env)
     let looks = { brew.calls.count(where: { $0.hasPrefix("ps ") }) }
     let repaired = { brew.calls.count(where: { $0.hasPrefix("socketfilterfw --getglobalstate") }) }
     try await waitUntil { repaired() >= 1 }
