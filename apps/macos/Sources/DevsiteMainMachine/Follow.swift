@@ -118,8 +118,17 @@ extension MainMachine {
         followed.connecting = true
         let (events, sink) = AsyncStream.makeStream(of: FollowEvent.self)
         Task {
+            var opened = false
             for await event in events {
-                self.on(event, followed)
+                if case .connected = event {
+                    opened = true
+                }
+                // A firewall can close the connection before this node hears that it opened, and `connected` then never comes.
+                if case .closed = event, !opened {
+                    self.on(.connectFailed(nodeMayBeElsewhere: true), followed)
+                } else {
+                    self.on(event, followed)
+                }
             }
         }
         let peer = followed.peer

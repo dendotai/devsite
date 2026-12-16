@@ -140,6 +140,20 @@ import Testing
         }
     }
 
+    @Test func `a node follows the main machine again once no firewall closes its connections`() async throws {
+        try await twoMachines(route: [macBook.ip]) { machines, main, other in
+            machines.tailnet.answersPing(macBook.ip)
+            machines.tailnet.set(.blocked, of: macBook.ip)
+            machines.tailnet.cut(macBook.ip)
+            try await machines.pass(12 * heartbeat)
+            machines.tailnet.set(.inReach, of: macBook.ip)
+            try await machines.pass(4 * heartbeat)
+            #expect(await main.node.mainMachine.followers.count == 1)
+            #expect(await other.heardAt() == machines.clock.now)
+            #expect(machines.dns.writes.isEmpty)
+        }
+    }
+
     @Test func `a machine that takes over writes nothing when another machine already moved the route`(
     ) async throws {
         try await twoMachines(route: [macBook.ip]) { machines, main, other in

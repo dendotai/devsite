@@ -211,8 +211,9 @@ final class MemoryTailnet: Sendable {
     fileprivate func open(
         _ link: Link, at real: Int, on loop: any EventLoop, setUp: @escaping ChannelSetUp,
     ) -> EventLoopFuture<any Channel> {
-        state.withLockedValue { state in
+        let isBlocked = state.withLockedValue { state in
             state.opening[link.caller, default: 0] += 1
+            return link.caller != link.target && state.reach(of: link.target) == .blocked
         }
         let opened = ClientBootstrap(group: loop)
             .channelInitializer { channel in
@@ -220,6 +221,10 @@ final class MemoryTailnet: Sendable {
                     .flatMap { setUp(channel) }
             }
             .connect(host: "127.0.0.1", port: real)
+            // A firewall can close the connection before the caller hears that it opened, and here it always does.
+            .flatMap { channel in
+                isBlocked ? channel.closeFuture.map { channel } : loop.makeSucceededFuture(channel)
+            }
         // The caller writes only once this future ends, so the other machine can always name who calls.
         opened.whenComplete { result in
             self.state.withLockedValue { state in
