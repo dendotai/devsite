@@ -177,15 +177,11 @@ extension NodeCore {
         return "\(name).internal runs on \(live.peer.machine) from \(live.project.folder)"
     }
 
-    /// A port another machine's node listens on, by that machine's IP; that machine's peer port deletes the saved one. The answer completes once it is on disk. On the loop.
-    func keepPeerPort(_ ip: String, _ port: Int) -> EventLoopFuture<Void> {
+    /// A port another machine's node listens on, by that machine's IP; that machine's peer port deletes the saved one. Returns once it is on disk.
+    func keepPeerPort(_ ip: String, _ port: Int) async throws {
         let kept: Int? = port == caller.peersAt ? nil : port
-        let changed = peerPorts.withLockedValue { ports in
-            guard ports[ip] != kept else { return false }
-            ports[ip] = kept
-            return true
-        }
-        return changed ? save() : loop.makeSucceededVoidFuture()
+        peerPorts.withLockedValue { $0[ip] = kept }
+        try await projects.savePeerPorts(peerPorts).get()
     }
 
     // MARK: The listeners on the Tailscale IPs
@@ -266,18 +262,13 @@ extension NodeCore {
     }
 
     private func listenOnFallback(_ ip: String, _ peersAt: Int) async {
-        let saved = try? await loop.submit { self.state.fallbackPort }.get()
-        let fromOs = saved.map { [$0, 0] } ?? [0]
+        let fromOs = projects.savedPorts.fallback.map { [$0, 0] } ?? [0]
         for port in Array(fallbackPorts(peersAt)) + fromOs {
             guard let listener = try? await bindPeer(ip, port) else { continue }
             listeners.withLockedValue { $0[ip] = listener }
             let bound = listener.port
             if fromOs.contains(port) {
-                try? await loop.flatSubmit {
-                    guard self.state.fallbackPort != bound else { return self.loop.makeSucceededVoidFuture() }
-                    self.state.fallbackPort = bound
-                    return self.save()
-                }.get()
+                try? await projects.savePorts { $0.fallback = bound }.get()
             }
             logError("the other machines reach this node on \(addressOf(ip, bound))")
             return

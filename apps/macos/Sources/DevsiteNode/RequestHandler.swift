@@ -162,14 +162,14 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         {
             mode = .waiting
             guard let name else { return refuseUpgrade(context: context) }
-            if let project = core.project(name), project.live {
-                return openTunnel(context: context, head: head, name: name, to: .devServer(port: project.port))
+            if let port = core.projects.livePort(name) {
+                return openTunnel(context: context, head: head, name: name, to: .devServer(port: port))
             }
             return relayUpgrade(context: context, head: head, name: name)
         }
         if let name {
-            if let project = core.project(name), project.live {
-                return forward(context: context, head: head, name: name, to: .devServer(port: project.port))
+            if let port = core.projects.livePort(name) {
+                return forward(context: context, head: head, name: name, to: .devServer(port: port))
             }
             return relay(context: context, head: head, name: name)
         }
@@ -224,7 +224,7 @@ final class RequestHandler: ChannelDuplexHandler, RemovableChannelHandler {
         let host = head.headers.first(name: "host") ?? ""
         let (offline, page) = core.offlineResponse(host: host, name: name, others: others)
         // A name that went live while its question waited keeps no mark, so its next offline page is logged.
-        let liveHere = core.project(name)?.live ?? false
+        let liveHere = core.projects.livePort(name) != nil
         if !liveHere, core.loggedOffline.withLockedValue({ $0.insert(name).inserted }) {
             let reasons = why.isEmpty ? "" : " (\(why.joined(separator: "; ")))"
             logError(
@@ -298,19 +298,20 @@ extension RequestHandler {
         switch upstream {
         case let .devServer(port):
             mode = .waiting
-            core.stillListens(name, port: port).hop(to: context.eventLoop).assumeIsolated().whenSuccess { listens in
-                guard context.channel.isActive else { return }
-                guard listens else {
-                    return self.respondOffline(context: context, head: head, name: name, others: [], why: [])
+            core.projects.stillListens(name, port: port).hop(to: context.eventLoop).assumeIsolated()
+                .whenSuccess { listens in
+                    guard context.channel.isActive else { return }
+                    guard listens else {
+                        return self.respondOffline(context: context, head: head, name: name, others: [], why: [])
+                    }
+                    // For this request alone: the dev server still listens, so the next request goes to it.
+                    let why = "the dev server of \(host) on port \(port) did not answer: "
+                        + "it was busy, or it closed the connection"
+                    self.respondBadGateway(
+                        context: context, head: head, why: why,
+                        body: "devsite: \(why). It still runs: reload the page.\n",
+                    )
                 }
-                // For this request alone: the dev server still listens, so the next request goes to it.
-                let why = "the dev server of \(host) on port \(port) did not answer: "
-                    + "it was busy, or it closed the connection"
-                self.respondBadGateway(
-                    context: context, head: head, why: why,
-                    body: "devsite: \(why). It still runs: reload the page.\n",
-                )
-            }
         case let .machine(machine, ip):
             core.forgetLive(name)
             let text = core.forwarder.explain(failure, host: host, machine: machine, ip: ip)
@@ -342,7 +343,7 @@ extension RequestHandler {
             case let .devServer(port):
                 // A browser that left before the connect needs no answer, and its failure says nothing of the dev server.
                 if context.channel.isActive {
-                    _ = self.core.stillListens(name, port: port)
+                    _ = self.core.projects.stillListens(name, port: port)
                     logError("\(host): \(error)")
                 }
                 context.close(promise: nil)

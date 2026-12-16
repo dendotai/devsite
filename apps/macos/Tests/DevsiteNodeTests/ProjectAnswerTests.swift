@@ -27,5 +27,17 @@ private func json(_ request: URLRequest) async throws -> [String: Any] {
             "project", "port", "folder", "machine", "live", "lastUsed", "devsiteVersion",
         ])
     }
-    #expect(node.core.project("web")?.process?.pid == Int(getpid()))
+    let state = try node.savedState()
+    #expect(state.contains(#""pid" : \#(getpid())"#))
+}
+
+@Test func `the answer to a start names the folder of the dev server that gets the name back`() async throws {
+    let node = try TestNode()
+    defer { node.stop() }
+    try node.register("web", port: 1001)
+    var start = try URLRequest(url: #require(URL(string: "http://127.0.0.1:\(node.port)/projects/web")))
+    start.httpMethod = "PUT"
+    start.httpBody = Data(#"{"port":1002,"folder":"/Users/me/second"}"#.utf8)
+    let (_, response) = try await URLSession.shared.data(for: start)
+    #expect((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "devsite-also-in") == "/Users/me/web")
 }

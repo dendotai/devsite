@@ -57,6 +57,18 @@ let package = Package(
                 .product(name: "NIOHTTP2", package: "swift-nio-http2"),
             ],
         ),
+        // This machine's projects: the state file, the dev server each name opens, its process, and its start command.
+        .target(
+            name: "DevsiteProjects",
+            dependencies: [
+                "DevsiteForwarding",
+                "DevsiteMachine",
+                "DevsiteNodeApi",
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+                .product(name: "NIOCore", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
+            ],
+        ),
         .target(
             name: "DevsiteNode",
             dependencies: [
@@ -65,6 +77,7 @@ let package = Package(
                 "DevsiteForwarding",
                 "DevsiteMachine",
                 "DevsiteNodeApi",
+                "DevsiteProjects",
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
@@ -84,6 +97,7 @@ let package = Package(
                 "DevsiteMachine",
                 "DevsiteNode",
                 "DevsiteNodeApi",
+                "DevsiteProjects",
                 // For the stand-in dev server and the browser's connections in the proxy tests.
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOCore", package: "swift-nio"),
