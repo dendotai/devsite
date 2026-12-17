@@ -112,7 +112,7 @@ package final class Node: Sendable {
             mainMachine: mainMachine, forwarder: forwarder,
         )
         listeners = PeerListeners(
-            env: env, loops: peerLoops, caller: caller, tailscale: sources.tailscale, saved: projects,
+            loops: peerLoops, caller: caller, tailscale: sources.tailscale, saved: projects,
         ) {
             PeerHandler(api: peerApi)
         }
@@ -172,9 +172,8 @@ package final class Node: Sendable {
         try listen()
         await refresh()
         await mainMachine.start()
-        let every = env.devsite.tailnetRefresh ?? Double(tailnetRefreshMilliseconds) / 1000
         let refreshing = Task {
-            await clock.every(every) { await self.refresh() }
+            await clock.every(Double(tailnetRefreshMilliseconds) / 1000) { await self.refresh() }
         }
         refreshes.withLockedValue { $0 = refreshing }
     }

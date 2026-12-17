@@ -1,10 +1,14 @@
 // The npm package's side of the node's API against node-api-samples.json, which the Swift tests read too (apps/macos/Tests/DevsiteNodeApiTests), so a value changed in one language fails the other's tests.
 import { expect, test } from "bun:test";
+import pkg from "../package.json";
 import { NODE_PORT } from "../src/client.mjs";
 import { devSiteName } from "../src/names.mjs";
 import type { PeerState, RouteState, Status } from "../src/node-api";
 import { isOlder } from "../src/version";
 import samples from "./node-api-samples.json";
+import { startTestNode, status, useNodes } from "./node-helpers";
+
+useNodes();
 
 test("the port", () => {
   expect(samples.nodePort).toBe(NODE_PORT);
@@ -87,4 +91,9 @@ test("GET /peers", () => {
     { ...mini, state: "other-protocol", protocol: null },
   ];
   expect<unknown>(samples.peers).toEqual(peers);
+});
+
+// `init` compares it with the newest release.
+test("the real node's status names its devsite version @devsite-node", async () => {
+  expect((await status(await startTestNode())).version).toBe(pkg.version);
 });

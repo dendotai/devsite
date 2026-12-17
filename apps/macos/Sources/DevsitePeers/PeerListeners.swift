@@ -49,7 +49,6 @@ package final class PeerListeners: Sendable {
         var stopped = false
     }
 
-    private let env: [String: String]
     private let loops: any EventLoopGroup
     private let caller: PeerCaller
     private let tailscale: any Tailscale
@@ -59,10 +58,9 @@ package final class PeerListeners: Sendable {
 
     /// answers: the handler of one connection, which reads the calls and writes the node's answers.
     package init(
-        env: [String: String], loops: any EventLoopGroup, caller: PeerCaller, tailscale: any Tailscale,
-        saved: any SavedPeerPorts, answers: @escaping @Sendable () -> any ChannelHandler,
+        loops: any EventLoopGroup, caller: PeerCaller, tailscale: any Tailscale, saved: any SavedPeerPorts,
+        answers: @escaping @Sendable () -> any ChannelHandler,
     ) {
-        self.env = env
         self.loops = loops
         self.caller = caller
         self.tailscale = tailscale
@@ -199,16 +197,8 @@ package final class PeerListeners: Sendable {
 
     /// Whether a call to this node's own Tailscale IP gets its answer; nil with no listener at the peer port. The macOS firewall closes every call to a program it blocks, from this machine too, except on loopback (#126).
     package func answerCalls(on ips: [String]) async -> Bool? {
-        let ip: String
-        let port: Int
-        if let selfAt = env.devsite.selfAt {
-            (ip, port) = selfAt
-        } else {
-            let failed = state.withLockedValue { $0.failed }
-            guard let found = ips.first(where: { failed[$0] == nil }) else { return nil }
-            ip = found
-            port = caller.peerPort
-        }
-        return await caller.ask(ip: ip, port: port, "/hello", body: nil).fromNode
+        let failed = state.withLockedValue { $0.failed }
+        guard let ip = ips.first(where: { failed[$0] == nil }) else { return nil }
+        return await caller.ask(ip: ip, port: caller.peerPort, "/hello", body: nil).fromNode
     }
 }

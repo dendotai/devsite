@@ -1,17 +1,36 @@
-import Darwin
-
 // Stand-ins for a dev server port the node cannot use: one that is gone, one too busy to take a connection, and one that never answers.
-@testable import DevsiteNode
+import Darwin
+import NIOConcurrencyHelpers
 import NIOCore
 
-/// A socket bound to a free port of 127.0.0.1.
+/// The ports of `onOwnPort`, below the ones the OS gives (49152 up), so no connection of another test takes one once it is free again.
+private let ownPorts = 20000 ..< 32000
+private let nextPort = NIOLockedValueBox(Int.random(in: ownPorts))
+
+/// Binds to a port of 127.0.0.1 that no other call in this process gets, or to the next one while another program holds it.
+func onOwnPort<Bound>(_ bind: (Int) throws -> Bound) throws -> Bound {
+    for _ in ownPorts {
+        let port = nextPort.withLockedValue { next in
+            defer { next = next + 1 < ownPorts.upperBound ? next + 1 : ownPorts.lowerBound }
+            return next
+        }
+        do {
+            return try bind(port)
+        } catch let error as IOError where error.errnoCode == EADDRINUSE {
+            continue
+        }
+    }
+    throw IOError(errnoCode: EADDRINUSE, reason: "bind")
+}
+
+/// A socket bound to a port of 127.0.0.1, or to one the OS gives for 0.
 private final class BoundSocket {
     let socket: Int32
     let port: Int
 
-    init(listening: Bool) throws {
+    init(port asked: Int, listening: Bool) throws {
         let opened = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        var address = loopback(port: 0)
+        var address = loopback(port: asked)
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let bound = withUnsafeMutablePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
@@ -19,8 +38,9 @@ private final class BoundSocket {
             }
         }
         guard bound, !listening || Darwin.listen(opened, 1) == 0 else {
+            let failure = IOError(errnoCode: errno, reason: "bind")
             Darwin.close(opened)
-            throw IOError(errnoCode: errno, reason: "bind")
+            throw failure
         }
         socket = opened
         port = Int(UInt16(bigEndian: address.sin_port))
@@ -40,12 +60,12 @@ private func loopback(port: Int) -> sockaddr_in {
     return address
 }
 
-/// The port of a dev server that is gone: nothing holds it, so a connect is refused. The OS can give the freed port to another test, which is rare, as macOS hands out ports in turn.
+/// The port of a dev server that is gone: nothing holds it, so a connect is refused.
 final class ClosedPort {
     let port: Int
 
     init() throws {
-        port = try BoundSocket(listening: false).port
+        port = try onOwnPort { try BoundSocket(port: $0, listening: false).port }
     }
 }
 
@@ -57,7 +77,7 @@ final class SilentPort {
     }
 
     init() throws {
-        socket = try BoundSocket(listening: false)
+        socket = try BoundSocket(port: 0, listening: false)
     }
 }
 
@@ -70,7 +90,7 @@ final class FullPort {
     }
 
     init() throws {
-        listener = try BoundSocket(listening: true)
+        listener = try BoundSocket(port: 0, listening: true)
         var address = loopback(port: listener.port)
         queued = (0 ..< 8).map { _ in
             let client = Darwin.socket(AF_INET, SOCK_STREAM, 0)

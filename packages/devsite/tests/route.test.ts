@@ -77,7 +77,7 @@ const downHandlers = (c: Config) =>
 const server = (c: Config) =>
   Object.values(c.apps.http.servers)[0] as Config["apps"]["http"]["servers"][string];
 
-test("one route takes every .internal and .localhost name, and guards it before it proxies to the node", () => {
+test("one route takes every .internal and .localhost name, and guards it before it proxies to the node @caddy", () => {
   const route = server(adapt(PAGE)).routes[0];
   expect(route?.match).toEqual([{ host: ["*.internal", "*.localhost"] }]);
   const [, guard, toMain, proxy] = route?.handle[0]?.routes ?? [];
@@ -91,7 +91,7 @@ test("one route takes every .internal and .localhost name, and guards it before 
   ]);
 });
 
-test("Caddy compresses only an answer another machine's node relays, which crosses the tailnet", () => {
+test("Caddy compresses only an answer another machine's node relays, which crosses the tailnet @caddy", () => {
   const routes = server(adapt(PAGE)).routes[0]?.handle[0]?.routes ?? [];
   const encoding = routes.filter((route) =>
     route.handle?.some((handler) => handler.handler === "encode"),
@@ -104,12 +104,12 @@ test("Caddy compresses only an answer another machine's node relays, which cross
   });
 });
 
-test("Caddy holds at most 100 connections to the node, under its listen queue", () => {
+test("Caddy holds at most 100 connections to the node, under its listen queue @caddy", () => {
   const proxy = server(adapt(PAGE)).routes[0]?.handle[0]?.routes[3]?.handle[0];
   expect(proxy?.transport).toEqual({ protocol: "http", max_conns_per_host: 100 });
 });
 
-test("every answer but a WebSocket's 101 tells the browser not to use HTTP/3", () => {
+test("every answer but a WebSocket's 101 tells the browser not to use HTTP/3 @caddy", () => {
   const proxy = server(adapt(PAGE)).routes[0]?.handle[0]?.routes[3]?.handle[0];
   expect(proxy?.handle_response).toEqual([
     {
@@ -126,7 +126,7 @@ test("every answer but a WebSocket's 101 tells the browser not to use HTTP/3", (
   ]);
 });
 
-test("Caddy signs each name's certificate at its first handshake, from its own CA, after it asks the node", () => {
+test("Caddy signs each name's certificate at its first handshake, from its own CA, after it asks the node @caddy", () => {
   const c = adapt(PAGE);
   expect(c.apps.tls.automation.policies).toEqual([
     {
@@ -140,7 +140,7 @@ test("Caddy signs each name's certificate at its first handshake, from its own C
   });
 });
 
-test("a node that does not answer: Caddy answers the 'node not running' page as HTML, with 502", () => {
+test("a node that does not answer: Caddy answers the 'node not running' page as HTML, with 502 @caddy", () => {
   const handlers = downHandlers(adapt(PAGE));
   expect(handlers[0]).toEqual({
     handler: "headers",
@@ -156,6 +156,6 @@ test("a node that does not answer: Caddy answers the 'node not running' page as 
   expect(handlers[1]).toEqual({ handler: "static_response", status_code: 502, body: PAGE });
 });
 
-test("the shipped 'node not running' page passes the render checks", () => {
+test("the shipped 'node not running' page passes the render checks @caddy", () => {
   expect(downHandlers(adapt())[1]?.body).toContain("the devsite node is not running");
 });

@@ -9,8 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
 import { startDnsServer } from "./dns-server";
+import { freePort } from "./free-port";
 import { writeCaddyFiles } from "./node-helpers";
-import { freePort } from "./two-machines";
 
 // Each test starts up to two Caddys.
 setDefaultTimeout(15_000);

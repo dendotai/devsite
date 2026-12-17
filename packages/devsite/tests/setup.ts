@@ -21,15 +21,11 @@ process.env.DEVSITE_CADDY_ADMIN = "http://127.0.0.1:9";
 // The clients call the node; a closed port keeps every suite off this machine's real node. Suites that start a test node re-point the var per test.
 process.env.DEVSITE_NODE = "http://127.0.0.1:9";
 
-// The node asks Tailscale for the tailnet; this stand-in answers from a folder each test fills, and an empty one means no tailnet, so no suite binds this machine's real Tailscale IP.
-process.env.DEVSITE_TAILSCALE = join(import.meta.dir, "bin", "tailscale");
-process.env.DEVSITE_FAKE_TAILSCALE = mkdtempSync(join(tmpdir(), "devsite-tailnet-none-"));
+// The node asks Tailscale for the tailnet; a program that fails means no tailnet, so no suite binds this machine's real Tailscale IP.
+process.env.DEVSITE_TAILSCALE = "/usr/bin/false";
 
-// A node tries a taken peer port again at each refresh; a short one lets a test see it take the port once freed.
-process.env.DEVSITE_TAILNET_REFRESH_MS = "200";
-
-// The node reads the Tailscale OAuth client secret from the login Keychain; this stand-in holds none. The closed port keeps every suite off Tailscale's real API.
-process.env.DEVSITE_SECURITY = join(import.meta.dir, "bin", "security");
+// The node reads the Tailscale OAuth client secret from the login Keychain; a `security` that fails holds none. The closed port keeps every suite off Tailscale's real API.
+process.env.DEVSITE_SECURITY = "/usr/bin/false";
 process.env.DEVSITE_TAILSCALE_API = "http://127.0.0.1:9";
 
 // The node watches Homebrew's opt directory and repairs Caddy and dnsmasq after an upgrade; an empty prefix keeps every suite off this machine's real Homebrew, firewall, and services.

@@ -1,4 +1,0 @@
-#!/bin/sh
-# A stand-in for macOS's `security`, for the devsite node's read of the Tailscale OAuth client secret: it fails as a Keychain with no such item does.
-echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2
-exit 44

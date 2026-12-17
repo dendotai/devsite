@@ -127,11 +127,17 @@ let package = Package(
                 "DevsiteNodeApi",
                 "DevsitePeers",
                 "DevsiteProjects",
-                // For the stand-in dev server and the browser's connections in the proxy tests.
+                // The built program, which NodeProcessTests.swift runs.
+                "devsite",
+                // For the stand-in dev server, the browser's connections, and the stand-in for the other machine's Caddy.
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "NIOCore", package: "swift-nio"),
                 .product(name: "NIOPosix", package: "swift-nio"),
                 .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOTLS", package: "swift-nio"),
+                .product(name: "NIOTransportServices", package: "swift-nio-transport-services"),
+                .product(name: "NIOHPACK", package: "swift-nio-http2"),
+                .product(name: "NIOHTTP2", package: "swift-nio-http2"),
             ],
         ),
         // Runs the built devsite program as a process, so the test target depends on it for `swift test` to build it.

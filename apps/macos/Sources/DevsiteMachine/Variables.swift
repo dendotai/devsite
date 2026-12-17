@@ -101,12 +101,7 @@ package struct DevsiteVariables {
         address("DEVSITE_CADDY_AT")
     }
 
-    /// This node as other machines reach it.
-    package var selfAt: (host: String, port: Int)? {
-        address("DEVSITE_SELF_AT")
-    }
-
-    /// The port two test nodes on one machine share for each other.
+    /// The peer port, for a test whose other machine is a server on this one.
     package var peerPort: Int? {
         port("DEVSITE_PEER_PORT")
     }
@@ -148,16 +143,8 @@ package struct DevsiteVariables {
         seconds("DEVSITE_BREW_SETTLE_MS")
     }
 
-    package var tailnetRefresh: Double? {
-        seconds("DEVSITE_TAILNET_REFRESH_MS")
-    }
-
     package var devServerIdle: Double? {
         seconds("DEVSITE_DEV_SERVER_IDLE_MS")
-    }
-
-    package var relaySilence: Double? {
-        seconds("DEVSITE_RELAY_SILENCE_MS")
     }
 }
 

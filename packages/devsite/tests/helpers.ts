@@ -8,8 +8,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,7 +16,6 @@ import type { Plugin } from "vite";
 import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
 import { run } from "../src/run";
-import { testNodeProgram } from "./node-helpers";
 
 export function sink() {
   const chunks: string[] = [];
@@ -40,21 +37,19 @@ export type IoOpts = {
   signed?: (app: string) => boolean;
 };
 
-// A stand-in devsite.app at <root>/Applications whose node executable leads to the program the test nodes run from (tests/node-helpers.ts), so the node reads as running from the app.
-// node: another program for the app to lead to.
-export function makeApp(root: string, version: string = pkg.version, node = testNodeProgram()) {
-  return writeApp(join(root, "Applications", "devsite.app"), version, node);
+// A stand-in devsite.app at <root>/Applications. Its program is an empty file, as the runner of these tests answers for it.
+export function makeApp(root: string, version: string = pkg.version) {
+  return writeApp(join(root, "Applications", "devsite.app"), version);
 }
 
-export function writeApp(app: string, version: string, node = testNodeProgram()) {
+export function writeApp(app: string, version: string) {
   const contents = join(app, "Contents");
   mkdirSync(join(contents, "MacOS"), { recursive: true });
   writeFileSync(
     join(contents, "Info.plist"),
     `<plist><dict><key>CFBundleShortVersionString</key>\n\t<string>${version}</string></dict></plist>`,
   );
-  rmSync(join(contents, "MacOS", "devsite"), { force: true });
-  symlinkSync(node, join(contents, "MacOS", "devsite"));
+  writeFileSync(join(contents, "MacOS", "devsite"), "", { mode: 0o755 });
   return app;
 }
 

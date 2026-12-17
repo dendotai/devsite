@@ -8,7 +8,16 @@ import { join } from "node:path";
 import pkg from "../package.json";
 import { devsite } from "../src/vite.mjs";
 import { fakeViteServer, makeViteRoot, viteConfigHook, viteConfigureServerHook } from "./helpers";
-import { register, startDevServer, startTestNode, status, useNodes, viaNode } from "./node-helpers";
+import {
+  listen,
+  register,
+  startDevServer,
+  startTestNode,
+  status,
+  until,
+  useNodes,
+  viaNode,
+} from "./node-helpers";
 
 useNodes();
 
@@ -82,6 +91,16 @@ test("on listening, the node gets the name, the bound port and the folder, and t
   expect(fake.warns).toEqual([]);
 });
 
+// A start the node refuses, and the exit code the plugin set for this process, which the test run must not keep.
+async function startRefused() {
+  const before = process.exitCode;
+  const { fake } = await start({ name: "web", devSite: { name: "web" } }, 54321);
+  const exitCode = process.exitCode;
+  // bun keeps 1 when the code is set back to undefined, so the run would exit 1.
+  process.exitCode = before ?? 0;
+  return { fake, exitCode };
+}
+
 // The plugin as a project's node_modules holds it, at that devsite version.
 async function pluginAt(version: string): Promise<typeof devsite> {
   const pkgDir = mkdtempSync(join(tmpdir(), "devsite-pkg-"));
@@ -95,7 +114,7 @@ async function pluginAt(version: string): Promise<typeof devsite> {
 
 test("a node older than the project's devsite: bun dev says the node updates now @devsite-node", async () => {
   const log = join(mkdtempSync(join(tmpdir(), "devsite-updater-")), "updater.log");
-  const node = await startTestNode(undefined, { env: { DEVSITE_UPDATER_LOG: log } });
+  const node = await startTestNode({ DEVSITE_UPDATER_LOG: log });
   process.env.DEVSITE_NODE = node.url;
   const dev = await startDevServer();
   const { fake } = await start(
@@ -137,9 +156,37 @@ test("a stop of the dev server tells the node, so the project is no longer live 
   const dev = await startDevServer();
   const { fake } = await start({ name: "web", devSite: { name: "web" } }, dev.port);
   fake.httpServer.emit("close");
-  await new Promise((r) => setTimeout(r, 100));
-  const page = await viaNode(node, "web.internal");
-  expect(page.status).toBe(503);
+  await until(async () => (await viaNode(node, "web.internal")).status === 503, 5000);
+  expect((await status(node)).projects.web?.live).toBe(false);
+});
+
+// The other machine's node is a server on 127.0.0.1 that says `web` is live there, and `tailscale status` lists that machine alone.
+test("a name live on another machine stops the dev server with the node's words, and exits 1 @devsite-node", async () => {
+  const project = { folder: "~/Projects/acme-web", live: true, project: "@acme/web" };
+  const peerPort = await listen(
+    createServer((_req, res) => {
+      res.setHeader("devsite-protocol", "1");
+      res.end(JSON.stringify({ project }));
+    }),
+  );
+  const device = { OS: "macOS", UserID: 1 };
+  const tailnet = {
+    BackendState: "Running",
+    Self: { ...device, HostName: "MacBook Pro", TailscaleIPs: [] },
+    Peer: { a: { ...device, HostName: "Mac mini", TailscaleIPs: ["127.0.0.1"], Online: true } },
+  };
+  const tailscale = join(mkdtempSync(join(tmpdir(), "devsite-tailscale-")), "tailscale");
+  writeFileSync(tailscale, `#!/bin/sh\necho '${JSON.stringify(tailnet)}'\n`, { mode: 0o755 });
+  const node = await startTestNode({
+    DEVSITE_TAILSCALE: tailscale,
+    DEVSITE_PEER_PORT: String(peerPort),
+  });
+  process.env.DEVSITE_NODE = node.url;
+  const { fake, exitCode } = await startRefused();
+  expect(fake.errors).toEqual(["devsite: web.internal runs on Mac mini from ~/Projects/acme-web"]);
+  expect(fake.state.closed).toBe(true);
+  expect(exitCode).toBe(1);
+  expect((await status(node)).projects).toEqual({});
 });
 
 test("no node: one warning with the fix and the raw local URL, and the dev server keeps running", async () => {
@@ -207,15 +254,11 @@ test("a name live on another machine stops the dev server with the node's error,
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   process.env.DEVSITE_NODE = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const exitCode = process.exitCode;
-  const { fake } = await start({ name: "web", devSite: { name: "web" } }, 54321);
-  const stopExit = process.exitCode;
-  // bun keeps 1 when the code is set back to undefined, so the run would exit 1.
-  process.exitCode = exitCode ?? 0;
+  const { fake, exitCode } = await startRefused();
   server.close();
   expect(fake.errors).toEqual(["devsite: web.internal runs on Mac mini from ~/Projects/acme-web"]);
   expect(fake.state.closed).toBe(true);
-  expect(stopExit).toBe(1);
+  expect(exitCode).toBe(1);
   expect(fake.warns).toEqual([]);
   expect(fake.infos).toEqual([]);
 });
