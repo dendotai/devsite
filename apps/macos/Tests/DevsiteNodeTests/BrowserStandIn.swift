@@ -32,7 +32,8 @@ final class Browser: @unchecked Sendable {
 
     convenience init(nodePort: Int) async throws {
         try await self.init { setUp in
-            ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            // As long as an answer may take: a node that listens late takes the connection then, and a busy CI runner can take longer than NIO's 10 s.
+            ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).connectTimeout(.seconds(120))
                 .channelInitializer(setUp).connect(host: "127.0.0.1", port: nodePort)
         }
     }
