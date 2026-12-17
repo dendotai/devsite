@@ -1,5 +1,8 @@
 #!/bin/sh
 # devsite.app's Swift Testing tests, for the root `bun run test`: the setup, and the devsite node.
+# The node tests run apart from the others: the Swift of GitHub's macOS runner runs every target in one process, where the setup tests' programs leave the nodes too little time.
 set -e
 cd "$(dirname "$0")/.."
-exec swift test
+swift build --build-tests
+swift test --skip-build --filter DevsiteNodeTests
+exec swift test --skip-build --skip DevsiteNodeTests
