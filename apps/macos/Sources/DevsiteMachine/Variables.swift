@@ -146,10 +146,6 @@ package struct DevsiteVariables {
     package var devServerIdle: Double? {
         seconds("DEVSITE_DEV_SERVER_IDLE_MS")
     }
-
-    package var relaySilence: Double? {
-        seconds("DEVSITE_RELAY_SILENCE_MS")
-    }
 }
 
 private func portNumber(_ text: String) -> Int? {

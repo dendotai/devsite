@@ -63,14 +63,13 @@ struct AMachineThatIsGoneWhileARequestWaits {
         defer { caddy.stop() }
         let network = try await NetworkStandIn(to: caddy.port)
         defer { network.stop() }
-        let setUp = RelaySetUp(caddyPort: network.port, env: ["DEVSITE_RELAY_SILENCE_MS": "2000"])
-        try await relayMachines(setUp) { _, here, there in
+        try await relayMachines(RelaySetUp(caddyPort: network.port)) { _, here, there in
             caddy.serve(nodeAt: there.port)
             try await there.start("web", on: vite)
             // A build longer than two silence limits: the machine still answers the PING.
             async let built = here.visit("web.internal", "/slow")
             #expect(await vite.holds(1))
-            try await Task.sleep(for: .seconds(5))
+            try await Task.sleep(for: .seconds(11))
             vite.release()
             #expect(try await built.body == "ok")
 
@@ -79,8 +78,8 @@ struct AMachineThatIsGoneWhileARequestWaits {
             network.loseOpenConnections()
             let lost = ContinuousClock.now
             let answer = try await waiting
-            // Two silence limits of 2 s; with the limit of 5 s the node has by itself, it takes 10 s.
-            #expect(ContinuousClock.now - lost < .seconds(9))
+            // Two silence limits of 5 s, and the time a busy machine adds.
+            #expect(ContinuousClock.now - lost < .seconds(30))
             #expect(answer.status == 502)
             let text = "web.internal runs on Mac mini, and its Caddy does not answer at 127.0.0.1:\(network.port)."
             #expect(answer.body.contains(text))

@@ -145,10 +145,6 @@ final class Relay: Sendable {
         env.devsite.peerCaddyPort ?? 443
     }
 
-    private var silence: TimeAmount {
-        .milliseconds(env.devsite.relaySilence.map { Int64(($0 * 1000).rounded()) } ?? relaySilenceMilliseconds)
-    }
-
     private func readRoot() async -> Data? {
         if let kept = root.withLockedValue({ $0 }) {
             return kept
@@ -174,7 +170,7 @@ final class Relay: Sendable {
             if let link = links[key] {
                 return link
             }
-            let link = Link(ip: ip, watch: SilenceWatch(silence: silence))
+            let link = Link(ip: ip, watch: SilenceWatch(silence: .milliseconds(relaySilenceMilliseconds)))
             link.connecting = Task { await self.connectHttp2(to: ip, host: host, link: link, key: key) }
             links[key] = link
             return link
