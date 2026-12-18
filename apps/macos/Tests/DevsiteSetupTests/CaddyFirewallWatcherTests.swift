@@ -31,11 +31,11 @@ print -r -- "$*" >> $FAKE_FW_LOG
 
 """
 
-/// Prints the notification once for each line the test appends to FAKE_POSTS, then exits when FAKE_QUIT exists, as a lost notifyd connection ends it.
+/// Prints the notification once for each line the test appends to FAKE_POSTS, then exits when FAKE_QUIT exists, as a lost notifyd connection ends it, or once the test process is gone, so a killed run leaves no loop behind.
 private let fakeNotifyutil = """
 #!/bin/zsh -f
 sent=0
-while [[ ! -e $FAKE_QUIT ]]; do
+while [[ ! -e $FAKE_QUIT ]] && kill -0 $FAKE_TEST_PID 2>/dev/null; do
   posts=$(wc -l < $FAKE_POSTS)
   while (( sent < posts )); do print ai.den.devsite.caddy-firewall; (( ++sent )); done
   sleep 0.02
@@ -104,6 +104,7 @@ private final class WatcherRun {
         started.environment = [
             "PATH": "/usr/bin:/bin", "DEVSITE_NOTIFYUTIL": "\(dir)/notifyutil", "FAKE_FW_LIST": fwList,
             "FAKE_FW_LOG": fwLog, "FAKE_POSTS": posts, "FAKE_QUIT": quit, "FAKE_FW_OFF": fwOff,
+            "FAKE_TEST_PID": String(getpid()),
         ]
         started.standardOutput = FileHandle.nullDevice
         started.standardError = FileHandle.nullDevice

@@ -15,7 +15,11 @@ private let other100Line = "\tinet 100.20.1.2 netmask 0xffffff00"
 /// Before the steps, scutil waits for the watcher's first look. up, down, other: the machine's addresses from then on; event: a notification; restart: the line notifyutil prints for the node's notification after a `brew upgrade`, on the same pipe; a number: a pause in seconds; settled: scutil waits until the watcher has looked at the addresses after the burst, since a time a loaded machine can miss. After the steps it logs "end" and exits, as a lost scutil would. The watcher starts dnsmasq in the background, so nothing else orders dnsmasq's lines before "end": scutil first waits until the log holds FAKE_LINES_BEFORE_END lines, and touches FAKE_LATE when they do not come within 30 s, as long as a loaded full run can stall a test. FAKE_HOLD keeps it up, as the real one stays, until the watcher stops it; a full test run can hold up this test's next look for over 30 s, and a scutil that ended by then sends the watcher down its exit 1 path.
 private let fakeScutil = """
 #!/bin/zsh -f
-looked() { local n=$1; while (( $(wc -l < $FAKE_LOOKS) < n )); do sleep 0.01; done; sleep 0.1 }
+looked() {
+  local n=$1
+  while (( $(wc -l < $FAKE_LOOKS) < n )); do kill -0 $FAKE_TEST_PID 2>/dev/null || exit 1; sleep 0.01; done
+  sleep 0.1
+}
 looks=1
 looked $looks
 for step in "${(@f)$(<$FAKE_STEPS)}"; do
@@ -143,6 +147,7 @@ private func watch(_ start: String, _ steps: [String], exits: Bool = false, term
     process.arguments = ["-f", scripts.watcher, dnsmasq ?? scripts.dnsmasq, conf, scripts.socketfilterfw]
     var environment = [
         "PATH": "\(scripts.bin):/usr/bin:/bin", "DEVSITE_WATCHER_SETTLE": settle, "FAKE_LOG": log,
+        "FAKE_TEST_PID": String(getpid()),
         "FAKE_LOOKS": looks, "FAKE_ADDRESSES": addresses, "FAKE_STEPS": stepsFile,
         "FAKE_LINES_BEFORE_END": "\(linesBeforeEnd)", "FAKE_LATE": late, "FAKE_FW_LIST": fwList, "FAKE_FW_LOG": fwLog,
         "DEVSITE_NOTIFYUTIL": scripts.notifyutil,
