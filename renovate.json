@@ -38,8 +38,8 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The Caddy release that the `check` job downloads. The Go module, not the GitHub release, so the dependency graph matches Go advisories for it; its tags are the release tags.",
-      "managerFilePatterns": ["/^packages/devsite/tests/CADDY_VERSION$/"],
+      "description": "The Caddy release that the `test-swift` job downloads. The Go module, not the GitHub release, so the dependency graph matches Go advisories for it; its tags are the release tags.",
+      "managerFilePatterns": ["/^apps/macos/Tests/CADDY_VERSION$/"],
       "matchStrings": ["^(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s*$"],
       "depNameTemplate": "caddy",
       "packageNameTemplate": "github.com/caddyserver/caddy/v2",

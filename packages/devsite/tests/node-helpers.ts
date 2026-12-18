@@ -1,7 +1,7 @@
 // A real node in its own process, on a scratch home and a free loopback port, plus small local HTTP servers that stand in for dev servers: for the tests that the npm package and the node work together. The node's own tests run in Swift (apps/macos/Tests/DevsiteNodeTests, ADR 0006).
 import { afterEach } from "bun:test";
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdtempSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -113,16 +113,4 @@ export async function status(node: TestNode) {
     version: string;
     projects: Record<string, { live: boolean; port: number; folder: string; lastUsed: string }>;
   };
-}
-
-// devsite.d as devsite.app's setup writes it: guard.caddy and node.caddy in dir, from the devsite program. page: the text in place of the "node not running" page.
-export function writeCaddyFiles(dir: string, page?: string) {
-  const pageArgs: string[] = [];
-  if (page !== undefined) {
-    const file = join(mkdtempSync(join(tmpdir(), "devsite-page-")), "page.html");
-    writeFileSync(file, page);
-    pageArgs.push("--page", file);
-  }
-  const r = spawnSync(devsiteProgram(), ["caddy-files", dir, ...pageArgs], { encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`devsite caddy-files failed: ${r.stderr}`);
 }

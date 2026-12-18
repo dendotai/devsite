@@ -4,7 +4,6 @@
       "workflow": "e2e.yml",
       "job": "devsite",
       "category": "every-merge",
-      "runOnPrWhenChanged": ["packages/devsite/tests/CADDY_VERSION"],
       "localCheck": "bun run e2e"
     },
     {

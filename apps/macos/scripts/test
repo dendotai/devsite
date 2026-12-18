@@ -1,5 +1,5 @@
 #!/bin/sh
-# devsite.app's Swift Testing tests, for the root `bun run test`: the setup, and the devsite node.
+# devsite.app's Swift Testing tests, for the root `bun run test`: the setup, the devsite node, and devsite's route on a real Caddy (`caddy` on PATH or from Homebrew).
 # The node tests run apart from the others: the Swift of GitHub's macOS runner runs every target in one process, where the setup tests' programs leave the nodes too little time.
 set -e
 cd "$(dirname "$0")/.."

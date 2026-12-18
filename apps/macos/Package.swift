@@ -120,6 +120,8 @@ let package = Package(
         .testTarget(
             name: "DevsiteNodeTests",
             dependencies: [
+                // devsite's route as the setup writes it, for the tests that run a real Caddy on it.
+                "DevsiteCaddy",
                 "DevsiteForwarding",
                 "DevsiteMachine",
                 "DevsiteMainMachine",

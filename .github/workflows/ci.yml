@@ -111,7 +111,7 @@ jobs:
       - run: maintenance/tools/install-tools.sh
       - run: apps/macos/scripts/lint
 
-  # The setup and the devsite node, its API, its calls to other machines, and the relay included, in Swift Testing: the `test` that `bun run test` runs in apps/macos.
+  # The setup and the devsite node, its API, its calls to other machines, the relay, and devsite's route on a real Caddy included, in Swift Testing: the `test` that `bun run test` runs in apps/macos.
   test-swift:
     needs: choose-jobs
     if: needs.choose-jobs.outputs.pr-jobs == 'true'
@@ -119,6 +119,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: gh release download "$(cat apps/macos/Tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_mac_arm64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_mac_arm64.tar.gz -C /usr/local/bin caddy
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: apps/macos/scripts/test
 
   # SwiftLint's analyzer rules, on the log of a full debug build. The build makes it the slow Swift check, so it runs after the merge (checks/ci/after-merge-jobs.json).

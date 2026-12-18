@@ -1,4 +1,4 @@
-// A package test that needs the built devsite program or a real `caddy run` is an e2e test, and its name carries `@devsite-node` or `@caddy`: the package's `test` script leaves those out and its `e2e` script runs only them (checks/README.md). This check fails `bun run test` when a test file that needs one holds no tag, because that test would then slow down every push, and fail with no Swift build.
+// A package test that starts the built devsite node is an e2e test, and its name carries `@devsite-node`: the package's `test` script leaves those out and its `e2e` script runs only them (checks/README.md). This check fails `bun run test` when a test file that starts one holds no tag, because that test would then slow down every push, and fail with no Swift build.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,19 +6,13 @@ import { join } from "node:path";
 
 const PACKAGE_TESTS = join(import.meta.dir, "..", "packages", "devsite", "tests");
 
-// seeds: the names that start the process, or read the built program, followed through the helpers that call them. spawns: a call that starts it with no helper.
-type Kind = { tag: string; seeds: string[]; spawns?: RegExp };
+// seeds: the names that start the process, followed through the helpers that call them.
+type Kind = { tag: string; seeds: string[] };
 
 const DEVSITE_NODE: Kind = { tag: "@devsite-node", seeds: ["startTestNode"] };
-// writeCaddyFiles takes devsite's route from the built devsite program, for a real Caddy to read.
-const CADDY: Kind = {
-  tag: "@caddy",
-  seeds: ["writeCaddyFiles"],
-  spawns: /spawn(?:Sync)?\(\s*["'`]caddy["'`],\s*\[\s*["'`]run["'`]/,
-};
 
-const startsProcess = (text: string, kind: Kind, names: Set<string>) =>
-  kind.spawns?.test(text) || [...names].some((n) => new RegExp(`\\b${n}\\b`).test(text));
+const startsProcess = (text: string, names: Set<string>) =>
+  [...names].some((n) => new RegExp(`\\b${n}\\b`).test(text));
 
 // The exported functions and constants of a helper module, each with its text up to the next line at the left margin that is not a closing bracket (a long parameter list ends in `) {`), as Biome formats them.
 function exportedHelpers(text: string): Array<{ name: string; body: string }> {
@@ -36,7 +30,7 @@ function starters(dir: string, kind: Kind): Set<string> {
   for (let grew = true; grew; ) {
     grew = false;
     for (const { name, body } of helpers) {
-      if (!names.has(name) && startsProcess(body, kind, names)) {
+      if (!names.has(name) && startsProcess(body, names)) {
         names.add(name);
         grew = true;
       }
@@ -53,7 +47,7 @@ function untagged(dir: string, kind: Kind): string[] {
     .sort()
     .filter((f) => {
       const text = readFileSync(join(dir, f), "utf8");
-      return startsProcess(text, kind, names) && !text.includes(kind.tag);
+      return startsProcess(text, names) && !text.includes(kind.tag);
     });
 }
 
@@ -95,28 +89,8 @@ describe("the check", () => {
     });
     expect(untagged(dir, DEVSITE_NODE)).toEqual(["a.test.ts"]);
   });
-
-  test("names a test file that reads devsite's route from the built program and holds no tag", () => {
-    const dir = folder({
-      "a.test.ts": 'test("route", () => { writeCaddyFiles(dir); });\n',
-      "b.test.ts": 'test("route @caddy", () => { writeCaddyFiles(dir); });\n',
-    });
-    expect(untagged(dir, CADDY)).toEqual(["a.test.ts"]);
-  });
-
-  test("names a test file that runs `caddy run` and holds no tag", () => {
-    const dir = folder({
-      "a.test.ts": 'test("caddy", () => { spawn("caddy", ["run", "--config", f]); });\n',
-      "b.test.ts": 'test("adapt", () => { spawnSync("caddy", ["adapt", "--config", f]); });\n',
-    });
-    expect(untagged(dir, CADDY)).toEqual(["a.test.ts"]);
-  });
 });
 
 test("every package test file that starts a devsite node holds the tag @devsite-node", () => {
   expect(untagged(PACKAGE_TESTS, DEVSITE_NODE)).toEqual([]);
-});
-
-test("every package test file that runs `caddy run` or reads devsite's route holds the tag @caddy", () => {
-  expect(untagged(PACKAGE_TESTS, CADDY)).toEqual([]);
 });

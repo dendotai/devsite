@@ -153,12 +153,18 @@ final class RawConnection: Sendable {
     private let reader: Reader
     private let channel: any Channel
 
-    init(nodePort: Int) async throws {
+    convenience init(nodePort: Int) async throws {
+        try await self.init { setUp in
+            ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).channelInitializer(setUp)
+                .connect(host: "127.0.0.1", port: nodePort)
+        }
+    }
+
+    /// opening: makes the connection, and sets it up with the given call.
+    init(opening: (@escaping ChannelSetUp) -> EventLoopFuture<any Channel>) async throws {
         let reads = Reader()
         reader = reads
-        channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
-            .channelInitializer { $0.pipeline.addHandler(reads) }
-            .connect(host: "127.0.0.1", port: nodePort).get()
+        channel = try await opening { $0.pipeline.addHandler(reads) }.get()
     }
 
     /// A GET of the path, with no end of the connection after it.

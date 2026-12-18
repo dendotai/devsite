@@ -121,13 +121,12 @@ extension Context {
                 rel: (path as NSString).lastPathComponent, abs: path, next: edit.next, generated: nil,
             ))
         }
-        let files = try [
-            (guardFile, renderGuardFile(), nil),
-            (nodeRouteFile, renderNodeRoute(page: nodeDownPage), "devsite's route to the devsite node"),
-        ]
-        for (name, content, generated) in files where readText("\(install.devsiteDir)/\(name)") != content {
+        for file in try devsiteFiles(page: nodeDownPage)
+            where readText("\(install.devsiteDir)/\(file.name)") != file.text
+        {
             plan.changes.append(FileChange(
-                rel: "devsite.d/\(name)", abs: "\(install.devsiteDir)/\(name)", next: content, generated: generated,
+                rel: "devsite.d/\(file.name)", abs: "\(install.devsiteDir)/\(file.name)", next: file.text,
+                generated: file.generated,
             ))
         }
     }
