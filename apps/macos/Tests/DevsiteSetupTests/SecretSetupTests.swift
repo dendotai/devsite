@@ -268,7 +268,7 @@ func `a piped secret: the setup reports the route the node names`(answer: [Strin
     #expect(result.status == 1)
 }
 
-/// A secret devsite.app stored, while the node answers that it reads none: another build of devsite.app stored it, and only that build reads it with no prompt.
+/// A secret devsite.app stored, while the node answers that it reads none.
 private func machineWhoseNodeReadsNoSecret() throws -> Machine {
     let machine = try secretMachine(DnsNet(), secret: true)
     try machine.nodeAnswers(
@@ -278,10 +278,11 @@ private func machineWhoseNodeReadsNoSecret() throws -> Machine {
     return machine
 }
 
-@Test func `a secret another build of devsite.app stored, which the node cannot read: doctor's check is red`() throws {
+@Test func `a secret devsite.app stored that the node cannot read: doctor's check is red`() throws {
     let result = try machineWhoseNodeReadsNoSecret().run()
     #expect(result.stdout.contains(
-        "✗ \(secretLabel) — another build of devsite.app stored it, so the devsite node cannot read it",
+        "✗ \(secretLabel) — the devsite node cannot read it: another build of devsite.app stored it, "
+            + "or the login Keychain was locked",
     ))
     #expect(result.status == 1)
 }

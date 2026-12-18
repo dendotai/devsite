@@ -11,6 +11,9 @@ private let passHeader = "Devsite-Pass"
 
 let nodeRouteFile = "node.caddy"
 
+/// The hosts of the route: every name of both domains.
+let nodeRouteHosts = nameSuffixes.map { "*\($0)" }
+
 /// The "node not running" page, from the npm package's assets.
 let nodeDownPage = String(bytes: PackageResources.node_down_html, encoding: .utf8) ?? ""
 
@@ -41,7 +44,7 @@ private func heredocLines(_ page: String, indent: String) throws(StopError) -> [
 func renderNodeRoute(page: String?) throws(StopError) -> String {
     let head = [
         "# devsite: the route for every devsite name, to the devsite node. init writes this file whole.",
-        "\(nameSuffixes.map { "*\($0)" }.joined(separator: ", ")) {",
+        "\(nodeRouteHosts.joined(separator: ", ")) {",
         "\ttls {",
         "\t\tissuer internal {",
         "\t\t\tlifetime \(leafLifetime)",

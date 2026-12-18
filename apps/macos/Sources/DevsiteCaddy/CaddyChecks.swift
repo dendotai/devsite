@@ -26,8 +26,6 @@ extension Set<CheckId> {
 
 // MARK: - Caddy's route
 
-/// The route the setup writes for every devsite name: the first route that names both.
-private let nodeRouteHosts = nameSuffixes.map { "*\($0)" }
 /// A name no project uses, for the routes that come before devsite's.
 private let probeHosts = [probeName, "devsite-check.localhost"]
 

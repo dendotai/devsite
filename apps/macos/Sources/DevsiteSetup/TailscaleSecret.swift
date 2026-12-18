@@ -28,12 +28,12 @@ extension CheckId {
     static let tailscaleSecret = CheckId("tailscale-secret")
 }
 
-/// missing: the Keychain holds no secret. anyProgram: it holds one stored before #180, which any program reads with no prompt. devsiteApp: it holds one only devsite.app reads with no prompt. otherBuild: devsite.app stored it, yet the running node reads none, as the Keychain lets only the build that stored it read it with no prompt.
+/// missing: the Keychain holds no secret. anyProgram: it holds one stored before #180, which any program reads with no prompt. devsiteApp: it holds one only devsite.app reads with no prompt. unreadable: devsite.app stored it, yet the running node reads none: the Keychain lets only the build that stored it read it with no prompt, or it was locked when the node read it.
 enum SecretState {
     case missing
     case anyProgram
     case devsiteApp
-    case otherBuild
+    case unreadable
 }
 
 enum RouteSecret {
@@ -51,22 +51,25 @@ extension Context {
         return found.out.contains("\"icmt\"<blob>=\"\(secretComment)\"") ? .devsiteApp : .anyProgram
     }
 
-    /// As secretState, with the node's answer: a secret devsite.app stored that the node does not read is another build's.
+    /// As secretState, with the node's answer: a secret devsite.app stored that the node does not read is unreadable.
     func secretState(readBy node: NodeAnswer) -> SecretState {
         let state = secretState()
         guard case .devsiteApp = state, case let .answered(status) = node,
               status.route == .noSecret else { return state }
-        return .otherBuild
+        return .unreadable
     }
 
     func secretCheck(_ state: SecretState) -> Check {
         switch state {
         case .devsiteApp:
             .green(.tailscaleSecret, secretLabel)
-        case .otherBuild:
+        case .unreadable:
             .red(
                 .tailscaleSecret, secretLabel,
-                "another build of devsite.app stored it, so the devsite node cannot read it",
+                """
+                the devsite node cannot read it: another build of devsite.app stored it, \
+                or the login Keychain was locked
+                """,
                 fix: "run `bunx devsite init`. It asks for the secret again.",
                 hasStep: true,
             )
@@ -98,7 +101,7 @@ extension Context {
         switch secretState() {
         case .missing:
             return nil
-        case .devsiteApp, .otherBuild:
+        case .devsiteApp, .unreadable:
             return .storedByApp
         case .anyProgram:
             let read = exec("security", secretReadArgs, seconds: TimeLimit.prompt)
@@ -189,7 +192,7 @@ extension Context {
             return [Step(text: secretStep, fixes: [.tailscaleSecret], action: .run { try storeOrFail(piped) })]
         }
         guard needed.contains(.tailscaleSecret) else { return [] }
-        if [.missing, .otherBuild].contains(state) {
+        if [.missing, .unreadable].contains(state) {
             let ask = Step(
                 text: secretStep,
                 details: [

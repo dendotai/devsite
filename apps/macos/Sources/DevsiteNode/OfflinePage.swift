@@ -106,7 +106,7 @@ extension LiveNames {
     func offlinePage(host: String, name: String, others: [PeerRecord]) -> (status: Int, page: String) {
         let run = lastRun(name, others: others)
         // The node has no list of the other machines while Tailscale is not running, and a .localhost name never goes to another machine.
-        let noList = tailnet.last == nil && hostname(of: host.lowercased()).hasSuffix(".internal")
+        let noList = tailnet.last == nil && hostname(of: host.lowercased()).hasSuffix(tailnetSuffix)
         return (offlineStatus(run, noList: noList), renderOfflinePage(host: host, run: run, noList: noList))
     }
 }

@@ -1,4 +1,5 @@
 // How the node finds the Tailscale CLI and reads the other machines from it.
+import DevsiteMachine
 import DevsiteNodeApi
 import DevsitePeers
 import Foundation
@@ -42,4 +43,8 @@ import Testing
     let node = try TestNode(peerPort: mine.port, env: ["DEVSITE_TAILSCALE": program])
     defer { node.stop() }
     #expect(try await node.peers().map(\.machine) == ["mine"])
+}
+
+@Test func `the tailnet's name domain is the domain of the split DNS route`() {
+    #expect(tailnetSuffix == ".\(splitDnsDomain)")
 }

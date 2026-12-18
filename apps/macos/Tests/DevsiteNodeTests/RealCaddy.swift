@@ -9,8 +9,8 @@ import NIOCore
 import NIOTransportServices
 import Testing
 
-/// The page a test's Caddy answers in place of the "node not running" page, so a test compares the whole body.
-let downPage = "<p>node not running</p>"
+/// The page a test's Caddy answers in place of the "node not running" page, so a test compares the whole body. Its braces and its blank line check that the route's heredoc keeps the page as it is.
+let downPage = "<title>devsite</title>\n<style> a { color: red; } </style>\n\n<p>node not running</p>"
 
 /// What a test's Caddy is set up with. node, main, dns: what devsite's route reaches, which is this machine's node, the main machine's Caddy (port 443 on a real machine), and Tailscale's DNS as `host:port`.
 struct CaddySetUp {

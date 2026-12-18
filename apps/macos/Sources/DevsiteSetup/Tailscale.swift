@@ -36,13 +36,12 @@ extension Context {
         guard !read.missing else { return .absent }
         let down = TailscaleIp.noIp(why: "Tailscale is down (no IP)", fix: "start Tailscale and log in")
         guard let status = TailscaleStatus(json: read.out) else { return down }
-        let backend = status.backend
-        if backend == "Stopped" {
+        if status.backend == "Stopped" {
             return .noIp(
                 why: "Tailscale is switched off", fix: "switch Tailscale on in its menu, or run `tailscale up`",
             )
         }
-        if backend == "NeedsLogin" || backend == "NeedsMachineAuth" {
+        if status.backend == "NeedsLogin" || status.backend == "NeedsMachineAuth" {
             return .noIp(why: "Tailscale needs a login", fix: "log in to Tailscale")
         }
         guard status.isRunning, let ip = ips(of: status.own).first(where: isIpv4) else { return down }

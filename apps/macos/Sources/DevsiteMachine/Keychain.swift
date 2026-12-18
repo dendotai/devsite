@@ -46,8 +46,7 @@ package func storeSecret(_ secret: String) throws(StoreError) {
 /// The node's read. nil when the Keychain holds no secret, is locked, or holds an item stored before #180, which trusts only `security`.
 package func readSecret(env: [String: String]) async -> String? {
     if let program = env.devsite.security {
-        let args = secretReadArgs
-        let read = await ProgramCall(program, args, env: env, seconds: 3).run()
+        let read = await ProgramCall(program, secretReadArgs, env: env, seconds: 3).run()
         return read.status == 0 && !read.out.isEmpty ? read.out : nil
     }
     // The node runs with no one present, so an item that would prompt fails at once instead. An LAContext with interactionNotAllowed does not stop the prompt of a login Keychain item's access list; this call does.
