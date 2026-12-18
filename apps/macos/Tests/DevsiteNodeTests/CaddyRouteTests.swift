@@ -141,3 +141,8 @@ private extension [String: Any] {
     let body = try adapted(page: nodeDownPage).downHandlers.last as? [String: Any]
     #expect((body?["body"] as? String)?.contains("the devsite node is not running") == true)
 }
+
+@Test func `doctor finds the LAN guard in the route the setup writes, after the encoding of a relayed answer`() throws {
+    let route = try #require(adapted().server.at("routes", 0) as? [String: Any])
+    #expect(sourcesGuardLetsIn(route) == [])
+}
