@@ -118,7 +118,7 @@ package final class Forwarder: Sendable {
         switch ForwardFailure(error) {
         case .noRoot:
             return "devsite: \(name) runs on \(machine), and this machine's devsite node cannot read the CA root "
-                + "from Caddy's admin API (GET /pki/ca/local), so it cannot check \(machine)'s certificate.\n"
+                + "from Caddy's admin API (GET \(caRootApiPath)), so it cannot check \(machine)'s certificate.\n"
         case .root:
             return "devsite: \(name) runs on \(machine), whose Caddy serves a certificate "
                 + "this machine's CA root does not sign. Run `devsite ca export` on this machine, "

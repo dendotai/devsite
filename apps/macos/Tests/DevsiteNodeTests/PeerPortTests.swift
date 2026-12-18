@@ -193,7 +193,8 @@ struct ASavedPort {
             try await there.startWeb(on: vite)
             let here = try await machines.startQuiet(here, home: home)
             #expect(try await here.refusesWeb())
-            #expect(try home.peerPorts().isEmpty)
+            // The refusal can come through another call than the one that deletes the port, so it may come first.
+            #expect(try await eventually(within: 30) { try home.peerPorts().isEmpty })
         }
     }
 

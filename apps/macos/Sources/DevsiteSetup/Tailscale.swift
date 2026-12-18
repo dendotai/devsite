@@ -31,25 +31,20 @@ extension Context {
         tailscaleCall(args, env: env, seconds: TimeLimit.read).runNow()
     }
 
-    /// A Tailscale switched off with `tailscale down` still reports its IP (`tailscale ip -4` too), so only BackendState "Running" counts as an IP in use.
     func tailscaleIp() -> TailscaleIp {
-        let status = tailscale(["status", "--json"])
-        guard !status.missing else { return .absent }
+        let read = tailscale(["status", "--json"])
+        guard !read.missing else { return .absent }
         let down = TailscaleIp.noIp(why: "Tailscale is down (no IP)", fix: "start Tailscale and log in")
-        guard let json = try? JSONSerialization.jsonObject(with: Data(status.out.utf8)) as? [String: Any] else {
-            return down
-        }
-        let backend = json["BackendState"] as? String
-        if backend == "Stopped" {
+        guard let status = TailscaleStatus(json: read.out) else { return down }
+        if status.backend == "Stopped" {
             return .noIp(
                 why: "Tailscale is switched off", fix: "switch Tailscale on in its menu, or run `tailscale up`",
             )
         }
-        if backend == "NeedsLogin" || backend == "NeedsMachineAuth" {
+        if status.backend == "NeedsLogin" || status.backend == "NeedsMachineAuth" {
             return .noIp(why: "Tailscale needs a login", fix: "log in to Tailscale")
         }
-        let ips = ((json["Self"] as? [String: Any])?["TailscaleIPs"] as? [Any])?.compactMap { $0 as? String } ?? []
-        guard backend == "Running", let ip = ips.first(where: isIpv4) else { return down }
+        guard status.isRunning, let ip = ips(of: status.own).first(where: isIpv4) else { return down }
         return .ip(ip)
     }
 

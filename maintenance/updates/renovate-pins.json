@@ -1,5 +1,5 @@
 [
-  { "file": "packages/devsite/tests/CADDY_VERSION", "depName": "caddy" },
+  { "file": "apps/macos/Tests/CADDY_VERSION", "depName": "caddy" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-atomics" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-collections" },
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-nio" },

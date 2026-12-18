@@ -16,10 +16,13 @@ func renderGuardFile() -> String {
         + guardLines(matcher: "devsite_outside") + ["}", ""]).joined(separator: "\n")
 }
 
-/// The sources outside the allowed ones that the guard of a route lets in, or nil when the route starts with no guard. A guard starts the way Caddy's adapter makes devsite's guard lines: a subroute whose first route aborts every request from outside the sources it lists. A guard that allows fewer sources still keeps the LAN out, so it lets in none.
+/// The sources outside the allowed ones that the guard of a route lets in, or nil when the route starts with no guard. A guard starts the way Caddy's adapter makes devsite's guard lines: a subroute whose first route that can end a request aborts every request from outside the sources it lists. Caddy orders `encode` before `abort`, and an encoding ends no request, so a route that only encodes may come first. A guard that allows fewer sources still keeps the LAN out, so it lets in none.
 func sourcesGuardLetsIn(_ route: [String: Any]) -> [String]? {
+    func onlyEncodes(_ route: [String: Any]) -> Bool {
+        (route["handle"] as? [[String: Any]])?.allSatisfy { $0["handler"] as? String == "encode" } == true
+    }
     guard let sub = (route["handle"] as? [[String: Any]])?.first, sub["handler"] as? String == "subroute",
-          let first = (sub["routes"] as? [[String: Any]])?.first,
+          let first = (sub["routes"] as? [[String: Any]])?.first(where: { !onlyEncodes($0) }),
           let match = first["match"] as? [[String: Any]], match.count == 1,
           let not = match[0]["not"] as? [[String: Any]], not.count == 1,
           let ranges = (not[0]["remote_ip"] as? [String: Any])?["ranges"] as? [String],

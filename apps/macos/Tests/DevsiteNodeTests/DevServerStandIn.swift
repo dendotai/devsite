@@ -79,7 +79,7 @@ final class DevServer: @unchecked Sendable {
         try self.init(delay: .zero, answering: answering)
     }
 
-    private init(delay: TimeAmount, answering: @escaping @Sendable (DevServerRequest) -> Reply) throws {
+    init(delay: TimeAmount, answering: @escaping @Sendable (DevServerRequest) -> Reply) throws {
         let counting = counts
         let holding = held
         let accepted = connections

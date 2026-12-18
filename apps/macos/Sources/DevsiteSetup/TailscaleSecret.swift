@@ -1,5 +1,6 @@
 // The Tailscale OAuth client secret (`dns` scope) that lets the devsite node write the split DNS route (#110, #180): its check, the setup's steps, its read for `uninstall`, and its removal. devsite.app stores it in the login Keychain, so only devsite.app reads it with no prompt; the user keeps a copy in their secret store.
 import DevsiteMachine
+import DevsiteNodeApi
 import DevsiteSteps
 import Foundation
 
@@ -23,23 +24,16 @@ devsite.app could not store the secret, so it stays in the login Keychain the ol
 /// The exit status of devsite.app's `store-secret` for a locked login Keychain.
 package let keychainLockedStatus: Int32 = 3
 
-/// What the node's `POST /route` answers (apps/macos/Sources/DevsiteNode/MainMachine.swift).
-private struct RouteAnswer: Decodable {
-    let role: String
-    let ip: String?
-    let machine: String?
-    let why: String?
-}
-
 extension CheckId {
     static let tailscaleSecret = CheckId("tailscale-secret")
 }
 
-/// missing: the Keychain holds no secret. anyProgram: it holds one stored before #180, which any program reads with no prompt. devsiteApp: it holds one only devsite.app reads with no prompt.
+/// missing: the Keychain holds no secret. anyProgram: it holds one stored before #180, which any program reads with no prompt. devsiteApp: it holds one only devsite.app reads with no prompt. unreadable: devsite.app stored it, yet the running node reads none: the Keychain lets only the build that stored it read it with no prompt, or it was locked when the node read it.
 enum SecretState {
     case missing
     case anyProgram
     case devsiteApp
+    case unreadable
 }
 
 enum RouteSecret {
@@ -57,10 +51,28 @@ extension Context {
         return found.out.contains("\"icmt\"<blob>=\"\(secretComment)\"") ? .devsiteApp : .anyProgram
     }
 
+    /// As secretState, with the node's answer: a secret devsite.app stored that the node does not read is unreadable.
+    func secretState(readBy node: NodeAnswer) -> SecretState {
+        let state = secretState()
+        guard case .devsiteApp = state, case let .answered(status) = node,
+              status.route == .noSecret else { return state }
+        return .unreadable
+    }
+
     func secretCheck(_ state: SecretState) -> Check {
         switch state {
         case .devsiteApp:
             .green(.tailscaleSecret, secretLabel)
+        case .unreadable:
+            .red(
+                .tailscaleSecret, secretLabel,
+                """
+                the devsite node cannot read it: another build of devsite.app stored it, \
+                or the login Keychain was locked
+                """,
+                fix: "run `bunx devsite init`. It asks for the secret again.",
+                hasStep: true,
+            )
         case .anyProgram:
             .red(
                 .tailscaleSecret, secretLabel,
@@ -89,10 +101,10 @@ extension Context {
         switch secretState() {
         case .missing:
             return nil
-        case .devsiteApp:
+        case .devsiteApp, .unreadable:
             return .storedByApp
         case .anyProgram:
-            let read = exec("security", ["find-generic-password"] + secretArgs + ["-w"], seconds: TimeLimit.prompt)
+            let read = exec("security", secretReadArgs, seconds: TimeLimit.prompt)
             return read.status == 0 && !read.out.isEmpty ? .readBySecurity(read.out) : nil
         }
     }
@@ -145,18 +157,16 @@ extension Context {
     /// The node reads the route as soon as the setup asks, so the setup says at once which machine it names.
     func reportRoute() async {
         guard let answer = await httpSend("\(nodeUrl)/route", method: "POST", body: nil, headers: [:], seconds: 15),
-              let route = try? JSONDecoder().decode(RouteAnswer.self, from: answer.body)
+              let route = try? JSONDecoder().decode(RouteState.self, from: answer.body)
         else {
             write("  The devsite node did not answer; its log: \(nodeLog)\n")
             return
         }
-        switch route.role {
-        case "main":
-            let ip = route.ip ?? ""
+        switch route {
+        case let .main(ip):
             await waitForRoute(ip)
             write("  The split DNS route for .internal names this machine (\(ip)).\n")
-        case "follower":
-            let (machine, ip) = (route.machine ?? "", route.ip ?? "")
+        case let .follower(machine, ip):
             // A route to a device that is no machine of this user names only its IP.
             write(machine == ip
                 ? """
@@ -167,11 +177,11 @@ extension Context {
                   The split DNS route for .internal names \(machine) (\(ip)); another machine takes it over when \
                 \(machine) goes.\n
                 """)
-        case "no-secret":
+        case .noSecret:
             write("  The devsite node reads no secret from the login Keychain; its log: \(nodeLog)\n")
-        default:
+        case let .unknown(why):
             write(
-                "  The devsite node did not write the route: \(route.why ?? "no reason given"). Its log: \(nodeLog)\n",
+                "  The devsite node did not write the route: \(why). Its log: \(nodeLog)\n",
             )
         }
     }
@@ -182,7 +192,7 @@ extension Context {
             return [Step(text: secretStep, fixes: [.tailscaleSecret], action: .run { try storeOrFail(piped) })]
         }
         guard needed.contains(.tailscaleSecret) else { return [] }
-        if case .missing = state {
+        if [.missing, .unreadable].contains(state) {
             let ask = Step(
                 text: secretStep,
                 details: [
@@ -202,7 +212,7 @@ extension Context {
                 // `security` reads the old item with no prompt, because the item trusts it.
                 let old = exec(
                     "security",
-                    ["find-generic-password"] + secretArgs + ["-w"],
+                    secretReadArgs,
                     seconds: TimeLimit.prompt,
                 )
                 guard old.status == 0, !old.out.isEmpty else { throw StepFailure(storeFailed) }

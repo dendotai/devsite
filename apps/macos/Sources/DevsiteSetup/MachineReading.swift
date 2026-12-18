@@ -88,7 +88,7 @@ extension Context {
         let nodeSection = CheckSection(heading: "devsite node (\(nodeAddress))", checks: nodeChecks(node) + listeners)
         nodeRead(nodeSection)
         let peers = node.isAnswered ? await readPeers() : []
-        let secret = secretState()
+        let secret = secretState(readBy: node)
         let dns = readDns(settings, peers)
         var caddySection = await caddyChecks(
             caddy, settings, cert: certTarget(node),

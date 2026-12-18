@@ -2,11 +2,17 @@
 
 // The Host header parsers below run on the event loop for each request of a page's burst, so they compare bytes: a Swift regex literal is parsed again on each call, which took 40% of the loop's time in a burst and left another node's question waiting in the accept queue (#271).
 
+/// The domain of a name any machine of the tailnet opens; it is the domain of the split DNS route (`splitDnsDomain` in DevsiteMachine, which this module may not import).
+package let tailnetSuffix = ".internal"
+
+/// The two domains of every devsite name: the tailnet's, and `.localhost` for this machine alone. Caddy's route takes both.
+package let nameSuffixes = [tailnetSuffix, ".localhost"]
+
 /// A project's name from a Host header the route sends: `<name>.internal` or `<name>.localhost`, any port.
 package func projectName(ofHost host: String?) -> String? {
     guard let host else { return nil }
     let bare = hostname(of: host.lowercased())
-    for suffix in [".internal", ".localhost"] where bare.hasSuffix(suffix) {
+    for suffix in nameSuffixes where bare.hasSuffix(suffix) {
         let name = bare.dropLast(suffix.count)
         return isName(name) ? String(name) : nil
     }

@@ -19,7 +19,6 @@ usage: devsite node [--port <n>] [--log]
        devsite after-update
        devsite store-secret < secret
        devsite uninstall
-       devsite caddy-files <dir> [--page <file>]
 """
 
 func fail(_ message: String) -> Never {
@@ -80,10 +79,6 @@ if args == ["uninstall"] {
         env: ProcessInfo.processInfo.environment,
         cwd: FileManager.default.currentDirectoryPath,
     ))
-}
-
-if args.first == "caddy-files" {
-    exit(caddyFilesCommand(args: Array(args.dropFirst())))
 }
 
 guard args.first == "node" else { fail(usage) }

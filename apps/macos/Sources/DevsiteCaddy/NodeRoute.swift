@@ -11,6 +11,9 @@ private let passHeader = "Devsite-Pass"
 
 let nodeRouteFile = "node.caddy"
 
+/// The hosts of the route: every name of both domains.
+let nodeRouteHosts = nameSuffixes.map { "*\($0)" }
+
 /// The "node not running" page, from the npm package's assets.
 let nodeDownPage = String(bytes: PackageResources.node_down_html, encoding: .utf8) ?? ""
 
@@ -41,7 +44,7 @@ private func heredocLines(_ page: String, indent: String) throws(StopError) -> [
 func renderNodeRoute(page: String?) throws(StopError) -> String {
     let head = [
         "# devsite: the route for every devsite name, to the devsite node. init writes this file whole.",
-        "*.internal, *.localhost {",
+        "\(nodeRouteHosts.joined(separator: ", ")) {",
         "\ttls {",
         "\t\tissuer internal {",
         "\t\t\tlifetime \(leafLifetime)",
@@ -164,10 +167,21 @@ private func errorLines(down: [String]) -> [String] {
     ]
 }
 
-/// Writes guard.caddy and node.caddy into dir as the setup writes them, for the npm package's tests that run a real Caddy on devsite's route. page nil: the page the setup writes.
-package func writeRouteFiles(into dir: String, page: String?) throws {
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    try renderGuardFile().write(toFile: "\(dir)/\(guardFile)", atomically: true, encoding: .utf8)
-    try renderNodeRoute(page: page ?? nodeDownPage)
-        .write(toFile: "\(dir)/\(nodeRouteFile)", atomically: true, encoding: .utf8)
+/// A file of devsite.d: its name, its text, and what the setup's diff calls a generated file (nil for the guard, which a user's site imports).
+struct DevsiteFile {
+    let name: String
+    let text: String
+    let generated: String?
+}
+
+/// devsite.d as the setup writes it. page: the "node not running" page.
+func devsiteFiles(page: String) throws(StopError) -> [DevsiteFile] {
+    try [
+        DevsiteFile(name: guardFile, text: renderGuardFile(), generated: nil),
+        DevsiteFile(
+            name: nodeRouteFile,
+            text: renderNodeRoute(page: page),
+            generated: "devsite's route to the devsite node",
+        ),
+    ]
 }

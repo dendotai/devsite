@@ -1,4 +1,4 @@
-# e2e — the npm package's tests that start a devsite node, or check devsite's route with a real Caddy (the tags `@devsite-node` and `@caddy`, checks/README.md). They are the slow part of the tests, so they run after the merge, on the push to dev, and a PR into dev waits only for the fast checks. The job `devsite` is listed in checks/ci/after-merge-jobs.json, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when it runs: a PR into dev runs it only while its result on dev is not a pass, or when the PR changes the Caddy version.
+# e2e — the npm package's tests that start a devsite node (the tag `@devsite-node`, checks/README.md). They are the slow part of the tests, so they run after the merge, on the push to dev, and a PR into dev waits only for the fast checks. The job `devsite` is listed in checks/ci/after-merge-jobs.json, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when it runs: a PR into dev runs it only while its result on dev is not a pass.
 # A PR into main is the gate before a release: every test, e2e included, runs on its files before it merges, so publish.yml runs no e2e of its own.
 name: e2e
 
@@ -61,9 +61,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run build:app
-      - run: gh release download "$(cat packages/devsite/tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_mac_arm64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_mac_arm64.tar.gz -C /usr/local/bin caddy
-        env:
-          GH_TOKEN: ${{ github.token }}
       # The package alone: the root `e2e` would also build the debug Swift devsite node, which DEVSITE_TEST_NODE replaces here.
       - run: bun run e2e devsite
         env:

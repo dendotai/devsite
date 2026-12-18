@@ -45,8 +45,8 @@
     "build": "bun build src/cli.ts --outdir dist --target=node --banner '#!/usr/bin/env node'",
     "prepack": "cp ../../README.md ../../LICENSE . && bun run build",
     "typecheck": "tsc --noEmit",
-    "test": "bun test --parallel -t '^(?!.*@(devsite-node|caddy)\\b)'",
-    "e2e": "bun test --parallel -t '@(devsite-node|caddy)\\b'",
+    "test": "bun test --parallel -t '^(?!.*@devsite-node\\b)'",
+    "e2e": "bun test --parallel -t '@devsite-node\\b'",
     "scenarios": "rm -f scenarios.md && DEVSITE_SCENARIOS_FILE=$PWD/scenarios.md bun test tests/init.test.ts"
   },
   "peerDependencies": {

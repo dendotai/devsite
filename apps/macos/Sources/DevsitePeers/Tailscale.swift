@@ -29,10 +29,6 @@ package protocol Tailscale: Sendable {
 
 private let tailscaleSeconds = 3.0
 
-private func ips(of device: [String: Any]) -> [String] {
-    (device["TailscaleIPs"] as? [Any])?.compactMap { $0 as? String } ?? []
-}
-
 /// An IPv4 caller's address on a dual-stack socket, without its `::ffff:` prefix.
 func peerAddress(_ address: String) -> String {
     address.hasPrefix("::ffff:") ? String(address.dropFirst(7)) : address
@@ -53,19 +49,16 @@ package final class MacTailscale: Tailscale {
 
     /// A phone runs no node. A request asks only the machines Tailscale lists as online, which spares a wait on a machine that sleeps; the takeover vote asks every machine.
     package func tailnet() async -> Tailnet? {
-        guard let out = await run(["status", "--json"]),
-              let status = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any],
-              status["BackendState"] as? String == "Running",
-              let own = status["Self"] as? [String: Any],
-              let user = jsonInt(own["UserID"])
+        guard let out = await run(["status", "--json"]), let status = TailscaleStatus(json: out), status.isRunning,
+              let user = jsonInt(status.own["UserID"])
         else { return nil }
+        let (own, devices) = (status.own, status.devices)
         func peer(of device: [String: Any]) -> Peer? {
             guard device["OS"] as? String == "macOS", jsonInt(device["UserID"]) == user,
                   let ip = peerIp(of: ips(of: device)), let machine = device["HostName"] as? String
             else { return nil }
             return Peer(machine: machine, ip: ip)
         }
-        let devices = (status["Peer"] as? [String: Any] ?? [:]).values.compactMap { $0 as? [String: Any] }
         return Tailnet(
             ips: ips(of: own),
             name: own["HostName"] as? String ?? "",

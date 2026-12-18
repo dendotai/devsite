@@ -33,13 +33,6 @@ func rootKey(in storageRoot: String) -> String {
     "\(storageRoot)/pki/authorities/local/root.key"
 }
 
-func firstCertificateDer(_ pem: String) -> Data? {
-    guard let block = pem.firstMatch(of: /-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/) else {
-        return nil
-    }
-    return Data(base64Encoded: String(block.1.filter { !$0.isWhitespace }))
-}
-
 /// macOS's LibreSSL, by its full path, as tests put only stand-ins on PATH.
 private let openssl = "/usr/bin/openssl"
 
