@@ -58,6 +58,8 @@ func caddyProgram() throws -> String {
 final class RealCaddy: Sendable {
     let port: Int
     private let process: Process
+    /// Signalled once Caddy exits. `waitUntilExit` hears of the exit only on the run loop of the thread that started the process, which a test task never runs again.
+    private let exited = DispatchSemaphore(value: 0)
     private let log = NIOLockedValueBox("")
     private let dir: ScratchDir
 
@@ -90,6 +92,7 @@ final class RealCaddy: Sendable {
             }
             log.withLockedValue { $0 += String(bytes: data, encoding: .utf8) ?? "" }
         }
+        process.terminationHandler = { [exited] _ in exited.signal() }
         try process.run()
         let started = await eventually(within: 20) {
             guard self.process.isRunning else { return true }
@@ -108,12 +111,18 @@ final class RealCaddy: Sendable {
         return true
     }
 
-    /// Ends Caddy, and returns once its process is gone.
+    /// Kills Caddy, as a test needs no graceful shutdown, and returns once its process is gone.
     func stop() {
         if process.isRunning {
-            process.terminate()
+            kill(process.processIdentifier, SIGKILL)
         }
-        process.waitUntilExit()
+        // A deadline, so a Caddy that never exits fails its test and keeps the thread pool free.
+        if exited.wait(timeout: .now() + 10) == .timedOut {
+            Issue.record("Caddy (pid \(process.processIdentifier)) did not exit within 10 s of SIGKILL")
+            return
+        }
+        // Signalled again, so a second stop returns too.
+        exited.signal()
     }
 }
 

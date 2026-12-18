@@ -80,70 +80,76 @@ private extension [String: Any] {
     }
 }
 
-@Test func `one route takes every .internal and .localhost name, and guards it before it proxies to the node`() throws {
-    let config = try adapted()
-    #expect(json(config.server.at("routes", 0, "match")) == json(parsing: #"[{"host":["*.internal","*.localhost"]}]"#))
-    let routes = config.devsiteRoutes
-    try #require(routes.count == 4)
-    #expect(json(routes[1]) == json(parsing: #"""
-    {"match":[{"not":[{"remote_ip":{"ranges":["127.0.0.1","::1","100.64.0.0/10"]}}]}],
-     "handle":[{"handler":"static_response","abort":true}]}
-    """#))
-    #expect(json(routes[2]["match"]) == json(parsing: #"[{"header":{"Devsite-Pass":["to-main"]}}]"#))
-    #expect(config.proxyToNode["handler"] as? String == "reverse_proxy")
-    #expect(json(config.proxyToNode["upstreams"]) == json(parsing: #"[{"dial":"127.0.0.1:47380"}]"#))
-}
-
-@Test func `only an answer another machine's node relays is compressed, as it crosses the tailnet`() throws {
-    let encoding = try adapted().devsiteRoutes.filter { route in
-        (route["handle"] as? [[String: Any]])?.contains { $0["handler"] as? String == "encode" } == true
+/// Run apart from the other node tests (scripts/test): each starts Caddy processes, which on GitHub's runner left the nodes too little time.
+struct RealCaddyRoute {
+    @Test func `one route takes every .internal and .localhost name, and guards it before it proxies to the node`(
+    ) throws {
+        let config = try adapted()
+        #expect(json(config.server.at("routes", 0, "match")) ==
+            json(parsing: #"[{"host":["*.internal","*.localhost"]}]"#))
+        let routes = config.devsiteRoutes
+        try #require(routes.count == 4)
+        #expect(json(routes[1]) == json(parsing: #"""
+        {"match":[{"not":[{"remote_ip":{"ranges":["127.0.0.1","::1","100.64.0.0/10"]}}]}],
+         "handle":[{"handler":"static_response","abort":true}]}
+        """#))
+        #expect(json(routes[2]["match"]) == json(parsing: #"[{"header":{"Devsite-Pass":["to-main"]}}]"#))
+        #expect(config.proxyToNode["handler"] as? String == "reverse_proxy")
+        #expect(json(config.proxyToNode["upstreams"]) == json(parsing: #"[{"dial":"127.0.0.1:47380"}]"#))
     }
-    try #require(encoding.count == 1)
-    #expect(json(encoding[0]["match"]) == json(parsing: #"[{"header":{"Devsite-Relayed":["*"]}}]"#))
-    #expect(json(encoding[0].at("handle", 0, "encodings")) == json(parsing: #"{"zstd":{},"gzip":{}}"#))
-}
 
-@Test func `at most 100 connections go from Caddy to the node, under its listen queue`() throws {
-    #expect(try json(adapted().proxyToNode["transport"]) ==
-        json(parsing: #"{"protocol":"http","max_conns_per_host":100}"#))
-}
+    @Test func `only an answer another machine's node relays is compressed, as it crosses the tailnet`() throws {
+        let encoding = try adapted().devsiteRoutes.filter { route in
+            (route["handle"] as? [[String: Any]])?.contains { $0["handler"] as? String == "encode" } == true
+        }
+        try #require(encoding.count == 1)
+        #expect(json(encoding[0]["match"]) == json(parsing: #"[{"header":{"Devsite-Relayed":["*"]}}]"#))
+        #expect(json(encoding[0].at("handle", 0, "encodings")) == json(parsing: #"{"zstd":{},"gzip":{}}"#))
+    }
 
-@Test func `every answer but a WebSocket's 101 tells the browser not to use HTTP/3`() throws {
-    #expect(try json(adapted().proxyToNode["handle_response"]) == json(parsing: #"""
-    [{"match":{"status_code":[2,3,4,5]},
-      "routes":[{"handle":[{"handler":"headers","response":{"deferred":true,"set":{"Alt-Svc":["clear"]}}},
-                           {"handler":"copy_response"}]}]}]
-    """#))
-}
+    @Test func `at most 100 connections go from Caddy to the node, under its listen queue`() throws {
+        #expect(try json(adapted().proxyToNode["transport"]) ==
+            json(parsing: #"{"protocol":"http","max_conns_per_host":100}"#))
+    }
 
-@Test func `each name's certificate is signed at its first handshake, from Caddy's own CA, after the node is asked`(
-) throws {
-    let config = try adapted()
-    #expect(json(config.at("apps", "tls", "automation", "policies")) == json(parsing: #"""
-    [{"subjects":["*.internal","*.localhost"],"issuers":[{"module":"internal","lifetime":432000000000000}],
-      "on_demand":true}]
-    """#))
-    #expect(json(config.at("apps", "tls", "automation", "on_demand")) == json(parsing: #"""
-    {"permission":{"endpoint":"http://127.0.0.1:47380/tls-allowed","module":"http"}}
-    """#))
-}
+    @Test func `every answer but a WebSocket's 101 tells the browser not to use HTTP/3`() throws {
+        #expect(try json(adapted().proxyToNode["handle_response"]) == json(parsing: #"""
+        [{"match":{"status_code":[2,3,4,5]},
+          "routes":[{"handle":[{"handler":"headers","response":{"deferred":true,"set":{"Alt-Svc":["clear"]}}},
+                               {"handler":"copy_response"}]}]}]
+        """#))
+    }
 
-@Test func `a node that does not answer: Caddy answers the 'node not running' page as HTML, with 502`() throws {
-    let handlers = try adapted().downHandlers
-    try #require(handlers.count == 2)
-    #expect(json(handlers[0]) == json(parsing: #"""
-    {"handler":"headers","response":{"set":{"Alt-Svc":["clear"],"Cache-Control":["no-store"],
-     "Connection":["close"],"Content-Type":["text/html; charset=utf-8"]}}}
-    """#))
-    #expect(json(handlers[1]) == json(["handler": "static_response", "status_code": 502, "body": downPage]))
-}
+    @Test func `each name's certificate is signed at its first handshake, from Caddy's own CA, after the node is asked`(
+    ) throws {
+        let config = try adapted()
+        #expect(json(config.at("apps", "tls", "automation", "policies")) == json(parsing: #"""
+        [{"subjects":["*.internal","*.localhost"],"issuers":[{"module":"internal","lifetime":432000000000000}],
+          "on_demand":true}]
+        """#))
+        #expect(json(config.at("apps", "tls", "automation", "on_demand")) == json(parsing: #"""
+        {"permission":{"endpoint":"http://127.0.0.1:47380/tls-allowed","module":"http"}}
+        """#))
+    }
 
-@Test func `the shipped 'node not running' page passes the render checks`() throws {
-    let body = try adapted(page: nodeDownPage).downHandlers.last as? [String: Any]
-    #expect((body?["body"] as? String)?.contains("the devsite node is not running") == true)
-}
+    @Test func `a node that does not answer: Caddy answers the 'node not running' page as HTML, with 502`() throws {
+        let handlers = try adapted().downHandlers
+        try #require(handlers.count == 2)
+        #expect(json(handlers[0]) == json(parsing: #"""
+        {"handler":"headers","response":{"set":{"Alt-Svc":["clear"],"Cache-Control":["no-store"],
+         "Connection":["close"],"Content-Type":["text/html; charset=utf-8"]}}}
+        """#))
+        #expect(json(handlers[1]) == json(["handler": "static_response", "status_code": 502, "body": downPage]))
+    }
 
-@Test func `doctor finds the LAN guard in the route the setup writes, after the encoding of a relayed answer`() throws {
-    let route = try #require(adapted().server.at("routes", 0) as? [String: Any])
-    #expect(sourcesGuardLetsIn(route) == [])
+    @Test func `the shipped 'node not running' page passes the render checks`() throws {
+        let body = try adapted(page: nodeDownPage).downHandlers.last as? [String: Any]
+        #expect((body?["body"] as? String)?.contains("the devsite node is not running") == true)
+    }
+
+    @Test func `doctor finds the LAN guard in the route the setup writes, after the encoding of a relayed answer`(
+    ) throws {
+        let route = try #require(adapted().server.at("routes", 0) as? [String: Any])
+        #expect(sourcesGuardLetsIn(route) == [])
+    }
 }
