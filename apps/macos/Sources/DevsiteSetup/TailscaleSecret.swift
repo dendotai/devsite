@@ -28,11 +28,12 @@ extension CheckId {
     static let tailscaleSecret = CheckId("tailscale-secret")
 }
 
-/// missing: the Keychain holds no secret. anyProgram: it holds one stored before #180, which any program reads with no prompt. devsiteApp: it holds one only devsite.app reads with no prompt.
+/// missing: the Keychain holds no secret. anyProgram: it holds one stored before #180, which any program reads with no prompt. devsiteApp: it holds one only devsite.app reads with no prompt. otherBuild: devsite.app stored it, yet the running node reads none, as the Keychain lets only the build that stored it read it with no prompt.
 enum SecretState {
     case missing
     case anyProgram
     case devsiteApp
+    case otherBuild
 }
 
 enum RouteSecret {
@@ -50,10 +51,25 @@ extension Context {
         return found.out.contains("\"icmt\"<blob>=\"\(secretComment)\"") ? .devsiteApp : .anyProgram
     }
 
+    /// As secretState, with the node's answer: a secret devsite.app stored that the node does not read is another build's.
+    func secretState(readBy node: NodeAnswer) -> SecretState {
+        let state = secretState()
+        guard case .devsiteApp = state, case let .answered(status) = node,
+              status.route == .noSecret else { return state }
+        return .otherBuild
+    }
+
     func secretCheck(_ state: SecretState) -> Check {
         switch state {
         case .devsiteApp:
             .green(.tailscaleSecret, secretLabel)
+        case .otherBuild:
+            .red(
+                .tailscaleSecret, secretLabel,
+                "another build of devsite.app stored it, so the devsite node cannot read it",
+                fix: "run `bunx devsite init`. It asks for the secret again.",
+                hasStep: true,
+            )
         case .anyProgram:
             .red(
                 .tailscaleSecret, secretLabel,
@@ -82,7 +98,7 @@ extension Context {
         switch secretState() {
         case .missing:
             return nil
-        case .devsiteApp:
+        case .devsiteApp, .otherBuild:
             return .storedByApp
         case .anyProgram:
             let read = exec("security", secretReadArgs, seconds: TimeLimit.prompt)
@@ -173,7 +189,7 @@ extension Context {
             return [Step(text: secretStep, fixes: [.tailscaleSecret], action: .run { try storeOrFail(piped) })]
         }
         guard needed.contains(.tailscaleSecret) else { return [] }
-        if case .missing = state {
+        if [.missing, .otherBuild].contains(state) {
             let ask = Step(
                 text: secretStep,
                 details: [
