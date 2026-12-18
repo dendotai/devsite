@@ -58,7 +58,7 @@ func caddyProgram() throws -> String {
 final class RealCaddy: Sendable {
     let port: Int
     private let process: Process
-    /// Signalled once Caddy exits. `waitUntilExit` hears of the exit only on the run loop of the thread that started the process, which a test task never runs again.
+    /// Signalled once Caddy exits. A wait on it ends by a deadline, as `waitUntilExit` once never returned for a Caddy that had exited (docs/limitations.md).
     private let exited = DispatchSemaphore(value: 0)
     private let log = NIOLockedValueBox("")
     private let dir: ScratchDir
