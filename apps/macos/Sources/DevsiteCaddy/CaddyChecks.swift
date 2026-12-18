@@ -1,6 +1,5 @@
 // Caddy's checks: its install, its firewall entry, devsite's route, and its certificates. `doctor` prints them, and the setup plans a step for each red one that has a step.
 import DevsiteMachine
-import DevsiteNodeApi
 import DevsiteSteps
 import Foundation
 
