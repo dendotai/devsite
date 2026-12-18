@@ -9,7 +9,7 @@ package protocol NodeClock: Sendable {
     func every(_ seconds: Double, _ work: @Sendable () async -> Void) async
 }
 
-/// This Mac's time, which goes on while the Mac sleeps.
+/// This machine's time, which goes on while the machine sleeps.
 package struct MacClock: NodeClock {
     package var now: Date {
         Date()

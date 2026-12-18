@@ -7,7 +7,7 @@ import Foundation
 import NIOHTTP1
 import Testing
 
-/// The other machine. The relay opens a real connection to its Tailscale IP, so the IP is one of this Mac.
+/// The other machine. The relay opens a real connection to its Tailscale IP, so the IP is one of this machine.
 private let machineWithCaddy = Peer(machine: "Mac mini", ip: "127.0.0.1")
 
 /// What a relay test sets before the two nodes start.

@@ -1,4 +1,4 @@
-// Where devsite's files and the system's programs sit on this Mac, and the few ways devsite reads and writes a file.
+// Where devsite's files and the system's programs sit on this machine, and the few ways devsite reads and writes a file.
 import Foundation
 
 /// A path outside the home: root-owned files, /Applications, and the programs devsite runs by their full path.

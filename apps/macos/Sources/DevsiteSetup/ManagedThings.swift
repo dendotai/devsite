@@ -1,4 +1,4 @@
-// The list of the things devsite manages on this Mac: the node, the Tailscale secret, Caddy, the Caddy firewall watcher, and dnsmasq. `doctor`, the setup, and `uninstall` go through it, and each entry is a call into the module that owns the thing; only the removal of devsite's own directories, which hold files of several things, is here. The list of their checks is MachineReading.swift, which the start from Finder and the start after an update read too.
+// The list of the things devsite manages on this machine: the node, the Tailscale secret, Caddy, the Caddy firewall watcher, and dnsmasq. `doctor`, the setup, and `uninstall` go through it, and each entry is a call into the module that owns the thing; only the removal of devsite's own directories, which hold files of several things, is here. The list of their checks is MachineReading.swift, which the start from Finder and the start after an update read too.
 import DevsiteCaddy
 import DevsiteDaemons
 import DevsiteMachine

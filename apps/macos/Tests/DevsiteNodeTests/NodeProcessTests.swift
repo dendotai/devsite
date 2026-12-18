@@ -7,7 +7,7 @@ private let devsiteProgram = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent(".build/debug/devsite").path
 
-/// `devsite node` on a scratch home, with nothing of this Mac's setup in reach.
+/// `devsite node` on a scratch home, with nothing of this machine's setup in reach.
 private final class NodeProgram: NodeClient {
     private let process = Process()
     private let out: String

@@ -31,7 +31,7 @@ package protocol SplitDnsRoute: Sendable {
 
 extension SplitDnsApi: SplitDnsRoute {}
 
-/// What the main machine's part takes from this Mac and from Tailscale's API.
+/// What the main machine's part takes from this machine and from Tailscale's API.
 package struct MainMachineSources: Sendable {
     /// The OAuth client secret in the login Keychain; nil for none.
     let secret: @Sendable () async -> String?
@@ -48,7 +48,7 @@ package struct MainMachineSources: Sendable {
         self.servesNames = servesNames
     }
 
-    /// The Keychain, Tailscale's API, and the dnsmasq and Caddy of this Mac.
+    /// The Keychain, Tailscale's API, and the dnsmasq and Caddy of this machine.
     package static func thisMac(_ env: [String: String]) -> Self {
         Self(
             secret: { await readSecret(env: env) }, route: { SplitDnsApi(secret: $0, env: env) },

@@ -1,4 +1,4 @@
-// Whole devsite nodes of several machines in one process, on one tailnet in memory (MemoryTailnet) and one clock that only the test moves (MemoryClock). A test moves the clock with `pass`, which stops at each moment a node waits for and lets the nodes finish their work there, so no heartbeat comes late because the Mac is busy.
+// Whole devsite nodes of several machines in one process, on one tailnet in memory (MemoryTailnet) and one clock that only the test moves (MemoryClock). A test moves the clock with `pass`, which stops at each moment a node waits for and lets the nodes finish their work there, so no heartbeat comes late because the machine is busy.
 import DevsiteMachine
 @testable import DevsiteMainMachine
 @testable import DevsiteNode
@@ -48,7 +48,7 @@ final class TestMachine: Sendable {
         let keychain = NIOLockedValueBox(setUp.secret)
         secret = keychain
         home = setUp.home
-        // Homebrew in a directory that does not exist, so the node repairs nothing of this Mac's.
+        // Homebrew in a directory that does not exist, so the node repairs nothing of this machine's.
         let env = ["DEVSITE_USER_HOME": home.path, "DEVSITE_BREW_PREFIX": "\(home.path)/brew"]
             .merging(setUp.env) { $1 }
         let servesNames = setUp.servesNames

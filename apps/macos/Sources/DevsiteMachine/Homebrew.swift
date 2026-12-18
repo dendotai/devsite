@@ -1,4 +1,4 @@
-// Homebrew on this Mac: its prefix, the program a formula installed, and the service it runs for Caddy.
+// Homebrew on this machine: its prefix, the program a formula installed, and the service it runs for Caddy.
 import Foundation
 
 /// What `brew --prefix` prints; nil with no Homebrew on this machine.

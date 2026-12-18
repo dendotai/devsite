@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds dist/devsite.app for Apple Silicon, at the version in packages/devsite/package.json, in the layout the real-Mac check settled (#177).
-# Usage: apps/macos/build.sh [--published-release] [<signing identity>]. With no identity the app is signed ad hoc, which runs on this Mac only. SIGNING_KEYCHAIN names the keychain that holds the identity.
+# Builds dist/devsite.app for Apple Silicon, at the version in packages/devsite/package.json, in the layout the real-machine check settled (#177).
+# Usage: apps/macos/build.sh [--published-release] [<signing identity>]. With no identity the app is signed ad hoc, which runs on this machine only. SIGNING_KEYCHAIN names the keychain that holds the identity.
 # --published-release turns on the node's updater (ADR 0008); only the release workflow passes it, so a local build never replaces itself with a release.
 set -euo pipefail
 
