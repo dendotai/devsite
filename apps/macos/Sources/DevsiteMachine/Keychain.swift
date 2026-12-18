@@ -8,6 +8,8 @@ package let secretService = "devsite"
 package let secretAccount = "tailscale-oauth-client-secret"
 /// The item as `security` names it.
 package let secretArgs = ["-s", secretService, "-a", secretAccount]
+/// The secret as `security` reads it, for an item stored before #180 and for a test's stand-in.
+package let secretReadArgs = ["find-generic-password"] + secretArgs + ["-w"]
 private let label = "devsite: Tailscale OAuth client secret (dns scope) for the split DNS route"
 /// The setup and `doctor` read this comment through `security`, which shows an item's attributes with no prompt, to tell an item stored this way from one stored before #180.
 package let secretComment = "Only devsite.app reads this secret with no prompt."
@@ -44,7 +46,7 @@ package func storeSecret(_ secret: String) throws(StoreError) {
 /// The node's read. nil when the Keychain holds no secret, is locked, or holds an item stored before #180, which trusts only `security`.
 package func readSecret(env: [String: String]) async -> String? {
     if let program = env.devsite.security {
-        let args = ["find-generic-password"] + secretArgs + ["-w"]
+        let args = secretReadArgs
         let read = await ProgramCall(program, args, env: env, seconds: 3).run()
         return read.status == 0 && !read.out.isEmpty ? read.out : nil
     }

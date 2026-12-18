@@ -77,8 +77,8 @@ extension Context {
         let fetched = temps.write("")
         let keychain = "/Library/Keychains/System.keychain"
         let script = """
-        f=$1; [ -s "$f" ] || { f=$2; curl -s \(shellQuote("\(adminBase)/pki/ca/local")) \
-        | /usr/bin/plutil -extract root_certificate raw -o "$f" - \
+        f=$1; [ -s "$f" ] || { f=$2; curl -s \(shellQuote("\(adminBase)\(caRootApiPath)")) \
+        | /usr/bin/plutil -extract \(caRootField) raw -o "$f" - \
         || { echo "Caddy's admin API gave no CA root" >&2; exit 1; }; }
         out=$(security add-trusted-cert -d -r trustRoot -k \(keychain) "$f" 2>&1); status=$?
         [ -n "$out" ] && printf '%s\\n' "$out" >&2
@@ -133,7 +133,7 @@ extension Context {
         }
         let rootLine = caRoot.map { "      \($0)" } ?? """
               Caddy makes its CA when it first serves a project; then save it with \
-        `curl -s \(adminBase)/pki/ca/local | jq -r .root_certificate > caddy-root.crt`
+        `curl -s \(adminBase)\(caRootApiPath) | jq -r .\(caRootField) > caddy-root.crt`
         """
         write("""
 

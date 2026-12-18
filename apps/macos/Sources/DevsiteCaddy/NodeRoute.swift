@@ -41,7 +41,7 @@ private func heredocLines(_ page: String, indent: String) throws(StopError) -> [
 func renderNodeRoute(page: String?) throws(StopError) -> String {
     let head = [
         "# devsite: the route for every devsite name, to the devsite node. init writes this file whole.",
-        "*.internal, *.localhost {",
+        "\(nameSuffixes.map { "*\($0)" }.joined(separator: ", ")) {",
         "\ttls {",
         "\t\tissuer internal {",
         "\t\t\tlifetime \(leafLifetime)",

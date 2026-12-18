@@ -16,12 +16,6 @@ private let adminSeconds = 2.0
 /// A machine that sleeps or left the tailnet drops the packets, so a relay whose TLS handshake does not end in this time gives up. The answer has no limit, as a dev server can take long to build a page, while that machine answers (SilenceWatch). The connect, TLS, and the first SETTINGS frame take 3 round trips, about 0.6 s when Tailscale carries the path through a relay server, and a lost SYN adds 1 s (#271).
 private let connectMilliseconds: Int64 = 2500
 
-/// The DER bytes of a PEM certificate.
-private func der(ofPem pem: String) -> Data? {
-    let body = pem.split(separator: "\n").filter { !$0.hasPrefix("-----") }.joined()
-    return Data(base64Encoded: body)
-}
-
 /// Why the check of a certificate failed, for the page the browser gets.
 private func failure(ofTrust error: CFError?) -> ForwardFailure {
     let code = error.map { CFErrorGetCode($0) } ?? 0
@@ -150,14 +144,13 @@ final class Relay: Sendable {
             return kept
         }
         let admin = caddyAdminUrl(env)
-        guard let url = URL(string: "\(admin)/pki/ca/local") else { return nil }
+        guard let url = URL(string: "\(admin)\(caRootApiPath)") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: adminSeconds)
         // Caddy's admin API answers 403 to a request with an empty origin.
         request.setValue(admin, forHTTPHeaderField: "origin")
         guard let (data, response) = try? await adminSession.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let pem = body["root_certificate"] as? String, let bytes = der(ofPem: pem)
+              let pem = caRootPem(inAnswer: data), let bytes = firstCertificateDer(pem)
         else { return nil }
         root.withLockedValue { $0 = bytes }
         return bytes

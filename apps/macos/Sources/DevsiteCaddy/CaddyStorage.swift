@@ -63,8 +63,8 @@ extension Context {
         if let root = storage.root {
             return rootCrt(in: root)
         }
-        guard let answer = await caddy("/pki/ca/local"), answer.succeeded,
-              let pem = (answer.json() as? [String: Any])?["root_certificate"] as? String else { return nil }
+        guard let answer = await caddy(caRootApiPath), answer.succeeded,
+              let pem = caRootPem(inAnswer: answer.body) else { return nil }
         try? FileManager.default.createDirectory(
             atPath: (fallback as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
         )
