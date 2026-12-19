@@ -18,17 +18,26 @@ work=$RUNNER_TEMP/install-check
 mkdir -p "$work"
 export NO_COLOR=1
 
-# The doctor checks a runner fails, matched by a part of their label. A red check not listed fails the job.
-# - Tailscale: the runner has no Tailscale, so no tailnet, no other machine, and no split DNS route.
-# - The CA root: macOS trusts it only after a person confirms at the machine's screen.
+# The labels of the checks a runner fails. A red check not listed, after a setup run or in doctor, fails the job.
 # - Signed by devsite: the job builds devsite.app ad hoc, with no secret; the `app` job of publish.yml checks the Developer ID signature on each release.
+# The runner has no Tailscale, so setup and doctor show no Tailscale, dnsmasq, or other machines' checks.
 expected_red=(
-  "Tailscale"
-  "tailnet"
-  "other machines"
-  "CA root"
   "the devsite node runs from devsite.app, signed by devsite"
 )
+
+# Fails when the checks in $1 hold a red one not in expected_red; $2 names the run.
+only_expected_red() {
+  local label red unexpected=""
+  while IFS= read -r label; do
+    red=false
+    for known in "${expected_red[@]}"; do
+      [ "$label" = "$known" ] && red=true
+    done
+    [ "$red" = true ] || unexpected+="  $label"$'\n'
+  done < <(tr -d '\r' <"$1" | sed -n 's/^  ✗ \(.*\)$/\1/p' | sed 's/ — .*$//')
+  [ -z "$unexpected" ] || fail "$2 shows red checks a runner should pass:
+$unexpected"
+}
 
 version_of() {
   plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist"
@@ -67,6 +76,10 @@ run_setup() {
   local code=0
   yes | script -q "$work/setup-$1.log" "$devsite" setup || code=$?
   echo "devsite setup exited with $code"
+  sed -n '/Checks after this run/,$p' "$work/setup-$1.log" >"$work/setup-$1-after.log"
+  # A setup with no step prints no checks after its run, only the checks before.
+  [ -s "$work/setup-$1-after.log" ] || cp "$work/setup-$1.log" "$work/setup-$1-after.log"
+  only_expected_red "$work/setup-$1-after.log" "devsite setup ($1 run)"
 }
 
 echo "::group::Install the newest release's devsite.app"
@@ -115,9 +128,5 @@ code=0
 "$devsite" doctor >"$work/doctor.log" 2>&1 || code=$?
 cat "$work/doctor.log"
 echo "::endgroup::"
-unexpected=$(grep '^  ✗ ' "$work/doctor.log" | grep -v -F "${expected_red[@]/#/-e}" || true)
-if [ -n "$unexpected" ]; then
-  fail "devsite doctor shows red checks a runner should pass:
-$unexpected"
-fi
+only_expected_red "$work/doctor.log" "devsite doctor"
 echo "devsite doctor exited with $code; every red check is one a runner cannot pass."
