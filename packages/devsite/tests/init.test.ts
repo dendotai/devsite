@@ -53,6 +53,11 @@ function serveRelease(tag: string, assets = ["devsite-macos-arm64.tar.gz"]) {
       downloads.push(path);
       return new Response("archive bytes");
     },
+    // Bun answers a thrown handler with a bare 500; the test log then shows why.
+    error(e) {
+      console.error("release server:", e);
+      return new Response(String(e), { status: 500 });
+    },
   });
   testServers.push(server);
   return { url: `http://127.0.0.1:${server.port}/appcast.xml`, downloads };
