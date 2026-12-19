@@ -125,7 +125,10 @@ jobs:
     needs: version
     if: needs.version.outputs.version != ''
     runs-on: macos-26
-    environment: prod
+    # `deployment: false` reads the environment's secrets and variables without a deployment entry, as Stack's prod-variables.yml does: this job deploys nothing.
+    environment:
+      name: prod
+      deployment: false
     timeout-minutes: 30
     permissions:
       contents: read
@@ -152,6 +155,8 @@ jobs:
           # codesign says only "no identity found"; this list names what the keychain holds and why an identity is not valid.
           security find-identity -p codesigning "$keychain"
           security find-identity -v -p codesigning "$keychain" | grep -q '"Developer ID Application: ' || { echo "::error::The keychain holds no valid Developer ID Application identity"; exit 1; }
+          # On GitHub's macOS runner, codesign finds no identity in a keychain that is not on the user's search list, even with --keychain naming it; a run on the runner showed it.
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
         env:
           CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
@@ -213,7 +218,9 @@ jobs:
   upload:
     needs: [version, publish]
     runs-on: ubuntu-26.04
-    environment: prod
+    environment:
+      name: prod
+      deployment: false
     timeout-minutes: 10
     permissions:
       contents: write # uploads the app to the release
