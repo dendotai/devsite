@@ -7,7 +7,7 @@
 # - The push to dev runs the listed `every-merge` jobs only: the PR ran the rest.
 # - A PR into dev runs a listed job while its result on dev is not a pass (get-failed-dev-jobs.sh), so the PR shows the break and proves its fix, or when the PR changes a path its `runOnPrWhenChanged` names.
 # - A PR into main is the gate before a release: it runs every job, but skips the `every-merge` jobs when the run on dev already tested the same files.
-# - Any other run (a schedule, a run by hand, a release workflow's call on the push to main) runs every job.
+# - Any other run (a schedule, a run by hand) runs every job.
 #
 #   choose-jobs.sh <workflow file>
 #
