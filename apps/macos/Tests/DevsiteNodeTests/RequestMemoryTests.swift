@@ -51,7 +51,7 @@ private func expectNoRequestInMemory() async throws {
         defer { node.stop(); vite.stop() }
         try await node.start("web", on: vite)
         let left = try await RawConnection.get("/wait", host: "web.internal", nodePort: node.port)
-        #expect(await vite.holds(1))
+        await vite.expectHolding(1, while: left)
         try await expectOneRequestInMemory(nodes: 1)
         left.close()
         try await expectNoRequestInMemory()
@@ -73,7 +73,7 @@ private func expectNoRequestInMemory() async throws {
         try await relayMachines { _, here, there, _ in
             try await there.start("web", on: vite)
             let left = try await RawConnection.get("/wait", host: "web.internal", nodePort: here.port)
-            #expect(await vite.holds(1))
+            await vite.expectHolding(1, while: left)
             try await expectOneRequestInMemory(nodes: 2)
             left.close()
             try await expectNoRequestInMemory()

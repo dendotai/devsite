@@ -27,13 +27,13 @@ expected_red=(
 
 # Fails when the checks in $1 hold a red one not in expected_red; $2 names the run.
 only_expected_red() {
-  local label red unexpected=""
+  local label known listed unexpected=""
   while IFS= read -r label; do
-    red=false
+    listed=false
     for known in "${expected_red[@]}"; do
-      [ "$label" = "$known" ] && red=true
+      [ "$label" = "$known" ] && listed=true
     done
-    [ "$red" = true ] || unexpected+="  $label"$'\n'
+    [ "$listed" = true ] || unexpected+="  $label"$'\n'
   done < <(tr -d '\r' <"$1" | sed -n 's/^  ✗ \(.*\)$/\1/p' | sed 's/ — .*$//')
   [ -z "$unexpected" ] || fail "$2 shows red checks a runner should pass:
 $unexpected"
@@ -52,7 +52,7 @@ fail() {
   exit 1
 }
 
-# The node's answer to GET /status; empty when it does not answer.
+# The node's answer to GET /status.
 node_status() {
   curl -fsS --max-time 2 http://127.0.0.1:47380/status 2>/dev/null || true
 }
@@ -83,11 +83,14 @@ run_setup() {
 }
 
 echo "::group::Install the newest release's devsite.app"
-if gh release download --repo "$GITHUB_REPOSITORY" --pattern devsite-macos-arm64.tar.gz --dir "$work" 2>"$work/download.err"; then
+# Only a release with no app falls back; a failed call fails the job, so the check never shrinks unseen.
+assets=$(gh release view --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+if grep -qx devsite-macos-arm64.tar.gz <<<"$assets"; then
+  gh release download --repo "$GITHUB_REPOSITORY" --pattern devsite-macos-arm64.tar.gz --dir "$work"
   tar -xzf "$work/devsite-macos-arm64.tar.gz" -C "$work"
   ditto "$work/devsite.app" "$app"
 else
-  echo "::notice::The newest release has no devsite-macos-arm64.tar.gz, so the branch's build is installed first and replaced by itself: $(cat "$work/download.err")"
+  echo "::notice::The newest release has no devsite-macos-arm64.tar.gz, so the branch's build is installed first and replaced by itself."
   ditto "$branch_app" "$app"
 fi
 first_version=$(version_of "$app")

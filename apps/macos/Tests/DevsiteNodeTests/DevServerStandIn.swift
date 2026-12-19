@@ -1,9 +1,8 @@
+// A stand-in dev server on 127.0.0.1, which also stands in for any other HTTP program on a port: it counts its connections, and a test says what it answers.
 import NIOConcurrencyHelpers
 import NIOCore
 import NIOHTTP1
 import NIOPosix
-
-// A stand-in dev server on 127.0.0.1, which also stands in for any other HTTP program on a port: it counts its connections, and a test says what it answers.
 import Testing
 
 /// What the stand-in dev server does with one request.
@@ -118,15 +117,8 @@ final class DevServer: @unchecked Sendable {
         held.withLockedValue(\.count)
     }
 
-    /// Whether so many requests wait for `release()`, now or soon.
-    func holds(_ count: Int) async -> Bool {
-        await eventually(within: 60) { heldCount == count }
-    }
-
-    /// Expects `holds(count)` while the visit that should reach it waits: a visit that ends first fails the test with its answer, so the failure says why the request never came.
-    func expectHolding(
-        _ count: Int, while visit: Task<Answer, any Error>,
-    ) async {
+    /// Expects so many requests to wait for `release()`, now or soon, while the visit that should reach it waits: a visit that ends first fails the test with its answer, so the failure says why the request never came.
+    func expectHolding(_ count: Int, while visit: Task<Answer, any Error>) async {
         let ended = NIOLockedValueBox<Result<Answer, any Error>?>(nil)
         let watch = Task {
             let result = await visit.result
@@ -145,6 +137,16 @@ final class DevServer: @unchecked Sendable {
         case nil:
             Issue.record("no visit reached the dev server within 60 s")
         }
+    }
+
+    /// As above, for a request sent on a raw connection.
+    func expectHolding(_ count: Int, while connection: RawConnection) async {
+        _ = await eventually(within: 60) { heldCount == count || connection.answerSoFar != nil }
+        if heldCount == count {
+            return
+        }
+        Issue.record(connection.answerSoFar.map { "the request ended before it reached the dev server: \($0)" }
+            ?? "no request reached the dev server within 60 s")
     }
 
     func stop() {

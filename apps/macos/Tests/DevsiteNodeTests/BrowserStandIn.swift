@@ -167,6 +167,11 @@ final class RawConnection: Sendable {
         channel = try await opening { $0.pipeline.addHandler(reads) }.get()
     }
 
+    /// What came back so far; nil while the request still waits, with no answer and the connection open.
+    var answerSoFar: String? {
+        reader.got.withLockedValue { $0.text.isEmpty && !$0.closed ? nil : $0.text }
+    }
+
     /// A GET of the path, with no end of the connection after it.
     static func get(_ path: String, host: String, nodePort: Int) async throws -> RawConnection {
         let connection = try await RawConnection(nodePort: nodePort)

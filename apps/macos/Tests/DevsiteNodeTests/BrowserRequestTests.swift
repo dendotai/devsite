@@ -59,7 +59,7 @@ struct ALiveProject {
         defer { node.stop(); vite.stop() }
         try await node.start("web", on: vite)
         let browser = try await RawConnection.get("/", host: "web.internal", nodePort: node.port)
-        #expect(await vite.holds(1))
+        await vite.expectHolding(1, while: browser)
         browser.close()
         #expect(await eventually(within: 60) { vite.counts.withLockedValue(\.closed) >= 1 })
         #expect(try await node.status().projects["web"]?.live == true)

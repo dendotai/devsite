@@ -37,12 +37,12 @@ package enum ForwardFailure: Error {
     case tls(String)
     case gone
 
-    package init(_ error: Error) {
+    init(_ error: Error) {
         self = error as? ForwardFailure ?? .unreachable(String(describing: error))
     }
 
     /// Why the connection failed, for the log; the page names the machine and the address only.
-    package var cause: String? {
+    var cause: String? {
         if case let .unreachable(cause) = self { cause } else { nil }
     }
 }
