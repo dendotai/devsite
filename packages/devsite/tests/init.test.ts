@@ -23,28 +23,39 @@ function serveNodeOf(version: string) {
   process.env.DEVSITE_NODE = `http://127.0.0.1:${node.port}`;
 }
 
-// A release server as GitHub's API gives it: the newest release's JSON, with devsite-macos-arm64.tar.gz among its assets.
+// A release server as releases.den.ai gives it: the update feed whose one item is the newest release, as generate_appcast writes it, its enclosure the first of assets.
 function serveRelease(tag: string, assets = ["devsite-macos-arm64.tar.gz"]) {
   const downloads: string[] = [];
+  const version = tag.replace(/^v/, "");
   const server: ReturnType<typeof Bun.serve> = Bun.serve({
     port: 0,
     fetch(req): Response {
       const path = new URL(req.url).pathname;
-      if (path === "/latest") {
-        return Response.json({
-          tag_name: tag,
-          assets: assets.map((name) => ({
-            name,
-            browser_download_url: `http://127.0.0.1:${server.port}/download/${name}`,
-          })),
-        });
+      if (path === "/appcast.xml") {
+        const enclosure = `http://127.0.0.1:${server.port}/${version}/${assets[0]}`;
+        return new Response(
+          `<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>devsite</title>
+        <item>
+            <title>${version}</title>
+            <sparkle:version>${version}</sparkle:version>
+            <sparkle:shortVersionString>${version}</sparkle:shortVersionString>
+            <enclosure url="${enclosure}" length="13" type="application/octet-stream"/>
+        </item>
+    </channel>
+</rss>
+`,
+          { headers: { "Content-Type": "application/xml" } },
+        );
       }
       downloads.push(path);
       return new Response("archive bytes");
     },
   });
   testServers.push(server);
-  return { url: `http://127.0.0.1:${server.port}/latest`, downloads };
+  return { url: `http://127.0.0.1:${server.port}/appcast.xml`, downloads };
 }
 
 type Setup = {
@@ -114,7 +125,7 @@ test("init runs devsite.app's setup with its flags, and exits with the setup's c
 test("init installs a missing app from the newest release, then runs its setup", async () => {
   const release = serveRelease("v9.9.9");
   const r = await init(["init"], { release, app: false });
-  expect(release.downloads).toEqual(["/download/devsite-macos-arm64.tar.gz"]);
+  expect(release.downloads).toEqual(["/9.9.9/devsite-macos-arm64.tar.gz"]);
   expect(r.ran().at(-1)).toBe(`${r.program} setup`);
 });
 
@@ -139,7 +150,7 @@ test("init downloads the app of the newest release and installs it in /Applicati
   const checked: string[] = [];
   const r = await install({ release, app: false, signed: (app) => checked.push(app) > 0 });
   expect(r.error).toBeNull();
-  expect(release.downloads).toEqual(["/download/devsite-macos-arm64.tar.gz"]);
+  expect(release.downloads).toEqual(["/9.9.9/devsite-macos-arm64.tar.gz"]);
   // The unpacked app is checked before it moves into /Applications.
   expect(checked).toHaveLength(1);
   expect(checked[0]).not.toBe(r.app);
@@ -159,7 +170,7 @@ test("a release with no devsite-macos-arm64.tar.gz: init names it and installs n
   const release = serveRelease("v9.9.9", ["devsite-9.9.9.tgz"]);
   const r = await install({ release, app: false });
   expect(r.error?.message).toBe(
-    "init could not download devsite.app: the newest release (v9.9.9) has no devsite-macos-arm64.tar.gz",
+    "init could not download devsite.app: the newest release (9.9.9) has no devsite-macos-arm64.tar.gz",
   );
 });
 

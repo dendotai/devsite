@@ -83,15 +83,20 @@ run_setup() {
 }
 
 echo "::group::Install the newest release's devsite.app"
-# Only a release with no app falls back; a failed call fails the job, so the check never shrinks unseen.
-assets=$(gh release view --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-if grep -qx devsite-macos-arm64.tar.gz <<<"$assets"; then
-  gh release download --repo "$GITHUB_REPOSITORY" --pattern devsite-macos-arm64.tar.gz --dir "$work"
+# The newest release as bunx devsite init finds it: the item of the update feed on releases.den.ai. Only a feed that does not exist yet falls back; any other failure fails the job, so the check never shrinks unseen.
+feed_code=$(curl -sS -o "$work/appcast.xml" -w '%{http_code}' https://releases.den.ai/devsite/appcast.xml)
+if [ "$feed_code" = 200 ]; then
+  archive_url=$(sed -n 's/.*<enclosure[^>]* url="\([^"]*\)".*/\1/p' "$work/appcast.xml" | head -n 1)
+  [ -n "$archive_url" ] || { echo "::error::The update feed has no enclosure"; exit 1; }
+  curl -fsSL -o "$work/devsite-macos-arm64.tar.gz" "$archive_url"
   tar -xzf "$work/devsite-macos-arm64.tar.gz" -C "$work"
   ditto "$work/devsite.app" "$app"
-else
-  echo "::notice::The newest release has no devsite-macos-arm64.tar.gz, so the branch's build is installed first and replaced by itself."
+elif [ "$feed_code" = 404 ]; then
+  echo "::notice::releases.den.ai has no update feed yet, so the branch's build is installed first and replaced by itself."
   ditto "$branch_app" "$app"
+else
+  echo "::error::https://releases.den.ai/devsite/appcast.xml answered HTTP $feed_code"
+  exit 1
 fi
 first_version=$(version_of "$app")
 echo "devsite.app $first_version is in /Applications"
