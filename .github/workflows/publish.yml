@@ -83,7 +83,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs.tag }}
 
-  # The node runs as devsite.app (#112): this job builds the app at the released version, signs it with the Developer ID certificate, starts the node from it, notarizes and staples it, and packs it into devsite-macos-arm64.tar.gz. It signs the update feed with devsite's EdDSA key, attaches the .tar.gz and devsite.app.zip to the release, and uploads the .tar.gz and the feed to https://releases.den.ai/devsite/, where installed apps find the update (ADR 0008). A node that does not answer, or a feed that cannot be signed, fails the job before any upload.
+  # The node runs as devsite.app (#112): this job builds the app at the released version, signs it with the Developer ID certificate, starts the node from it, notarizes and staples it, and packs it into devsite-macos-arm64.tar.gz. It signs the update feed with devsite's EdDSA key, attaches the .tar.gz to the release, and uploads the .tar.gz and the feed to https://releases.den.ai/devsite/, where installed apps find the update (ADR 0008). A node that does not answer, or a feed that cannot be signed, fails the job before any upload.
   app:
     needs: publish
     if: needs.publish.outputs.tag != ''
@@ -146,12 +146,11 @@ jobs:
           ASC_KEY: ${{ secrets.ASC_KEY }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      # devsite.app.zip stays for `bunx devsite init` of an older devsite. --no-mac-metadata keeps macOS's ._ files out of the archive.
+      # --no-mac-metadata keeps macOS's ._ files out of the archive.
       - name: Pack the app
         run: |
           mkdir "$RUNNER_TEMP/feed"
           tar --no-mac-metadata -czf "$RUNNER_TEMP/feed/devsite-macos-arm64.tar.gz" -C dist devsite.app
-          ditto -c -k --keepParent dist/devsite.app "$RUNNER_TEMP/devsite.app.zip"
       # Sparkle's tools come with the Sparkle the node links (apps/macos/Package.resolved), which the app's build fetched. generate_appcast exits 0 and writes no signature when the key does not match SUPublicEDKey in the app's Info.plist, so the grep fails the job before any upload.
       - name: Sign the update feed
         run: |
@@ -163,7 +162,7 @@ jobs:
           grep -q 'sparkle:edSignature=' "$RUNNER_TEMP/feed/appcast.xml"
         env:
           SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
-      - run: gh release upload --clobber "$TAG" "$RUNNER_TEMP/feed/devsite-macos-arm64.tar.gz" "$RUNNER_TEMP/devsite.app.zip"
+      - run: gh release upload --clobber "$TAG" "$RUNNER_TEMP/feed/devsite-macos-arm64.tar.gz"
         env:
           GH_TOKEN: ${{ github.token }}
       - run: bun scripts/upload-app-release.ts "${TAG#v}" "$RUNNER_TEMP/feed/devsite-macos-arm64.tar.gz" "$RUNNER_TEMP/feed/appcast.xml"

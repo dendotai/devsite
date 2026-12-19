@@ -21,6 +21,21 @@ function refuseRoot(ctx: CliContext): boolean {
   return true;
 }
 
+// devsite.app is built for Apple Silicon (`build.sh --arch arm64`) and macOS 13 (`LSMinimumSystemVersion`): on another machine it would install and not start. An answer init cannot read stops nothing.
+function refuseUnsupportedMachine(ctx: CliContext): boolean {
+  const arm = ctx.runCommand("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], { capture: true });
+  // An Intel machine has no hw.optional.arm64, so sysctl fails there.
+  const intel = arm.error === undefined && (arm.status !== 0 || arm.stdout.trim() === "0");
+  const version = ctx.runCommand("/usr/bin/sw_vers", ["-productVersion"], { capture: true });
+  const shown = version.stdout.trim();
+  const major = Number(shown.split(".")[0]);
+  const old = version.status === 0 && shown !== "" && Number.isInteger(major) && major < 13;
+  if (!intel && !old) return false;
+  const reason = intel ? "this machine has an Intel chip" : `this machine runs macOS ${shown}`;
+  ctx.stderr.write(`devsite.app needs Apple Silicon and macOS 13 or later; ${reason}.\n`);
+  return true;
+}
+
 type InitOptions = { dryRun: boolean; ca?: string; tailscaleSecret?: string; peerPort?: string };
 
 // The flags of devsite.app's `setup`, which are init's own.
@@ -35,7 +50,7 @@ function setupArgs({ dryRun, ca, tailscaleSecret, peerPort }: InitOptions): stri
 
 // init installs devsite.app when it is missing or older than the newest release, then runs the app's `setup` in this terminal, with init's flags (ADR 0007). --dry-run installs nothing: it names the app it would install, then runs the installed app's `setup --dry-run`.
 export async function init(opts: InitOptions, ctx: CliContext = processContext()): Promise<number> {
-  if (refuseRoot(ctx)) return 1;
+  if (refuseRoot(ctx) || refuseUnsupportedMachine(ctx)) return 1;
   if (opts.dryRun) {
     const release = await releaseToInstall(ctx);
     if (release !== null) {
