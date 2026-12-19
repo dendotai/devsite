@@ -1,4 +1,4 @@
-// How init installs devsite.app (ADR 0007): downloaded from the newest GitHub release into /Applications with no sudo; the app's `setup` then registers the node as the app's own agent, so macOS starts it at login and names devsite in Login Items.
+// How init installs devsite.app (ADR 0007): downloaded from the newest release on releases.den.ai into /Applications with no sudo; the app's `setup` then registers the node as the app's own agent, so macOS starts it at login and names devsite in Login Items.
 import {
   cpSync,
   existsSync,
@@ -23,8 +23,8 @@ export const appNode = (ctx: CliContext) => join(appPath(ctx), "Contents", "MacO
 export const TEAM_ID = "HYZ7NPA77G";
 const SIGNED_BY_DEVSITE = `=anchor apple generic and certificate leaf[subject.OU] = "${TEAM_ID}"`;
 
-// The newest release, as GitHub's API names it. DEVSITE_RELEASE_URL points it at a local server in tests.
-const RELEASE_URL = "https://api.github.com/repos/dendotai/devsite/releases/latest";
+// The update feed the node's Sparkle reads, whose item is the newest release. DEVSITE_RELEASE_URL points it at a local server in tests.
+const RELEASE_URL = "https://releases.den.ai/devsite/appcast.xml";
 const APP_ASSET = "devsite-macos-arm64.tar.gz";
 
 export type NodeAnswer = { ok: true; status: Status } | { ok: false; why: string };
@@ -80,23 +80,19 @@ type ReleaseAnswer = { ok: true; release: Release } | { ok: false; why: string }
 async function newestRelease(ctx: CliContext): Promise<ReleaseAnswer> {
   const url = ctx.env.DEVSITE_RELEASE_URL || RELEASE_URL;
   try {
-    const res = await fetch(url, {
-      headers: { Accept: "application/vnd.github+json" },
-      signal: AbortSignal.timeout(10_000),
-    });
+    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return { ok: false, why: `${url} answered HTTP ${res.status}` };
-    const body = (await res.json()) as {
-      tag_name?: string;
-      assets?: { name: string; browser_download_url: string }[];
-    };
-    const archive = body.assets?.find((a) => a.name === APP_ASSET)?.browser_download_url;
-    if (body.tag_name === undefined || archive === undefined) {
+    // The feed holds one item, the newest release, as the publish run's generate_appcast writes it.
+    const feed = await res.text();
+    const version = feed.match(/<sparkle:shortVersionString>([^<]+)<\//)?.[1];
+    const archive = feed.match(/<enclosure\s[^>]*url="([^"]+)"/)?.[1]?.replaceAll("&amp;", "&");
+    if (version === undefined || !archive?.endsWith(`/${APP_ASSET}`)) {
       return {
         ok: false,
-        why: `the newest release (${body.tag_name ?? "no tag"}) has no ${APP_ASSET}`,
+        why: `the newest release (${version ?? "no version"}) has no ${APP_ASSET}`,
       };
     }
-    return { ok: true, release: { version: body.tag_name.replace(/^v/, ""), archive } };
+    return { ok: true, release: { version, archive } };
   } catch (e) {
     return { ok: false, why: `${url} did not answer (${(e as Error).message})` };
   }

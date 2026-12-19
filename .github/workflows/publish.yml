@@ -1,4 +1,4 @@
-# Releases @den-ai/devsite from main. semantic-release computes the version from the commits since the last release tag (fix, perf, docs -> patch, feat -> minor, a `!` after any type or a BREAKING CHANGE footer -> major), pushes the tag, writes GitHub release notes, and publishes to npm — or exits without releasing when nothing releasable landed.
+# Releases @den-ai/devsite from main. semantic-release computes the version from the commits since the last release tag (fix, perf, docs -> patch, feat -> minor, a `!` after any type or a BREAKING CHANGE footer -> major), pushes the tag, writes GitHub release notes, and publishes to npm — or exits without releasing when nothing releasable landed. devsite.app is built, signed, and notarized at that version before npm publishes, and uploaded after.
 # packages/devsite/package.json stays at 0.0.0 on purpose: the real version lives in git tags and on npm, so no release commits ever land on main.
 # Auth is trusted publishing (OIDC): npmjs.com trusts this exact workflow file in this repo, so no token or secret exists anywhere. Provenance is automatic.
 # The publish job waits for the gate `checks`, which runs no check again: it reads every check that ran on the release PR's head, the slow ones after the merge into dev included, and passes only when all of them passed (scripts/wait-for-release-checks.sh).
@@ -33,8 +33,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  publish:
+  # The version this run releases, read before anything is published, so the app is built, signed, and notarized at it first: a failed app job then publishes nothing. Empty when nothing releasable landed, and every later job skips.
+  version:
     needs: checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the dry run still checks it may push (`git push --dry-run`); it pushes nothing
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # semantic-release reads every tag and commit since the last release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile --cwd .github
+      # `--plugins` leaves out @semantic-release/npm, as the `semantic-release-dry-run` job in ci.yml does: its check exchanges an OIDC token that npmjs.com issues only to the publish job.
+      - id: next
+        run: |
+          .github/node_modules/.bin/semantic-release --dry-run --plugins @semantic-release/commit-analyzer,@semantic-release/release-notes-generator,@semantic-release/github | tee "$RUNNER_TEMP/dry-run.log"
+          echo "version=$(sed -n 's/.*The next release version is \([0-9][^ ]*\).*/\1/p' "$RUNNER_TEMP/dry-run.log" | head -1)" >> "$GITHUB_OUTPUT"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    needs: [version, app]
+    if: needs.version.outputs.version != ''
     runs-on: ubuntu-26.04
     outputs:
       tag: ${{ steps.release.outputs.tag }}
@@ -59,12 +86,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The npm plugin runs `npm version` in packages/devsite (`pkgRoot`), and in a workspace npm then reinstalls every workspace with npm over bun's install. Off, the step only writes the version.
           NPM_CONFIG_WORKSPACES_UPDATE: "false"
-      # Empty when nothing was released.
+      # The app was built at the version the dry run read; a release at any other version fails here, before the app is uploaded.
       - name: Name the release tag
         id: release
         run: |
           git fetch --tags --quiet
-          echo "tag=$(git tag --points-at "$GITHUB_SHA" | grep '^v' | head -1 || true)" >> "$GITHUB_OUTPUT"
+          tag=$(git tag --points-at "$GITHUB_SHA" | grep '^v' | head -1 || true)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          [ "$tag" = "v$VERSION" ] || { echo "::error::semantic-release released '$tag', but the app was built as v$VERSION"; exit 1; }
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
       # PRs to main are opened as "Release TBD" — the version does not exist until this run computes it. Once npm has the release, this step writes the real title ("Release v1.2.3") onto the PR whose merge triggered the run. Cosmetic and best-effort: by this point the release is already published, so a failure here must not paint the whole run red (continue-on-error).
       - name: Retitle the merged PR with the released version
         continue-on-error: true
@@ -89,17 +120,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.release.outputs.tag }}
 
-  # The node runs as devsite.app (#112): this job builds the app at the released version, signs it with the Developer ID certificate, starts the node from it, notarizes and staples it, and packs it into devsite-macos-arm64.tar.gz. It signs the update feed with devsite's EdDSA key, attaches the .tar.gz to the release, and uploads the .tar.gz and the feed to https://releases.den.ai/devsite/, where installed apps find the update (ADR 0008). A node that does not answer, or a feed that cannot be signed, fails the job before any upload.
+  # The node runs as devsite.app (#112): this job builds the app at the version the dry run read, signs it with the Developer ID certificate, starts the node from it, notarizes and staples it, packs it into devsite-macos-arm64.tar.gz, and signs the update feed with devsite's EdDSA key, all before npm publishes, so a failure here releases nothing. The `upload` job puts both online after npm (ADR 0008).
   app:
-    needs: publish
-    if: needs.publish.outputs.tag != ''
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: macos-26
     environment: prod
     timeout-minutes: 30
     permissions:
-      contents: write # uploads the app to the release
+      contents: read
     env:
-      TAG: ${{ needs.publish.outputs.tag }}
+      TAG: v${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -118,6 +149,9 @@ jobs:
           security unlock-keychain -p "$password" "$keychain"
           security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          # codesign says only "no identity found"; this list names what the keychain holds and why an identity is not valid.
+          security find-identity -p codesigning "$keychain"
+          security find-identity -v -p codesigning "$keychain" | grep -q '"Developer ID Application: ' || { echo "::error::The keychain holds no valid Developer ID Application identity"; exit 1; }
           echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
         env:
           CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
@@ -168,6 +202,31 @@ jobs:
           grep -q 'sparkle:edSignature=' "$RUNNER_TEMP/feed/appcast.xml"
         env:
           SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devsite-app
+          path: ${{ runner.temp }}/feed/
+          if-no-files-found: error
+          retention-days: 7
+
+  # After npm has the release: the signed app goes to the GitHub release and, with its feed, to https://releases.den.ai/devsite/, where installed apps and `bunx devsite init` find it.
+  upload:
+    needs: [version, publish]
+    runs-on: ubuntu-26.04
+    environment: prod
+    timeout-minutes: 10
+    permissions:
+      contents: write # uploads the app to the release
+    env:
+      TAG: ${{ needs.publish.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devsite-app
+          path: ${{ runner.temp }}/feed
       - run: gh release upload --clobber "$TAG" "$RUNNER_TEMP/feed/devsite-macos-arm64.tar.gz"
         env:
           GH_TOKEN: ${{ github.token }}
