@@ -67,17 +67,17 @@ struct AMachineThatIsGoneWhileARequestWaits {
             caddy.serve(nodeAt: there.port)
             try await there.start("web", on: vite)
             // A build longer than two silence limits: the machine still answers the PING.
-            async let built = here.visit("web.internal", "/slow")
-            #expect(await vite.holds(1))
+            let built = Task { try await here.visit("web.internal", "/slow") }
+            await vite.expectHolding(1, while: built)
             try await Task.sleep(for: .seconds(11))
             vite.release()
-            #expect(try await built.body == "ok")
+            #expect(try await built.value.body == "ok")
 
-            async let waiting = here.visit("web.internal", "/slow")
-            #expect(await vite.holds(1))
+            let waiting = Task { try await here.visit("web.internal", "/slow") }
+            await vite.expectHolding(1, while: waiting)
             network.loseOpenConnections()
             let lost = ContinuousClock.now
-            let answer = try await waiting
+            let answer = try await waiting.value
             // Two silence limits of 5 s, and the time a busy machine adds.
             #expect(ContinuousClock.now - lost < .seconds(30))
             #expect(answer.status == 502)
@@ -92,10 +92,10 @@ struct AMachineThatIsGoneWhileARequestWaits {
         defer { vite.stop() }
         try await relayMachines(signedBy: TestCa.shared.get(), follows: true) { machines, here, there, _ in
             try await there.start("web", on: vite)
-            async let waiting = here.visit("web.internal", "/wait")
-            #expect(await vite.holds(1))
+            let waiting = Task { try await here.visit("web.internal", "/wait") }
+            await vite.expectHolding(1, while: waiting)
             try await machines.sleep(there)
-            let answer = try await waiting
+            let answer = try await waiting.value
             #expect(answer.status == 502)
             #expect(answer.body
                 == "devsite: web.internal runs on Mac mini, which went to sleep or stopped its devsite node.\n")

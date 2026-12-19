@@ -194,12 +194,12 @@ struct ANameLiveOnTheOtherMachine {
         try await relayMachines { _, here, there, _ in
             try await there.start("web", on: vite)
             #expect(try await here.visit("web.internal").status == 200)
-            async let slow = here.visit("web.internal", "/slow")
-            #expect(await vite.holds(1))
+            let slow = Task { try await here.visit("web.internal", "/slow") }
+            await vite.expectHolding(1, while: slow)
             // Past two silence limits of 5 s, after which a machine that answers no PING counts as gone.
             try await Task.sleep(for: .seconds(12))
             vite.release()
-            #expect(try await slow.body == "ok")
+            #expect(try await slow.value.body == "ok")
         }
     }
 
