@@ -229,6 +229,9 @@ final class Relay: Sendable {
             try await settings.futureResult.get()
             return .success((channel, streams))
         } catch {
+            logError(
+                "no HTTP/2 settings from \(ip):\(caddyPort) within \(connectMilliseconds) ms: \(error)",
+            )
             return .failure(.unreachable)
         }
     }
@@ -279,6 +282,7 @@ final class Relay: Sendable {
             if case let NWError.tls(status) = error {
                 return .failure(.tls("TLS error \(status)"))
             }
+            logError("the connection to \(ip):\(caddyPort) failed: \(error)")
             return .failure(.unreachable)
         }
     }
