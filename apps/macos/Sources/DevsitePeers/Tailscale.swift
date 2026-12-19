@@ -34,7 +34,7 @@ func peerAddress(_ address: String) -> String {
     address.hasPrefix("::ffff:") ? String(address.dropFirst(7)) : address
 }
 
-/// The Tailscale of this Mac.
+/// The Tailscale of this machine.
 package final class MacTailscale: Tailscale {
     private let env: [String: String]
     private let localApiKept = NIOLockedValueBox<LocalApi?>(nil)
@@ -137,7 +137,7 @@ package final class MacTailscale: Tailscale {
     }
 }
 
-/// Tailscale's LocalAPI on this Mac: a localhost port and the token it asks for.
+/// Tailscale's LocalAPI on this machine: a localhost port and the token it asks for.
 private struct LocalApi: Sendable {
     let port: Int
     let token: String

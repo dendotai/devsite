@@ -3,7 +3,7 @@ import Foundation
 
 /// How long a program may take, by what can hold it up.
 package enum TimeLimit {
-    /// It reads this Mac: `ps`, `lsof`, `launchctl print`.
+    /// It reads this machine: `ps`, `lsof`, `launchctl print`.
     package static let read = 15.0
     /// It starts an interpreter, checks signatures, or may ask the network: `brew`, `codesign`, `security verify-cert`.
     package static let slow = 60.0

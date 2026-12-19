@@ -81,9 +81,9 @@ while IFS=$'\t' read -r state workflow job run_url run_start running_url; do
     fi
     local_check=$(jq -r --arg workflow "$workflow" --arg job "$job" '.jobs[] | select(.workflow == $workflow and .job == $job) | .localCheck // empty' "$root/checks/ci/after-merge-jobs.json")
     if [ -n "$local_check" ]; then
-        message+=$'\n'"  On the Mac, \`$local_check\` runs the same check."
+        message+=$'\n'"  Locally, \`$local_check\` runs the same check."
     else
-        message+=$'\n'"  The job has no check on the Mac; the PR's CI runs it."
+        message+=$'\n'"  The job has no local check; the PR's CI runs it."
     fi
 done <<<"$jobs"
 

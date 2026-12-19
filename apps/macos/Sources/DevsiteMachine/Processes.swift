@@ -1,4 +1,4 @@
-// The processes of this Mac with their starts, for the repairs after a `brew upgrade`.
+// The processes of this machine with their starts, for the repairs after a `brew upgrade`.
 import Foundation
 
 /// A process `ps` lists, with its start, which `ps` gives to the second.

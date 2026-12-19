@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "run-in-every-app.mjs");
 
-// Each run starts a fresh bun, which then starts the project's task: on a busy Mac (the pre-push hook runs right after typecheck) one test with two runs took more than bun's default 5 s.
+// Each run starts a fresh bun, which then starts the project's task: on a busy machine (the pre-push hook runs right after typecheck) one test with two runs took more than bun's default 5 s.
 setDefaultTimeout(30_000);
 
 const repos: string[] = [];

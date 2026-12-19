@@ -16,7 +16,7 @@ A `brew upgrade caddy` while Caddy runs as a Homebrew service deletes the progra
 - Setup installs it in its one `sudo` call, only for Homebrew's Caddy; `doctor` compares its files with the ones this devsite writes, as for the dnsmasq watcher.
 - The devsite node watches `<brew prefix>/opt` with kqueue, because Homebrew deletes and recreates `opt/<formula>` on every upgrade (`Keg#optlink`), and it runs the same check at its own start. When the firewall does not allow the installed Caddy, the node posts the notification and waits up to 10 s until `socketfilterfw --listapps` lists it as allowed. When Caddy started before Homebrew installed its program, the node runs `brew services restart caddy`. A Caddy with `caddy.run` set to manual, a root Caddy, and a Caddy that `brew services` does not run are left alone.
 - The same watch covers dnsmasq: when devsite's dnsmasq started before Homebrew installed its program, the node posts `ai.den.devsite.dnsmasq`, and the dnsmasq watcher restarts dnsmasq; its start lets the installed program through the firewall (ADR 0003).
-- notify(3) has one namespace for every client, so a notification the node posts as the user reaches the root watchers; a run on a Mac with a root LaunchDaemon confirmed it.
+- notify(3) has one namespace for every client, so a notification the node posts as the user reaches the root watchers; a run on a machine with a root LaunchDaemon confirmed it.
 
 ## Consequences
 

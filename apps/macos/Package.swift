@@ -28,7 +28,7 @@ let package = Package(
             name: "DevsiteSetup",
             dependencies: ["DevsiteCaddy", "DevsiteDaemons", "DevsiteMachine", "DevsiteNodeApi", "DevsiteSteps"],
         ),
-        // The facts of this Mac for the node and the setup: paths, settings, programs, Homebrew, the firewall, Tailscale, the Keychain.
+        // The facts of this machine for the node and the setup: paths, settings, programs, Homebrew, the firewall, Tailscale, the Keychain.
         .target(name: "DevsiteMachine"),
         // What the node and its clients agree on: the answers, the ports, the headers, the name rule, the version comparison.
         .target(name: "DevsiteNodeApi"),

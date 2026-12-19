@@ -39,7 +39,7 @@ extension Projects: SavedPeerPorts {
     }
 }
 
-/// What a node takes from outside itself: from this Mac in devsite.app, from memory in a test.
+/// What a node takes from outside itself: from this machine in devsite.app, from memory in a test.
 package struct NodeSources: Sendable {
     let tailscale: any Tailscale
     let mainMachine: MainMachineSources
@@ -64,7 +64,7 @@ package struct NodeSources: Sendable {
     }
 }
 
-/// One node: `init` builds its parts, each from the ones before it, `start` starts them in order, and `startEvents` then starts what hears this Mac.
+/// One node: `init` builds its parts, each from the ones before it, `start` starts them in order, and `startEvents` then starts what hears this machine.
 package final class Node: Sendable {
     /// The port on 127.0.0.1, the one the OS gave when the node asked for 0.
     package let port: Int
@@ -178,7 +178,7 @@ package final class Node: Sendable {
         refreshes.withLockedValue { $0 = refreshing }
     }
 
-    /// Hears this Mac's sleep, which macOS posts on the main thread's run loop, watches Homebrew's upgrades, and starts the updater.
+    /// Hears this machine's sleep, which macOS posts on the main thread's run loop, watches Homebrew's upgrades, and starts the updater.
     @MainActor
     func startEvents() {
         end.sleep.start(

@@ -60,7 +60,7 @@ private let ipv6: [UInt8] = [0xFD, 0x7A] + [UInt8](repeating: 0, count: 13) + [1
 func `a machine whose DNS answers its own IP and whose Caddy accepts a connection serves names`(
     ip: String, address: [UInt8],
 ) async throws {
-    // The node waits half a second for each answer, which a busy Mac can miss; the node then asks again.
+    // The node waits half a second for each answer, which a busy machine can miss; the node then asks again.
     #expect(try await eventually(within: 30) { try await serves(ip: ip, dns: address, caddy: true) })
 }
 
