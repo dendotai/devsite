@@ -51,7 +51,7 @@ private func expectNoRequestInMemory() async throws {
         defer { node.stop(); vite.stop() }
         try await node.start("web", on: vite)
         let left = try await RawConnection.get("/wait", host: "web.internal", nodePort: node.port)
-        #expect(await vite.holds(1))
+        await vite.expectHolding(1, while: left)
         try await expectOneRequestInMemory(nodes: 1)
         left.close()
         try await expectNoRequestInMemory()
@@ -73,7 +73,7 @@ private func expectNoRequestInMemory() async throws {
         try await relayMachines { _, here, there, _ in
             try await there.start("web", on: vite)
             let left = try await RawConnection.get("/wait", host: "web.internal", nodePort: here.port)
-            #expect(await vite.holds(1))
+            await vite.expectHolding(1, while: left)
             try await expectOneRequestInMemory(nodes: 2)
             left.close()
             try await expectNoRequestInMemory()
@@ -92,19 +92,19 @@ private func expectNoRequestInMemory() async throws {
         defer { vite.stop() }
         try await relayMachines(signedBy: TestCa.shared.get(), follows: true) { machines, here, there, caddy in
             try await there.start("web", on: vite)
-            async let closed = here.visit("web.internal", "/wait")
-            #expect(await vite.holds(1))
+            let closed = Task { try await here.visit("web.internal", "/wait") }
+            await vite.expectHolding(1, while: closed)
             caddy.closeConnections()
-            #expect(try await closed.status == 502)
+            #expect(try await closed.value.status == 502)
             // A request sent before this node reads the close fails with the old connection, so one answer comes first.
             #expect(try await eventually(within: 30) { try await here.visit("web.internal").status == 200 })
             let cut = try await RawConnection.get("/cut", host: "web.internal", nodePort: here.port)
             #expect(await cut.readToEnd().contains("partial"))
             try await expectNoRequestInMemory()
-            async let slept = here.visit("web.internal", "/wait")
-            #expect(await vite.holds(2))
+            let slept = Task { try await here.visit("web.internal", "/wait") }
+            await vite.expectHolding(2, while: slept)
             try await machines.sleep(there)
-            #expect(try await slept.body.contains("which went to sleep"))
+            #expect(try await slept.value.body.contains("which went to sleep"))
             try await expectNoRequestInMemory()
         }
     }

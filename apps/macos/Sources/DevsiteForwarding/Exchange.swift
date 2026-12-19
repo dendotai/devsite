@@ -221,7 +221,7 @@ package final class Exchange: @unchecked Sendable {
             sent = []
             return attach(again)
         }
-        end(answered ? .broken : .failed(.unreachable))
+        end(answered ? .broken : .failed(.unreachable("the connection closed before an answer")))
     }
 
     private func settle() {

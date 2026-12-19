@@ -7,6 +7,11 @@
       "localCheck": "bun run e2e"
     },
     {
+      "workflow": "e2e.yml",
+      "job": "install",
+      "category": "every-merge"
+    },
+    {
       "workflow": "ci.yml",
       "job": "analyze-swift",
       "category": "every-merge",

@@ -29,15 +29,20 @@ package enum ConnectFailure: Sendable {
     }
 }
 
-/// Why a request got no answer, or a tunnel did not open. unreachable: the upstream took no connection, or closed it before an answer. The others come from another machine only. noRoot: the node cannot read this machine's CA root. root: another CA root signed the certificate. tls: the handshake failed for another reason (a name the certificate does not hold, an alert from that Caddy). gone: that machine closed its heartbeat connection while the request waited.
+/// Why a request got no answer, or a tunnel did not open. unreachable: the upstream took no connection, or closed it before an answer; it holds why. The others come from another machine only. noRoot: the node cannot read this machine's CA root. root: another CA root signed the certificate. tls: the handshake failed for another reason (a name the certificate does not hold, an alert from that Caddy). gone: that machine closed its heartbeat connection while the request waited.
 package enum ForwardFailure: Error {
-    case unreachable
+    case unreachable(String)
     case noRoot
     case root
     case tls(String)
     case gone
 
     init(_ error: Error) {
-        self = error as? ForwardFailure ?? .unreachable
+        self = error as? ForwardFailure ?? .unreachable(String(describing: error))
+    }
+
+    /// Why the connection failed, for the log; the page names the machine and the address only.
+    var cause: String? {
+        if case let .unreachable(cause) = self { cause } else { nil }
     }
 }

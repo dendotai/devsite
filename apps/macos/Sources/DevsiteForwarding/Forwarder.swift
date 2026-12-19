@@ -111,7 +111,13 @@ package final class Forwarder: Sendable {
         relay.gone(ips)
     }
 
-    /// Why a request for the host got no answer from the machine, for the page the browser gets and the log.
+    /// As `explain`, on one line for the node's log, with why the connection failed when the page leaves it out.
+    package func logText(_ error: Error, host: String, machine: String, ip: String) -> String {
+        let text = explain(error, host: host, machine: machine, ip: ip).trimmingCharacters(in: .newlines)
+        return ForwardFailure(error).cause.map { "\(text) (\($0))" } ?? text
+    }
+
+    /// Why a request for the host got no answer from the machine, for the page the browser gets.
     package func explain(_ error: Error, host: String, machine: String, ip: String) -> String {
         let name = hostname(of: host)
         let address = addressOf(ip, relay.caddyPort)

@@ -192,10 +192,9 @@ package enum FoundCaddy {
     case unknown(why: String)
     case known(KnownInstall, Storage)
 
-    /// Homebrew's prefix, when its Caddy is the one devsite found: only that Caddy gets devsite's firewall watcher.
+    /// Homebrew's prefix, when its Caddy is the one devsite found or the one the setup installs: only that Caddy gets devsite's firewall watcher, so one run of the setup on a machine with no Caddy also writes the watcher.
     package var homebrewPrefix: String? {
-        guard case let .known(install, _) = self, install.installed,
-              case let .homebrew(prefix) = install.kind else { return nil }
+        guard case let .known(install, _) = self, case let .homebrew(prefix) = install.kind else { return nil }
         return prefix
     }
 }

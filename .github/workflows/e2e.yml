@@ -1,4 +1,4 @@
-# e2e — the npm package's tests that start a devsite node (the tag `@devsite-node`, checks/README.md). They are the slow part of the tests, so they run after the merge, on the push to dev, and a PR into dev waits only for the fast checks. The job `devsite` is listed in checks/ci/after-merge-jobs.json, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when it runs: a PR into dev runs it only while its result on dev is not a pass.
+# e2e — the npm package's tests that start a devsite node (the tag `@devsite-node`, checks/README.md), and the install of devsite.app on a runner. They are the slow part of the tests, so they run after the merge, on the push to dev, and a PR into dev waits only for the fast checks. The jobs `devsite` and `install` are listed in checks/ci/after-merge-jobs.json, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when each runs: a PR into dev runs a job only while its result on dev is not a pass.
 # A PR into main is the gate before a release: every test, e2e included, runs on its files before it merges, so publish.yml runs no e2e of its own.
 name: e2e
 
@@ -65,3 +65,18 @@ jobs:
       - run: bun run e2e devsite
         env:
           DEVSITE_TEST_NODE: ${{ github.workspace }}/dist/devsite.app/Contents/MacOS/devsite
+
+  # What only a real machine shows (#311); scripts/check-install-on-runner.sh says what it checks. The build is signed ad hoc and needs no secret, and has the updater off (no --published-release), so the node never replaces the branch's build with a release.
+  install:
+    needs: choose-jobs
+    if: contains(fromJSON(needs.choose-jobs.outputs.after-merge-jobs), 'install')
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun run build:app
+      - run: scripts/check-install-on-runner.sh dist/devsite.app
+        env:
+          GH_TOKEN: ${{ github.token }}
