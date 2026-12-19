@@ -78,5 +78,3 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build:app
       - run: scripts/check-install-on-runner.sh dist/devsite.app
-        env:
-          GH_TOKEN: ${{ github.token }}
