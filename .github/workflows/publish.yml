@@ -1,7 +1,7 @@
 # Releases @den-ai/devsite from main. semantic-release computes the version from the commits since the last release tag (fix, perf, docs -> patch, feat -> minor, a `!` after any type or a BREAKING CHANGE footer -> major), pushes the tag, writes GitHub release notes, and publishes to npm — or exits without releasing when nothing releasable landed.
 # packages/devsite/package.json stays at 0.0.0 on purpose: the real version lives in git tags and on npm, so no release commits ever land on main.
 # Auth is trusted publishing (OIDC): npmjs.com trusts this exact workflow file in this repo, so no token or secret exists anywhere. Provenance is automatic.
-# The publish job waits for ci.yml, run here as the gate: a push to main can carry commits no green PR run judged. ci.yml holds every check of the code that ships, so the gate cannot miss one; lint.yml checks style, so the gate leaves it to the release PR.
+# The publish job waits for the gate `checks`, which runs no check again: it reads every check that ran on the release PR's head, the slow ones after the merge into dev included, and passes only when all of them passed (scripts/wait-for-release-checks.sh).
 name: Publish
 
 on:
@@ -19,16 +19,22 @@ permissions:
   pull-requests: write # the retitle step edits the merged PR's title
 
 jobs:
-  check:
-    uses: ./.github/workflows/ci.yml
-    # A job of ci.yml that asks for a permission not given here fails the whole run before it starts, even a job that would skip: `choose-jobs` reads runs and PRs, and `semantic-release-dry-run` asks to write contents.
+  checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 55
     permissions:
-      actions: read
-      contents: write
-      pull-requests: read
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit and both its parents
+      - run: scripts/wait-for-release-checks.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   publish:
-    needs: check
+    needs: checks
     runs-on: ubuntu-26.04
     outputs:
       tag: ${{ steps.release.outputs.tag }}

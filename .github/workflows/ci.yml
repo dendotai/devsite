@@ -18,14 +18,11 @@ on:
       - "LICENSE"
       - ".gitignore"
       - ".editorconfig"
-  # publish.yml runs this workflow as its gate on the push to main, so a release runs every job of this workflow.
-  workflow_call:
 
 permissions:
   contents: read
 
 # A superseded push to the same ref only wastes runner minutes — cancel it.
-# github.workflow is the caller's name in a called run, so the run inside publish.yml never shares a group with a CI run of its own.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

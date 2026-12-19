@@ -12,7 +12,7 @@
 4. Read the docs against it: `README.md`, `description` in `packages/devsite/package.json`, and every file in `docs/` except `docs/adr/`. Check them against the commits in `## What's Changed` and against the version the PR's `semantic-release-dry-run` job logs (`The next release version is 2.1.0`). Push each fix to `dev`, where it joins the PR, then mark it ready. The README on npm changes only with a publish, and npm shows a Mermaid block as its source text, so the README holds none.
 5. Merge that PR **with a merge commit — never squash**. The commit prefixes are the version input; a squash would replace them with the PR title and release nothing.
 6. The push to `main` runs `.github/workflows/publish.yml`:
-   - every job of `ci.yml` again as the gate (typecheck, the Swift lint and format, tests, Node smoke run of the built CLI); Biome's `lint.yml` runs on the release PR only;
+   - the gate `checks` (`scripts/wait-for-release-checks.sh`) runs no check again: it reads every check run on the release PR's head commit, the runs after its merge into `dev` included, waits up to 50 minutes for one that still runs, and stops the release on any that did not pass;
    - semantic-release, at the version in `.github/package.json`, computes the version from the commits since the last tag, by the table below;
    - npm publish via trusted publishing (OIDC — no tokens exist anywhere), with provenance; semantic-release publishes `packages/devsite` (its `pkgRoot`), and that package's `prepack` copies the root `README.md` and `LICENSE` into it and builds `dist/cli.js`, so the published bin runs under plain Node;
    - the `vX.Y.Z` tag is pushed and the GitHub release notes are written;
