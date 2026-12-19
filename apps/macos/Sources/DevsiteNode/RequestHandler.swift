@@ -340,9 +340,8 @@ extension RequestHandler {
         case let .machine(machine, ip):
             names.forgetLive(name)
             let text = forwarder.explain(failure, host: host, machine: machine, ip: ip)
-            respondBadGateway(
-                context: context, head: head, why: "at \(host): \(text.trimmingCharacters(in: .newlines))", body: text,
-            )
+            let why = "at \(host): \(forwarder.logText(failure, host: host, machine: machine, ip: ip))"
+            respondBadGateway(context: context, head: head, why: why, body: text)
         }
     }
 
@@ -376,8 +375,7 @@ extension RequestHandler {
                 context.close(promise: nil)
             case let .machine(machine, ip):
                 // A browser shows no text for a refused WebSocket, so the reason goes to the log.
-                let text = self.forwarder.explain(error, host: host, machine: machine, ip: ip)
-                logError(text.trimmingCharacters(in: .newlines))
+                logError(self.forwarder.logText(error, host: host, machine: machine, ip: ip))
                 self.names.forgetLive(name)
                 self.refuseUpgrade(context: context)
             }

@@ -184,7 +184,7 @@ final class Relay: Sendable {
                 return .success(stream)
             } catch {
                 drop(link, key)
-                return .failure(.unreachable)
+                return .failure(.unreachable("no stream opened on the HTTP/2 connection: \(error)"))
             }
         }
     }
@@ -220,7 +220,8 @@ final class Relay: Sendable {
         }
         // A Caddy that closes the connection, as it does after 5 idle minutes, leaves the next request to open a new one.
         channel.closeFuture.whenComplete { _ in self.drop(link, key) }
-        guard let (streams, settings) = made.withLockedValue({ $0 }) else { return .failure(.unreachable) }
+        guard let (streams, settings) = made.withLockedValue({ $0 })
+        else { return .failure(.unreachable("the HTTP/2 connection was not set up")) }
         let limit = channel.eventLoop.scheduleTask(in: .milliseconds(connectMilliseconds)) {
             channel.close(promise: nil)
         }
@@ -229,10 +230,7 @@ final class Relay: Sendable {
             try await settings.futureResult.get()
             return .success((channel, streams))
         } catch {
-            logError(
-                "no HTTP/2 settings from \(ip):\(caddyPort) within \(connectMilliseconds) ms: \(error)",
-            )
-            return .failure(.unreachable)
+            return .failure(.unreachable("no HTTP/2 settings within \(connectMilliseconds) ms: \(error)"))
         }
     }
 
@@ -260,7 +258,7 @@ final class Relay: Sendable {
         do {
             address = try SocketAddress(ipAddress: ip, port: caddyPort)
         } catch {
-            return .failure(.unreachable)
+            return .failure(.unreachable("no address for \(ip):\(caddyPort)"))
         }
         let connecting = NIOTSConnectionBootstrap(group: group)
             .connectTimeout(.milliseconds(connectMilliseconds))
@@ -282,8 +280,7 @@ final class Relay: Sendable {
             if case let NWError.tls(status) = error {
                 return .failure(.tls("TLS error \(status)"))
             }
-            logError("the connection to \(ip):\(caddyPort) failed: \(error)")
-            return .failure(.unreachable)
+            return .failure(.unreachable(String(describing: error)))
         }
     }
 
