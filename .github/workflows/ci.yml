@@ -1,54 +1,165 @@
-# CI — every PR (and every push to dev/main) proves typecheck, lint, and tests. Repo-hygiene automation lives in maintenance.yml, deliberately kept separate: this workflow only judges code.
+# CI — every PR proves typecheck, the Swift lint and format, the build, and tests; lint.yml runs Biome, and release-blockers.yml holds a PR into main. The slow jobs listed in checks/ci/after-merge-jobs.json run after the merge instead, on the push to dev, which runs nothing else, and the gate `choose-jobs` (.github/actions/choose-jobs/choose-jobs.sh) decides when each job runs. Repo-hygiene automation lives in maintenance.yml, deliberately kept separate: this workflow only judges code.
 name: CI
 
 on:
   pull_request:
+    # No job here reads these files, so a change to them alone gets no run (lint.yml runs Biome over them). Safe only while no status check is required: a required check that never reports blocks the merge.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+      - ".editorconfig"
   push:
-    branches: [dev, main]
-  # publish.yml runs this workflow as its gate, so a release runs the same checks as a PR.
-  workflow_call:
+    branches: [dev]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+      - ".editorconfig"
 
 permissions:
   contents: read
 
 # A superseded push to the same ref only wastes runner minutes — cancel it.
-# github.workflow is the caller's name in a called run, so the gate inside a publish run never cancels, or is cancelled by, the CI run of the same push.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  choose-jobs:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pr-jobs: ${{ steps.choose.outputs.pr-jobs }}
+      after-merge-jobs: ${{ steps.choose.outputs.after-merge-jobs }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/actions/choose-jobs
+            checks/ci
+      - id: choose
+        uses: ./.github/actions/choose-jobs
+        with:
+          workflow: ci.yml
+
+  check:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun run lint
-      # The reload test adapts devsite's Caddyfile with a real caddy binary: the latest prebuilt release from Caddy's authors.
-      - run: gh release download --repo caddyserver/caddy --pattern 'caddy_*_linux_amd64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_linux_amd64.tar.gz -C /usr/local/bin caddy
+      # The published CLI must run under plain Node 22 (engines.node is >=22), not just under bun — build it and smoke-run the artifact.
+      # One node version on purpose: only fs.glob is version-sensitive today. If the CLI grows more node-API surface, promote this to a small matrix (floor + current, e.g. [22, 24]).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.24.0
+      - run: bun run build
+      - run: node packages/devsite/dist/cli.js --help
+
+  # Builds devsite.app with an ad hoc signature, so a broken app build fails its own PR and not the release, and runs the npm package's tests that need neither that app nor Caddy (e2e.yml runs the rest).
+  app:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun run build:app
+      - run: bun run test devsite
+
+  # `format-swift` and `lint-swift` run the scripts `bun run format` and `bun run lint` run in apps/macos, with the tool versions in tools.toml, never the runner's preinstalled SwiftFormat (maintenance/code-style/README.md).
+  format-swift:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - run: maintenance/tools/install-tools.sh
+      - run: apps/macos/scripts/format --check
+
+  lint-swift:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - run: maintenance/tools/install-tools.sh
+      - run: apps/macos/scripts/lint
+
+  # The setup and the devsite node, its API, its calls to other machines, the relay, and devsite's route on a real Caddy included, in Swift Testing: the `test` that `bun run test` runs in apps/macos.
+  test-swift:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: gh release download "$(cat apps/macos/Tests/CADDY_VERSION)" --repo caddyserver/caddy --pattern 'caddy_*_mac_arm64.tar.gz' --dir "$RUNNER_TEMP" && sudo tar -xzf "$RUNNER_TEMP"/caddy_*_mac_arm64.tar.gz -C /usr/local/bin caddy
         env:
           GH_TOKEN: ${{ github.token }}
-      # The dnsmasq watcher tests run devsite's zsh script, and Ubuntu's runner image has no zsh.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
-      - run: bun test
-      # The published CLI must run under plain Node (engines.node floor), not just under bun — build it and smoke-run the artifact.
-      # One node version on purpose: only fs.glob is version-sensitive today. If the CLI grows more node-API surface, promote this to a small matrix (floor + current, e.g. [22, 24]).
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: bun run build
-      - run: node dist/cli.js --help
+      - run: apps/macos/scripts/test
 
-  # Commit prefixes decide published versions (semantic-release), so every PR commit must parse as a conventional commit. Only where commits are born (PRs into dev): a dev->main promotion re-plays history that was already linted on its way into dev, plus pre-convention commits that can never be fixed.
-  commitlint:
-    if: github.event_name == 'pull_request' && github.base_ref != 'main'
-    runs-on: ubuntu-latest
+  # SwiftLint's analyzer rules, on the log of a full debug build. The build makes it the slow Swift check, so it runs after the merge (checks/ci/after-merge-jobs.json).
+  analyze-swift:
+    needs: choose-jobs
+    if: contains(fromJSON(needs.choose-jobs.outputs.after-merge-jobs), 'analyze-swift')
+    runs-on: macos-26
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          fetch-depth: 0 # commitlint walks the PR's commit range
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
-      - run: bunx commitlint --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }} --verbose
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('tools.toml') }}
+      - run: maintenance/tools/install-tools.sh
+      # -v logs each compiler call, which the analyzer runs again; a first build in a fresh checkout compiles every file.
+      - run: swift build --package-path apps/macos -v > "$RUNNER_TEMP/swift-build.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/swift-build.log"; exit 1; }
+      - run: maintenance/code-style/analyze-swift.sh "$RUNNER_TEMP/swift-build.log"
+
+  # Runs the semantic-release in .github/package.json in dry-run mode, so a version that cannot load the release config or its plugins fails its own PR instead of the next release on main.
+  semantic-release-dry-run:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the dry run still checks it may push (`git push --dry-run`); it pushes nothing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0 # semantic-release reads every tag and commit since the last release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version # the Node publish.yml runs
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile --cwd .github
+      # On a pull_request run, semantic-release reads the branch from GitHub's variables as `refs/pull/<n>/merge`, a branch no config lists, and exits before it checks anything. With GITHUB_ACTIONS unset it reads the branch from git instead: the PR head, checked out as a local branch of the same name, which `--branches` makes the release branch for this run.
+      # `--plugins` leaves out @semantic-release/npm: its check exchanges a GitHub OIDC token for an npm token, and npmjs.com issues one only to publish.yml. The preset sits at the root of the release config, so it still reaches commit-analyzer and release-notes-generator.
+      - run: |
+          git checkout -B "$GITHUB_HEAD_REF"
+          env -u GITHUB_ACTIONS .github/node_modules/.bin/semantic-release --dry-run --branches "$GITHUB_HEAD_REF" --plugins @semantic-release/commit-analyzer,@semantic-release/release-notes-generator,@semantic-release/github
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

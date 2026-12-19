@@ -1,0 +1,68 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":pinDevDependencies",
+    "helpers:pinGitHubActionDigests",
+    "group:all"
+  ],
+  "minimumReleaseAge": "5 days",
+  "description": "config:recommended ignores every `tests/` folder, which holds the Caddy version file, so only node_modules stays ignored.",
+  "ignorePaths": ["**/node_modules/**"],
+  "dependencyDashboard": false,
+  "prBodyTemplate": "{{{header}}}{{{table}}}{{{warnings}}}{{{notes}}}{{{controls}}}{{{changelogs}}}{{{configDescription}}}{{{footer}}}",
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 0,
+  "packageRules": [
+    {
+      "description": "Projects that install devsite choose their own vite inside its range, so a release inside that range changes only the lock file.",
+      "matchDepTypes": ["dependencies", "peerDependencies"],
+      "rangeStrategy": "auto"
+    },
+    {
+      "description": "The `check` job runs the CLI on Node 22, the floor `engines.node` promises.",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["node"],
+      "matchFileNames": [".github/workflows/ci.yml"],
+      "allowedVersions": "<23"
+    },
+    {
+      "description": "Every update PR moves each intermediate package to the newest version its parents' ranges allow, in bun.lock and .github/bun.lock: maintenance/updates/README.md, \"Intermediate packages\".",
+      "matchPackageNames": ["*"],
+      "postUpgradeTasks": {
+        "commands": ["bun maintenance/updates/update-intermediate-packages.mjs"],
+        "executionMode": "branch"
+      }
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Caddy release that the `test-swift` job downloads. The Go module, not the GitHub release, so the dependency graph matches Go advisories for it; its tags are the release tags.",
+      "managerFilePatterns": ["/^apps/macos/Tests/CADDY_VERSION$/"],
+      "matchStrings": ["^(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s*$"],
+      "depNameTemplate": "caddy",
+      "packageNameTemplate": "github.com/caddyserver/caddy/v2",
+      "datasourceTemplate": "go"
+    },
+    {
+      "customType": "regex",
+      "description": "Renovate's Swift manager reads only Package.swift, and leaves apps/macos/Package.resolved, the lock file SwiftPM builds from, as it was. One match edits revision and version together; the name comes from the URL, so any GitHub-hosted package matches.",
+      "managerFilePatterns": ["/(^|/)Package\\.resolved$/"],
+      "matchStrings": [
+        "\"location\"\\s*:\\s*\"https://github\\.com/(?<depName>[^\"]+?)(?:\\.git)?\",\\s*\"state\"\\s*:\\s*\\{\\s*\"revision\"\\s*:\\s*\"(?<currentDigest>[0-9a-f]{40})\",\\s*\"version\"\\s*:\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-tags",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "Each table in tools.toml is a tool downloaded from a GitHub release; maintenance/tools/install-tools.sh builds the download URL from repo and version, so the version is the release tag.",
+      "managerFilePatterns": ["/(^|/)tools\\.toml$/"],
+      "matchStrings": [
+        "repo\\s*=\\s*\"(?<depName>[^\"]+)\"\\s*\\nversion\\s*=\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-releases"
+    }
+  ]
+}

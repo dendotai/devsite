@@ -1,0 +1,58 @@
+name: renovate
+
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays, 03:17 UTC
+  workflow_dispatch:
+  # A tick of the checkbox in a Renovate PR's description edits the PR. `pull_request_target`, not `pull_request`: GitHub starts no `pull_request` workflow for a PR in conflict, and that is the PR whose checkbox gets ticked. The job checks out the PR's base branch, never the PR's code.
+  pull_request_target:
+    types: [edited]
+
+jobs:
+  renovate:
+    # Renovate edits a PR's description itself, with the checkbox empty, so most `edited` events are not a tick. The head repo test keeps a PR from a fork, which anyone can name `renovate/…`, from starting a run.
+    if: github.event_name != 'pull_request_target' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'renovate/') && contains(github.event.pull_request.body, '- [x] <!-- rebase-check -->'))
+    # On the job, not the workflow: a run this `if` skips must not replace a waiting run that a tick started.
+    concurrency:
+      group: renovate
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    # Renovate writes with the app token below, not with GITHUB_TOKEN: a PR opened with GITHUB_TOKEN starts no workflow, so its checks would never run.
+    permissions:
+      contents: read
+    steps:
+      - name: Create the app token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_PRIVATE_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Renovate exits with an error on a Node version its `engines` field leaves out, and the project's `.node-version` may be one.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+
+      # Renovate's bun manager, and every `postUpgradeTasks` command in renovate.json, run the bun on PATH.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - run: bun install --frozen-lockfile --cwd .github
+
+      - name: Run Renovate
+        run: .github/node_modules/.bin/renovate
+        env:
+          RENOVATE_TOKEN: ${{ steps.app-token.outputs.token }}
+          # Renovate skips an empty value, so the PRs open with no assignee until the organization variable is set.
+          RENOVATE_ASSIGNEES: ${{ vars.WORKFLOW_DEFAULT_ASSIGNEE }}
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          # Commits through the GitHub API, which signs them as the app, so a branch rule that requires signed commits accepts them.
+          RENOVATE_PLATFORM_COMMIT: enabled
+          # "Re-run jobs" with "Enable debug logging" on the run's page gives Renovate's debug log too, which names a failed lock file update or post-upgrade command.
+          LOG_LEVEL: ${{ runner.debug == '1' && 'debug' || 'info' }}
+          # Renovate runs a `postUpgradeTasks` command from renovate.json only when a pattern here matches it; the patterns are not anchored on their own.
+          RENOVATE_ALLOWED_COMMANDS: '["^bun maintenance/updates/update-intermediate-packages\\.mjs$"]'

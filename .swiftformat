@@ -1,0 +1,6 @@
+# SwiftFormat's default rules with no opt-in rule; maintenance/code-style/README.md says why each option is set.
+--swiftversion 6.2
+--indent 4
+--maxwidth 120
+--disable wrapSingleLineComments
+--exclude apps/macos/.build,apps/macos/.swiftpm

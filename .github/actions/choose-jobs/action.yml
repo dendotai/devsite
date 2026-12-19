@@ -1,0 +1,32 @@
+name: Choose jobs
+description: "Decides which jobs of a workflow run, from checks/ci/after-merge-jobs.json (choose-jobs.sh has the rules). The job that uses it checks out the repo first and has `actions: read` and `pull-requests: read`."
+
+inputs:
+  workflow:
+    description: The file name of the calling workflow, as the list names it (`ci.yml`). In a workflow another workflow calls, `github.workflow_ref` names the caller, so the name is passed.
+    required: true
+
+outputs:
+  pr-jobs:
+    description: "`true` when the jobs the list does not name run."
+    value: ${{ steps.choose.outputs.pr-jobs }}
+  after-merge-jobs:
+    description: The listed jobs that run, as a JSON array.
+    value: ${{ steps.choose.outputs.after-merge-jobs }}
+
+runs:
+  using: composite
+  steps:
+    - id: choose
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/choose-jobs.sh" "$WORKFLOW"'
+      env:
+        WORKFLOW: ${{ inputs.workflow }}
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        EVENT: ${{ github.event_name }}
+        BRANCH: ${{ github.ref_name }}
+        BASE: ${{ github.base_ref }}
+        PR: ${{ github.event.pull_request.number }}
+        MERGE_SHA: ${{ github.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}

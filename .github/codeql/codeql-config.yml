@@ -1,0 +1,14 @@
+# CodeQL's config for .github/workflows/codeql.yml. Each job there fails on any finding (.github/codeql/fail-on-findings.sh). A false finding on one line gets a `codeql[<query id>]` comment with its reason on the line above it (.github/codeql/drop-excused-findings.sh); a query false everywhere is excluded here by its id, with its reason:
+#   query-filters:
+#     - exclude:
+#         id: js/<query>
+# Test code holds made-up secrets and unsafe calls on purpose, so the test paths of .github/secret_scanning.yml go here too. CodeQL's Swift extractor ignores them; the Swift job builds no test target.
+paths-ignore:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+  - "**/e2e/**/*.ts"
+  - "**/tests/**/*.ts"
+  - "**/test/**/*.ts"
+  - "**/Tests/**/*.swift"
+  - "**/test_*.py"
+  - "**/*_test.py"

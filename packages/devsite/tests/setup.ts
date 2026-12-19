@@ -1,0 +1,36 @@
+// bunfig.toml preloads this module before every suite (and helpers.ts imports it), so the overrides hold in full runs, filtered runs, and watch mode alike. Unconditional on purpose: an inherited shell value would be the developer's real setup.
+import { afterAll } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Every temp folder of the run, the tests' and devsite's own, lands in one folder deleted after the last suite, so no run leaves any behind. tmpdir() reads TMPDIR on each call.
+const run = mkdtempSync(join(tmpdir(), "devsite-run-"));
+process.env.TMPDIR = run;
+afterAll(() => rmSync(run, { recursive: true, force: true }));
+
+// devsite's files (settings, state, logs) hang from this home, so no test reads or writes the developer's real ones. Suites that need their own re-point it per test.
+process.env.DEVSITE_USER_HOME = mkdtempSync(join(tmpdir(), "devsite-home-default-"));
+
+// init downloads devsite.app from the newest release; a closed port keeps every suite off GitHub. Suites that serve a release re-point the var per test.
+process.env.DEVSITE_RELEASE_URL = "http://127.0.0.1:9";
+
+// init reads Caddy's admin API; a closed port keeps every suite off this machine's real Caddy. Suites that serve a mock re-point the var per test.
+process.env.DEVSITE_CADDY_ADMIN = "http://127.0.0.1:9";
+
+// The clients call the node; a closed port keeps every suite off this machine's real node. Suites that start a test node re-point the var per test.
+process.env.DEVSITE_NODE = "http://127.0.0.1:9";
+
+// The node asks Tailscale for the tailnet; a program that fails means no tailnet, so no suite binds this machine's real Tailscale IP.
+process.env.DEVSITE_TAILSCALE = "/usr/bin/false";
+
+// The node reads the Tailscale OAuth client secret from the login Keychain; a `security` that fails holds none. The closed port keeps every suite off Tailscale's real API.
+process.env.DEVSITE_SECURITY = "/usr/bin/false";
+process.env.DEVSITE_TAILSCALE_API = "http://127.0.0.1:9";
+
+// The node watches Homebrew's opt directory and repairs Caddy and dnsmasq after an upgrade; an empty prefix keeps every suite off this machine's real Homebrew, firewall, and services.
+process.env.DEVSITE_BREW_PREFIX = mkdtempSync(join(tmpdir(), "devsite-brew-none-"));
+
+// Before a node takes the route it asks this machine's dnsmasq and Caddy; closed ports keep every suite off the real ones.
+process.env.DEVSITE_DNSMASQ_AT = "127.0.0.1:9";
+process.env.DEVSITE_CADDY_AT = "127.0.0.1:9";

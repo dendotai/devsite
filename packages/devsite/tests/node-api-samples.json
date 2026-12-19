@@ -1,0 +1,108 @@
+{
+  "nodePort": 47380,
+  "names": {
+    "valid": [
+      "a",
+      "A",
+      "web",
+      "my-app",
+      "a1",
+      "1a",
+      "a-b-c",
+      "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    ],
+    "invalid": [
+      "",
+      "-a",
+      "a-",
+      "a.b",
+      "a_b",
+      "a b",
+      "a\n",
+      "é",
+      "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    ]
+  },
+  "versions": [
+    { "first": "2.9.9", "second": "2.10.0", "firstIsOlder": true },
+    { "first": "2.10.0", "second": "2.9.9", "firstIsOlder": false },
+    { "first": "1.9.9", "second": "2.0.0", "firstIsOlder": true },
+    { "first": "2.0.0", "second": "2.0.0", "firstIsOlder": false },
+    { "first": "2.0", "second": "2.0.1", "firstIsOlder": true },
+    { "first": "2.0", "second": "2.0.0", "firstIsOlder": false },
+    { "first": "2.0.0-beta.1", "second": "2.0.0", "firstIsOlder": false },
+    { "first": "", "second": "0.0.1", "firstIsOlder": true }
+  ],
+  "status": {
+    "version": "2.1.0",
+    "pid": 4242,
+    "projects": {
+      "web": {
+        "project": "@acme/web",
+        "port": 52011,
+        "folder": "/Users/me/Projects/web",
+        "machine": "MacBook Pro",
+        "live": true,
+        "lastUsed": "2026-01-31T09:00:00Z",
+        "devsiteVersion": "2.1.0",
+        "startCommand": { "cwd": "/Users/me/Projects/web", "command": "bun dev" }
+      },
+      "shop": {
+        "project": "shop",
+        "port": 52012,
+        "folder": "/Users/me/Projects/shop",
+        "machine": "MacBook Pro",
+        "live": false,
+        "lastUsed": "2026-01-30",
+        "devsiteVersion": "2.0.0"
+      }
+    },
+    "runtime": "/Applications/devsite.app/Contents/MacOS/devsite",
+    "answersOnTailnet": true,
+    "tailnetListeners": [
+      { "address": "100.64.0.1:47380" },
+      {
+        "address": "[fd7a::1]:47380",
+        "error": "EADDRINUSE",
+        "fallback": "[fd7a::1]:47381"
+      }
+    ],
+    "route": { "role": "main", "ip": "100.64.0.1" },
+    "tailnetName": "MacBook Pro"
+  },
+  "routes": [
+    { "role": "main", "ip": "100.64.0.1" },
+    { "role": "follower", "machine": "Mac mini", "ip": "100.64.0.2" },
+    { "role": "no-secret" },
+    { "role": "unknown", "why": "the route is not read yet" }
+  ],
+  "peers": [
+    { "machine": "Mac mini", "ip": "100.64.0.2", "port": 47380, "state": "same-protocol" },
+    { "machine": "Mac mini", "ip": "100.64.0.2", "port": 47380, "state": "denied" },
+    { "machine": "Mac mini", "ip": "100.64.0.2", "port": 47380, "state": "refused" },
+    { "machine": "Mac mini", "ip": "100.64.0.2", "port": 47380, "state": "timeout" },
+    { "machine": "Mac mini", "ip": "100.64.0.2", "port": 47380, "state": "blocked" },
+    { "machine": "Mac mini", "ip": "100.64.0.2", "port": 47380, "state": "not-a-node" },
+    {
+      "machine": "Mac mini",
+      "ip": "100.64.0.2",
+      "port": 47381,
+      "state": "not-a-node",
+      "programOnUpMachine": true
+    },
+    {
+      "machine": "Mac mini",
+      "ip": "100.64.0.2",
+      "port": 47380,
+      "state": "other-protocol",
+      "protocol": 2
+    },
+    {
+      "machine": "Mac mini",
+      "ip": "100.64.0.2",
+      "port": 47380,
+      "state": "other-protocol",
+      "protocol": null
+    }
+  ]
+}
