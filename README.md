@@ -63,7 +63,7 @@ Setup has two tiers. The first is complete on its own: after it, `https://<name>
    bunx devsite init       # or: bunx devsite init --dry-run to preview
    ```
 
-   On a new machine, `init` installs the devsite node, installs Caddy with Homebrew, writes its config, starts Caddy as you, and adds Caddy's local CA to your keychain. It shows the plan and the diff of your Caddyfile first, and asks once. A second project needs no `init`.
+   On a new machine, `init` installs the devsite node, installs Caddy with Homebrew, writes its config, starts Caddy as you, and adds Caddy's local CA to your keychain. It shows the plan and the diff of your Caddyfile first, and asks once. A second project needs no `init`. [Requirements](#requirements) lists the machines it runs on.
 
 3. **Add the plugin** to your Vite config:
 
@@ -214,13 +214,13 @@ op document get "devsite CA root" | bunx devsite init --ca -
 
 ## What devsite changes on your machine, and how to undo it
 
-devsite modifies machine-global state. This section lists every change and how to remove it. Paths are for Homebrew on Apple Silicon; on Intel Homebrew `/opt/homebrew` is `/usr/local`.
+devsite modifies machine-global state. This section lists every change and how to remove it. Paths are for Homebrew, at `/opt/homebrew`.
 
 What `devsite init` changes (each changed file shows its diff first, except the files devsite writes whole, which show as one line, and every service and `sudo` command is printed as it runs):
 
 - `/opt/homebrew/etc/Caddyfile` — set up once: one `import devsite.d/*.caddy # devsite` line, the `on_demand_tls` ask that lets Caddy sign a certificate only for a name the devsite node knows, and a `storage` pin only when the file has no `storage` line. Before any Caddyfile write, the previous file is copied to `Caddyfile.bak`; the very first write also saves `Caddyfile.pre-devsite`, which no later run touches. A `default_bind` line is deleted only when the file has no site blocks of your own.
 - `/opt/homebrew/etc/devsite.d/` — devsite's own directory, for a Caddy with a Caddyfile: `node.caddy` (the one route to the node, with the "devsite node not running" page) and `guard.caddy` (the LAN guard snippet).
-- `/Applications/devsite.app` — the node, downloaded from the newest GitHub release and checked for devsite's signature, with no `sudo`. It registers the node as its own agent, so macOS starts it at login and lists devsite in Login Items; the node writes its log to `~/Library/Logs/devsite/node.log`. The node runs one `osascript` process, which tells it when this machine goes to sleep. A machine set up with devsite 2.0's LaunchAgent (`~/Library/LaunchAgents/ai.den.devsite.node.plist`) moves to the app: `init` stops that node and removes the LaunchAgent and its copied program.
+- `/Applications/devsite.app` — the node, downloaded from the newest GitHub release and checked for devsite's signature, with no `sudo`. It registers the node as its own agent, so macOS starts it at login and lists devsite in Login Items; the node writes its log to `~/Library/Logs/devsite/node.log`. A machine set up with devsite 2.0's LaunchAgent (`~/Library/LaunchAgents/ai.den.devsite.node.plist`) moves to the app: `init` stops that node and removes the LaunchAgent and its copied program. devsite.app updates itself with no prompt: about once a day the node checks `https://releases.den.ai/devsite/appcast.xml` and installs a newer version. When the new version adds a setup step, its first start opens Terminal with `devsite setup` (ADR 0008). For that it keeps two files in `~/Library/Application Support/devsite/`: `update-installed`, written before an update installs, and `setup-steps-shown`, the setup steps an update already showed.
 - `~/Library/Application Support/devsite/` — the node's state (`state.json`: each project's port, folder, last-used date, and whether it is live), and the settings (`config.json`).
 - The Caddy service — installed and started with Homebrew only when Caddy is missing or stopped.
 - Your keychain — Caddy's local CA root is added with `sudo caddy trust`; the Tailscale OAuth client secret is a generic password in the login Keychain (service `devsite`, account `tailscale-oauth-client-secret`), stored by devsite.app, so only devsite.app reads it with no prompt and any other program gets one.
@@ -252,6 +252,6 @@ A project that is not live on a machine and has not started there for 90 days le
 - **Node.js ≥ 22** — the published CLI runs under plain Node (`npx @den-ai/devsite init` works without bun). Developing the repo itself still uses bun.
 - **Caddy ≥ 2.** `init` installs it with Homebrew when it is missing. A Caddy installed another way works when it runs with `--config`, or with the `caddy.config` setting.
 - **Vite** — the plugin is developed against Vite 8.
-- **macOS**, with Homebrew on Apple Silicon or Intel (found with `brew --prefix`). Linux and Windows are not supported yet.
+- **macOS 13 or later on Apple Silicon**, with Homebrew (found with `brew --prefix`). `init` stops on an Intel machine or an older macOS. Linux and Windows are not supported yet.
 - **Project layout**: `devsite doctor` checks the `devSite` fields of the repo root `package.json` and, in a monorepo, of `apps/*/package.json` and `packages/*/package.json`. The Vite plugin reads the one at its Vite root, in any folder.
 - **Tailscale** — optional, only for `.internal` and the other-devices tier.

@@ -1,6 +1,8 @@
 // The start command (#96): the line that started a dev server, found from a made-up process table in the shape `ps -ww -A -o pid=,ppid=,tpgid=,tty=,args=` prints on macOS.
+
 import DevsiteNodeApi
 @testable import DevsiteProjects
+import Foundation
 import Testing
 
 private let root = "/Users/me/Projects/shop"
@@ -8,7 +10,7 @@ private let app = "\(root)/apps/web"
 private let bun = "/Users/me/.bun/bin/bun"
 private let vite = "\(app)/node_modules/.bin/vite"
 
-/// One `ps` row; comm, the executable, is the first word of args unless given. The last row of a table is the dev server.
+/// One `ps` row; comm, the executable, is the first word of args unless given, and argv, the exact arguments, are the words of args unless given. The last row of a table is the dev server.
 private struct Row {
     let pid: Int
     let ppid: Int
@@ -16,6 +18,7 @@ private struct Row {
     let tty: String
     let args: String
     var comm: String?
+    var argv: [String]?
 }
 
 private func ps(_ rows: [Row]) -> String {
@@ -48,12 +51,14 @@ private struct Job {
     let ppid: Int
     let args: String
     let comm: String?
+    let argv: [String]?
 
-    init(_ pid: Int, _ ppid: Int, _ args: String, comm: String? = nil) {
+    init(_ pid: Int, _ ppid: Int, _ args: String, comm: String? = nil, argv: [String]? = nil) {
         self.pid = pid
         self.ppid = ppid
         self.args = args
         self.comm = comm
+        self.argv = argv
     }
 }
 
@@ -65,11 +70,16 @@ private func onTty(_ jobs: [Job], tpgid: Int = 20) -> [Row] {
         tty: "ttys003",
         args: $0.args,
         comm: $0.comm,
+        argv: $0.argv,
     ) }
 }
 
-private func pick(_ rows: [Row], _ env: [String: String] = [:]) -> Picked? {
-    pickStartCommand(ps: ps(rows), comms: comms(rows), pid: rows[rows.count - 1].pid, env: env)
+/// readable: false is a node that cannot read any process's arguments, so it has only ps's row.
+private func pick(_ rows: [Row], _ env: [String: String] = [:], readable: Bool = true) -> Picked? {
+    pickStartCommand(ps: ps(rows), comms: comms(rows), pid: rows[rows.count - 1].pid, env: env) { pid in
+        guard readable, let row = rows.first(where: { $0.pid == pid }) else { return nil }
+        return row.argv ?? row.args.split(separator: " ").map(String.init)
+    }
 }
 
 /// An agent's shell, as Claude Code runs `cd apps/web && bun dev`: no terminal.
@@ -168,13 +178,59 @@ func `the node script of a package manager is named as typed`(command: String, a
     #expect(pick(agentRows) == nil)
 }
 
-@Test func `a typed line that held quotes: ps drops them, so there is no command`() {
+@Test func `an argument typed in quotes keeps them: a space, and a shell character`() {
+    let title = onTty([
+        Job(20, 11, "\(bun) dev --title my app", argv: [bun, "dev", "--title", "my app"]),
+        Job(21, 20, "node \(vite)"),
+    ])
+    #expect(pick(title) == Picked(pid: 20, command: "bun dev --title 'my app'"))
+    let muxa = onTty([
+        Job(20, 11, "muxa cd apps/web && bun dev", argv: ["muxa", "cd apps/web && bun dev"]),
+        Job(21, 20, "\(bun) dev"),
+        Job(22, 21, "node \(vite)"),
+    ])
+    #expect(pick(muxa) == Picked(pid: 20, command: "muxa 'cd apps/web && bun dev'"))
+    let quote = onTty([Job(20, 11, "node probe.mjs it's", argv: ["node", "probe.mjs", "it's"])])
+    #expect(pick(quote) == Picked(pid: 20, command: "node probe.mjs 'it'\\''s'"))
+}
+
+@Test func `with no exact arguments, a line that held quotes has no command, as ps drops them`() {
     let rows = onTty([
         Job(20, 11, "muxa cd apps/web && bun dev"),
         Job(21, 20, "\(bun) dev"),
         Job(22, 21, "node \(vite)"),
     ])
-    #expect(pick(rows) == nil)
+    #expect(pick(rows, readable: false) == nil)
+    #expect(pick(onTty([Job(20, 11, "\(bun) dev"), Job(21, 20, "node \(vite)")]), readable: false) == Picked(
+        pid: 20,
+        command: "bun dev",
+    ))
+}
+
+@Test func `npm's title over its arguments does not match ps's row, so the title is the command`() {
+    let rows = onTty([
+        Job(20, 11, "npm run dev", comm: "/opt/homebrew/bin/node", argv: ["npm run dev", "", "", ""]),
+        Job(21, 20, "sh -c vite"),
+        Job(22, 21, "node \(vite)"),
+    ])
+    let env = ["INIT_CWD": app, "npm_package_json": "\(app)/package.json"]
+    #expect(pick(rows, env) == Picked(pid: 20, command: "npm run dev"))
+}
+
+@Test func `the exact arguments of a bun whose path holds a space name it bun`() {
+    let path = "/Users/me/Library/Application Support/bun/bun"
+    let rows = onTty([Job(20, 11, "\(path) dev", comm: path, argv: [path, "dev"]), Job(21, 20, "node \(vite)")])
+    #expect(pick(rows) == Picked(pid: 20, command: "bun dev"))
+}
+
+@Test func `KERN_PROCARGS2 bytes: argc, the executable's path, padding, then the arguments and the environment`() {
+    var bytes: [UInt8] = withUnsafeBytes(of: Int32(3).littleEndian, Array.init)
+    for text in ["/opt/homebrew/bin/node", "\0\0\0", "node", "probe.mjs", "my app", "HOME=/Users/me"] {
+        bytes += Array(text.utf8) + (text.hasPrefix("\0") ? [] : [0])
+    }
+    #expect(parseProcArgs(bytes) == ["node", "probe.mjs", "my app"])
+    #expect(parseProcArgs(Array(bytes.prefix(30))) == nil)
+    #expect(parseProcArgs([1, 0]) == nil)
 }
 
 @Test func `muxa started by a root bun dev: the outer terminal's job is the command`() {
@@ -204,7 +260,7 @@ func `the node script of a package manager is named as typed`(command: String, a
 }
 
 @Test func `a pid the process table does not hold: there is no command`() {
-    #expect(pickStartCommand(ps: ps(terminal()), comms: comms(terminal()), pid: 999, env: [:]) == nil)
+    #expect(pickStartCommand(ps: ps(terminal()), comms: comms(terminal()), pid: 999, env: [:]) { _ in nil } == nil)
 }
 
 @Test func `the line names the folder from the home as ~, and quotes a folder that holds a space`() {
@@ -220,4 +276,8 @@ func `the node script of a package manager is named as typed`(command: String, a
         startLine(of: StartCommand(cwd: "/Volumes/it's here", command: "bun dev"), shown: shown)
             == "cd '/Volumes/it'\\''s here' && bun dev",
     )
+}
+
+@Test func `the node reads this test process's own exact arguments`() {
+    #expect(processArguments(pid: Int(ProcessInfo.processInfo.processIdentifier)) == CommandLine.arguments)
 }

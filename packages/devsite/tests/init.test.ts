@@ -54,6 +54,9 @@ type Setup = {
   // The version of the app tar unpacks.
   unpacked?: string;
   signed?: (app: string) => boolean;
+  // What sysctl and sw_vers answer; by default an Apple Silicon machine on macOS 15.
+  intel?: boolean;
+  macos?: string;
 };
 
 // tar unpacks a stand-in devsite.app; the app's program exits 3.
@@ -63,6 +66,8 @@ function machine(opts: Setup) {
   const { runCommand, calls } = scriptedRunner((c) => {
     if (c.cmd === "tar")
       writeApp(join(c.args.at(-1) as string, "devsite.app"), opts.unpacked ?? "9.9.9");
+    if (c.cmd === "/usr/sbin/sysctl") return opts.intel ? { status: 1 } : { stdout: "1\n" };
+    if (c.cmd === "/usr/bin/sw_vers") return { stdout: `${opts.macos ?? "15.5"}\n` };
     return c.cmd === program ? { status: 3 } : {};
   });
   if (opts.app !== false) makeApp(root, opts.app ?? "1.0.0");
@@ -129,9 +134,8 @@ test("init --dry-run with no app names the release it would install and runs no 
   expect(r.status).toBe(0);
 });
 
-// The release also holds devsite.app.zip, which init of an older devsite downloads.
 test("init downloads the app of the newest release and installs it in /Applications", async () => {
-  const release = serveRelease("v9.9.9", ["devsite.app.zip", "devsite-macos-arm64.tar.gz"]);
+  const release = serveRelease("v9.9.9");
   const checked: string[] = [];
   const r = await install({ release, app: false, signed: (app) => checked.push(app) > 0 });
   expect(r.error).toBeNull();
@@ -197,4 +201,28 @@ test("a node newer than the installed app, which is as new as the newest release
   expect(r.error?.message).toBe(
     "the devsite node runs devsite 10.0.0, newer than devsite.app 9.9.9 in /Applications, and init never installs an older node; stop it, then run init again",
   );
+});
+
+test("init on an Intel machine stops before the download and installs nothing", async () => {
+  const release = serveRelease("v9.9.9");
+  const r = await init(["init"], { release, app: false, intel: true });
+  expect(r.stderr).toBe(
+    "devsite.app needs Apple Silicon and macOS 13 or later; this machine has an Intel chip.\n",
+  );
+  expect(r.status).toBe(1);
+  expect(release.downloads).toEqual([]);
+  expect(existsSync(r.app)).toBe(false);
+});
+
+test("init on macOS 12 stops before the download, --dry-run too, and installs nothing", async () => {
+  for (const argv of [["init"], ["init", "--dry-run"]]) {
+    const release = serveRelease("v9.9.9");
+    const r = await init(argv, { release, app: false, macos: "12.7.6" });
+    expect(r.stderr).toBe(
+      "devsite.app needs Apple Silicon and macOS 13 or later; this machine runs macOS 12.7.6.\n",
+    );
+    expect(r.status).toBe(1);
+    expect(release.downloads).toEqual([]);
+    expect(existsSync(r.app)).toBe(false);
+  }
 });

@@ -13,7 +13,7 @@ The devsite server that stays on, one on each machine; it holds all of devsite's
 _Avoid_: daemon, agent, service
 
 **Client**:
-A program that sends a request to the devsite node and shows the answer: the command-line tool, the Vite plugin, the menu bar app.
+A program that sends a request to the devsite node and shows the answer: the command-line tool, the Vite plugin.
 
 **Peer**:
 The devsite node on another machine of your Tailscale user.

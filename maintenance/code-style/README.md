@@ -7,7 +7,7 @@ SwiftFormat keeps the Swift code in one style, and SwiftLint reports likely bugs
 | `bun run format` | `format-swift.sh`         |                   |
 |                  | `format-swift.sh --check` | `format-swift`    |
 | `bun run lint`   | `lint-swift.sh`           | `lint-swift`      |
-|                  | `analyze-swift.sh`        | `test-swift`      |
+|                  | `analyze-swift.sh`        | `analyze-swift`   |
 
 The root commands reach these scripts through `apps/macos/scripts/lint` and `apps/macos/scripts/format` (`scripts/run-in-every-app.mjs`), so `pre-commit` runs SwiftLint too, and the CI jobs call the same two files. The scripts use no bun, so CI runs them on GitHub's macOS runner with no bun setup step, and a flag in a script reaches the Mac and CI alike.
 
