@@ -95,7 +95,7 @@ Each additional project needs only steps 1 to 3. Because no project declares a p
 3. **Run `bunx devsite init` again.** With Tailscale on the machine, it installs dnsmasq and runs devsite's own dnsmasq on this machine's Tailscale IP (one `sudo` prompt). Then it asks for the OAuth client secret, shows nothing you type, and stores it in the login Keychain, where the node reads it:
 
    ```text
-   Step 3 of 3: store the Tailscale OAuth client secret in the login Keychain, so the node writes the split DNS route  [manual]
+   Step 3 of 3: store the Tailscale OAuth client secret in the login Keychain, so the devsite node writes the split DNS route  [manual]
      Create a Tailscale OAuth client: https://console.tailscale.com/admin/settings/trust-credentials
      Choose Credential, then OAuth, then tick Write next to DNS.
      Don't forget to back up the secret. Tailscale won't show it again.
@@ -131,7 +131,7 @@ Opening devsite.app from Finder runs the same checks. When every check is green,
 - An installed Caddy that does not run is started with `brew services start`. A missing Caddy is installed with `brew install caddy`.
 - A Caddy that runs as root stays root: `init` writes its files and reloads it with `sudo`, tagged `[sudo]` in the plan.
 - Your own `storage` line stays, and devsite uses that storage, so your CA stays the one your devices trust.
-- Your own site blocks keep their `default_bind`: `init` stops and names the ways past (`import devsite-guard` in each site, or the `caddy.user` setting).
+- Your own site blocks lose their `default_bind` when its addresses are ones the LAN guard allows: `init` adds `import devsite-guard` to each of your sites and deletes the line, shown in the plan's diff. Any other `default_bind` stops `init`, which names the ways past (`import devsite-guard` in each site, or the `caddy.user` setting).
 - A Caddy with a JSON config: `init` adds devsite's route to the file, shown in the plan's diff, and reloads it. devsite's route goes first in each server that listens on 443, or into a new server `devsite` on `:443` when none does. Each object devsite adds carries an `@id` tag that starts with `devsite.`, and a rerun replaces only tagged objects.
 - A Caddy run with no `--config`: `init` adds the same objects through the admin API. Only `caddy run --resume` loads them again after a restart; with no `--resume`, run `init` after each restart. With `caddy.run` set to `"manual"`, `init` prints the JSON instead.
 
@@ -141,18 +141,27 @@ A message that stops `init` names the setting that gets you past it.
 
 `bunx devsite doctor` writes nothing and runs no `sudo`, so you can run it any time. It exits 1 on any red check, so a script can use it as a gate. Outside a repo it runs the machine checks and skips the repo checks. It runs the checks of devsite.app, which `init` installs; with no devsite.app it prints "devsite.app is not installed. Run `bunx devsite init`." and exits 1.
 
-It prints a Setup section first. The Setup section is information only and never changes the exit code:
+It prints the devsite node's checks first, then a Setup section. The Setup section is information only and never changes the exit code:
 
 ```text
 Setup
+  devsite's files: ~/Library/Application Support/devsite
+  devsite's settings: ~/Library/Application Support/devsite/config.json
+  devsite.app: /Applications/devsite.app
+  devsite node log: ~/Library/Logs/devsite/node.log
+  Tailscale secret: login Keychain, service devsite, account tailscale-oauth-client-secret
   Caddy: Homebrew at /opt/homebrew
   Caddy config: /opt/homebrew/etc/Caddyfile (Homebrew's default)
   devsite's Caddy config: /opt/homebrew/etc/devsite.d
+  Caddyfile backups: /opt/homebrew/etc/Caddyfile.pre-devsite, /opt/homebrew/etc/Caddyfile.bak
   Caddy log: /opt/homebrew/var/log/caddy.log
   Service manager: brew services
   Runs as: you (devsite's default)
   Caddy storage: /opt/homebrew/var/lib/caddy (the Caddyfile's storage line)
   dnsmasq: devsite's config /Library/Application Support/devsite/dnsmasq.conf, listens on 100.90.1.2
+  devsite's root files: /Library/Application Support/devsite/dnsmasq.conf, /Library/Application Support/devsite/dnsmasq-watcher.zsh, /Library/Application Support/devsite/caddy-firewall.zsh
+  devsite's dnsmasq LaunchDaemon: /Library/LaunchDaemons/ai.den.devsite.dnsmasq.plist
+  devsite's Caddy firewall LaunchDaemon: /Library/LaunchDaemons/ai.den.devsite.caddy-firewall.plist
 ```
 
 Then the checks. They check outcomes, not how they came about, so a setup you built another way passes:
@@ -218,12 +227,12 @@ devsite modifies machine-global state. This section lists every change and how t
 
 What `devsite init` changes (each changed file shows its diff first, except the files devsite writes whole, which show as one line, and every service and `sudo` command is printed as it runs):
 
-- `/opt/homebrew/etc/Caddyfile` — set up once: one `import devsite.d/*.caddy # devsite` line, the `on_demand_tls` ask that lets Caddy sign a certificate only for a name the devsite node knows, and a `storage` pin only when the file has no `storage` line. Before any Caddyfile write, the previous file is copied to `Caddyfile.bak`; the very first write also saves `Caddyfile.pre-devsite`, which no later run touches. A `default_bind` line is deleted only when the file has no site blocks of your own.
+- `/opt/homebrew/etc/Caddyfile` — set up once: one `import devsite.d/*.caddy # devsite` line, the `on_demand_tls` ask that lets Caddy sign a certificate only for a name the devsite node knows, and a `storage` pin only when the file has no `storage` line. Before any Caddyfile write, the previous file is copied to `Caddyfile.bak`; the very first write also saves `Caddyfile.pre-devsite`, which no later run touches. A `default_bind` line is deleted when Caddy runs as you; each site block of your own then gets `import devsite-guard`.
 - `/opt/homebrew/etc/devsite.d/` — devsite's own directory, for a Caddy with a Caddyfile: `node.caddy` (the one route to the node, with the "devsite node not running" page) and `guard.caddy` (the LAN guard snippet).
 - `/Applications/devsite.app` — the node, downloaded from the newest GitHub release and checked for devsite's signature, with no `sudo`. It registers the node as its own agent, so macOS starts it at login and lists devsite in Login Items; the node writes its log to `~/Library/Logs/devsite/node.log`. A machine set up with devsite 2.0's LaunchAgent (`~/Library/LaunchAgents/ai.den.devsite.node.plist`) moves to the app: `init` stops that node and removes the LaunchAgent and its copied program. devsite.app updates itself with no prompt: about once a day the node checks `https://releases.den.ai/devsite/appcast.xml` and installs a newer version. When the new version adds a setup step, its first start opens Terminal with `devsite setup` (ADR 0008). For that it keeps two files in `~/Library/Application Support/devsite/`: `update-installed`, written before an update installs, and `setup-steps-shown`, the setup steps an update already showed.
 - `~/Library/Application Support/devsite/` — the node's state (`state.json`: each project's port, folder, last-used date, and whether it is live), and the settings (`config.json`).
 - The Caddy service — installed and started with Homebrew only when Caddy is missing or stopped.
-- Your keychain — Caddy's local CA root is added with `sudo caddy trust`; the Tailscale OAuth client secret is a generic password in the login Keychain (service `devsite`, account `tailscale-oauth-client-secret`), stored by devsite.app, so only devsite.app reads it with no prompt and any other program gets one.
+- Your keychain — Caddy's local CA root is added to the System keychain with `sudo security add-trusted-cert -d -r trustRoot`; the Tailscale OAuth client secret is a generic password in the login Keychain (service `devsite`, account `tailscale-oauth-client-secret`), stored by devsite.app, so only devsite.app reads it with no prompt and any other program gets one.
 - With Tailscale on the machine: dnsmasq from Homebrew, plus devsite's own `/Library/Application Support/devsite/` (`dnsmasq.conf` and `dnsmasq-watcher.zsh`) and `/Library/LaunchDaemons/ai.den.devsite.dnsmasq.plist`.
 - The macOS firewall, when it blocks Caddy or the devsite node — `init` allows the program, and it records an entry it adds in `/Library/Application Support/devsite/setup-firewall-added`, so `uninstall` removes that entry and leaves one that was there before.
 - With Homebrew's Caddy: devsite's `/Library/Application Support/devsite/caddy-firewall.zsh` and `/Library/LaunchDaemons/ai.den.devsite.caddy-firewall.plist`, a root watcher that lets Caddy through the macOS firewall. A `brew upgrade` changes the path the firewall allows and leaves the old process running, so the devsite node watches `/opt/homebrew/opt`; after an upgrade it has the watcher allow the new Caddy and restarts the Caddy service, and it has devsite's dnsmasq restarted. See [ADR 0009](docs/adr/0009-a-root-watcher-repairs-the-firewall-after-a-brew-upgrade.md).
