@@ -87,7 +87,6 @@ jobs:
           category: /language:${{ matrix.language }}
       - run: .github/codeql/fail-on-findings.sh "$RUNNER_TEMP/sarif"
 
-  # Only devsite's own sources are extracted: an untraced build compiles the dependencies first, so the traced build after it recompiles only the touched sources and the launcher.
   codeql-swift:
     needs: choose-jobs
     if: contains(fromJSON(needs.choose-jobs.outputs.after-merge-jobs), 'codeql-swift') && !github.event.repository.private
@@ -99,13 +98,11 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: swift build --package-path apps/macos
       - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: swift
           build-mode: manual
           config-file: ./.github/codeql/codeql-config.yml
-      - run: find apps/macos/Sources -name '*.swift' -exec touch {} +
       - run: swift build --package-path apps/macos
       # apps/macos/build.sh compiles the launcher with swiftc, apart from the package.
       - run: swiftc -O -target arm64-apple-macos13 apps/macos/launcher.swift -o "$RUNNER_TEMP/devsite-app"
