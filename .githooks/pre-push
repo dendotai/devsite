@@ -7,4 +7,4 @@ unset GIT_DIR GIT_INDEX_FILE GIT_PREFIX
 # A push that only deletes branches, or sends nothing, has no commit to check.
 awk '$2 !~ /^0+$/ { found = 1 } END { exit !found }' || exit 0
 
-bun run check:pre-push
+bun run githook:pre-push

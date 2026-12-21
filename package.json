@@ -36,12 +36,6 @@
         }
       ]
     },
-    "releaseRules": [
-      {
-        "type": "docs",
-        "release": "patch"
-      }
-    ],
     "plugins": [
       "@semantic-release/commit-analyzer",
       "@semantic-release/release-notes-generator",
@@ -65,15 +59,15 @@
     "build:app": "apps/macos/build.sh",
     "typecheck": "bun scripts/run-in-every-app.mjs typecheck && tsc --noEmit",
     "test": "bun run test:root && bun scripts/run-in-every-app.mjs test",
-    "test:root": "bun test ./tests/ ./maintenance/",
+    "test:root": "bun test --parallel --timeout 20000 ./checks/ ./maintenance/ ./setup/ ./tests/",
     "e2e": "bun scripts/run-in-every-app.mjs e2e",
     "lint": "biome check . && bun scripts/run-in-every-app.mjs lint",
     "format": "biome format --write . && bun scripts/run-in-every-app.mjs format",
     "scenarios": "bun --filter @den-ai/devsite scenarios",
-    "prepare": "[ -n \"$CI\" ] || ! git rev-parse --git-dir >/dev/null 2>&1 || git config core.hooksPath .githooks",
-    "check:commit-msg": "commitlint --edit",
-    "check:pre-commit": "bun run lint",
-    "check:pre-push": "bun run typecheck && bun run test"
+    "prepare": "bun checks/githooks/install.mjs",
+    "githook:commit-msg": "commitlint --edit",
+    "githook:pre-commit": "bun run lint",
+    "githook:pre-push": "bun run typecheck && bun run test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

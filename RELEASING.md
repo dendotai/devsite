@@ -5,7 +5,7 @@
 ## How a release happens
 
 1. Feature PRs merge into `dev`. Releasable work accumulates there — nothing is published until a promotion.
-2. Release only when `dev` holds a change users get. A release with only `docs:` or `chore:` commits waits for a `feat:` or `fix:`, because each release ships a new signed `devsite.app` that changes nothing for its users.
+2. Release only when `dev` holds a change users get. With only `docs:` or `chore:` commits, the merge releases nothing, so it waits for a `feat:`, a `fix:` or a `perf:`.
 3. Open a **draft** PR from `dev` into `main`:
    - title: `Release TBD` — the version does not exist yet, it is computed during the publish run;
    - body: `## What's Changed` with the commits since the last release tag (short hash + subject + PR reference; merge commits excluded).
@@ -26,15 +26,15 @@
 - commitlint checks every commit and the title of every PR into `dev`, so the version math never meets a malformed commit message. A squash merge of a PR with two or more commits writes the PR title as the commit subject.
 - semantic-release runs at one exact version, the one in `.github/package.json` with its own `.github/bun.lock`, in `publish.yml` and in the `semantic-release-dry-run` job of `ci.yml`, on the Node that `.node-version` names. `engines.node` is the promise to users, and the `check` job's plain-Node run proves it. That job dry-runs it on every PR, so a version that cannot load the release config fails its own PR.
 - Renovate's weekly PR bumps `semantic-release` and `conventional-changelog-conventionalcommits`, the release config's preset, together in `.github/package.json`, because the preset must match the changelog writer semantic-release ships.
-- A promotion with nothing releasable (only `chore:`, `ci:`, `test:` or `refactor:` commits) is harmless: the workflow exits without publishing, and the PR keeps its `Release TBD` title.
+- A promotion with nothing releasable (only `docs:`, `chore:`, `ci:`, `test:` or `refactor:` commits) is harmless: the workflow exits without publishing, and the PR keeps its `Release TBD` title.
 
 ## Which prefix raises which part
 
-| Commits since the last tag                              | Release             |
-| ------------------------------------------------------- | ------------------- |
-| a `fix:`, a `perf:` or a `docs:`                        | `v2.0.0` → `v2.0.1` |
-| a `feat:`                                               | `v2.0.1` → `v2.1.0` |
-| a `!` after any type, or `BREAKING CHANGE:` in the body | `v2.1.0` → `v3.0.0` |
-| only `chore:`, `test:`, `refactor:`, `ci:`, `build:`, … | no release          |
+| Commits since the last tag                                       | Release             |
+| ---------------------------------------------------------------- | ------------------- |
+| a `fix:` or a `perf:`                                            | `v2.0.0` → `v2.0.1` |
+| a `feat:`                                                        | `v2.0.1` → `v2.1.0` |
+| a `!` after any type, or `BREAKING CHANGE:` in the body          | `v2.1.0` → `v3.0.0` |
+| only `docs:`, `chore:`, `test:`, `refactor:`, `ci:`, `build:`, … | no release          |
 
-The rules are the `conventionalcommits` preset, which reads the `!`, with semantic-release's default rules plus one rule in `release.releaseRules`: `docs` releases a patch, because the README on npm changes only with a publish. `release.presetConfig.types` lists the types the release notes show, `docs` among them, so a docs release has notes. `preset`, `presetConfig` and `releaseRules` sit at the root of `release` in `package.json`, because the dry run's `--plugins` drops each plugin's own options.
+The rules are the `conventionalcommits` preset, which reads the `!`, with semantic-release's default rules. A `docs:` commit releases nothing, because each docs fix would otherwise make a version that changes nothing for the package's users; a README change reaches npm with the next `feat:`, `fix:` or `perf:` release. `release.presetConfig.types` lists the types the release notes show, `docs` among them, so that release's notes list the docs commits since the last tag. `preset` and `presetConfig` sit at the root of `release` in `package.json`, because the dry run's `--plugins` drops each plugin's own options.

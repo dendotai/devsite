@@ -17,7 +17,16 @@ describe("a workflow that reads no docs skips a docs-only change", () => {
   for (const file of ["ci.yml", "e2e.yml", "codeql.yml"]) {
     test(file, () => {
       const on = triggers(file);
-      expect(on.pull_request?.["paths-ignore"]).toEqual(DOCS_ONLY);
+      if (file === "ci.yml") {
+        // A Swift test reads the module table in CLAUDE.md, so a change to that file alone still runs it.
+        expect(on.pull_request?.paths).toEqual([
+          "**",
+          ...DOCS_ONLY.map((path) => `!${path}`),
+          "CLAUDE.md",
+        ]);
+      } else {
+        expect(on.pull_request?.["paths-ignore"]).toEqual(DOCS_ONLY);
+      }
       expect(on.push?.["paths-ignore"]).toEqual(DOCS_ONLY);
     });
   }

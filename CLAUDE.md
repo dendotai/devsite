@@ -6,7 +6,9 @@ Feature branches merge into `dev` via PR. `main` follows `dev`; keep them close.
 
 ## Layout
 
-A bun workspace in Stack's layout. `packages/devsite` is the npm package `@den-ai/devsite` (`src/`, `tests/`, `assets/`, and the `package.json` with the publish fields). `apps/macos` holds devsite.app's sources and has no `package.json`: the app's scripts, and the SwiftPM package of the Swift devsite node (ADR 0006); `build:app` builds the app into `dist/devsite.app`. The root `typecheck`, `test`, `lint`, and `format` run that task in every project under `apps/` and `packages/` through `scripts/run-in-every-app.mjs`: a project with a `package.json` runs its script, and `apps/macos` runs its executable `scripts/<task>` (SwiftLint, SwiftFormat, Swift Testing; `maintenance/code-style/README.md`). A project name after the task runs one project (`bun run lint devsite`), as the Linux job `lint` in `lint.yml` does, because the Swift tools need macOS. Around that, `typecheck` checks the root `tests/` TypeScript (`tsconfig.json`, on the shared `tsconfig.base.json`), `test` runs `test:root` (the root `tests/` and `maintenance/` tests) first, and `lint` and `format` run Biome over the whole repo first. `build` runs each workspace's script with `bun --filter '*'`. The root `e2e` runs the npm package's tests that start a devsite node, which `test` leaves out (`checks/README.md`); they start the Swift devsite node that `apps/macos/scripts/e2e` builds, and `DEVSITE_TEST_NODE` names another devsite node binary.
+A bun workspace in Stack's layout. `packages/devsite` is the npm package `@den-ai/devsite` (`src/`, `tests/`, `assets/`, and the `package.json` with the publish fields). `apps/macos` holds devsite.app's sources and has no `package.json`: the app's scripts, and the SwiftPM package of the Swift devsite node (ADR 0006); `build:app` builds the app into `dist/devsite.app`. The root `typecheck`, `test`, `lint`, and `format` run that task in every project under `apps/` and `packages/` through `scripts/run-in-every-app.mjs`: a project with a `package.json` runs its script, and `apps/macos` runs its executable `scripts/<task>` (SwiftLint, SwiftFormat, Swift Testing; `maintenance/code-style/README.md`). A project name after the task runs one project (`bun run lint devsite`), as the Linux job `lint` in `lint.yml` does, because the Swift tools need macOS. Around that, `typecheck` checks the root `tests/` TypeScript (`tsconfig.json`, on the shared `tsconfig.base.json`), `test` runs `test:root` (the tests in the root `checks/`, `maintenance/`, `setup/` and `tests/`) first, and `lint` and `format` run Biome over the whole repo first. `build` runs each workspace's script with `bun --filter '*'`. The root `e2e` runs the npm package's tests that start a devsite node, which `test` leaves out (`checks/README.md`); they start the Swift devsite node that `apps/macos/scripts/e2e` builds, and `DEVSITE_TEST_NODE` names another devsite node binary.
+
+The folders `checks/` (git hooks, lint, CI), `maintenance/` (updates, tools, Swift code style) and `setup/` (GitHub repo settings) each hold their scripts, tests, data and README together. A new one adds itself to `test:root`, or its tests never run.
 
 ## Code layout
 
@@ -34,13 +36,45 @@ devsite.app's Swift code is one SwiftPM target per module, in `apps/macos/Source
 
 ## Releases
 
-The full process lives in `RELEASING.md`. Agent essentials: commit prefixes decide the published version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE:` footer or `!` → major; other prefixes release nothing). A release PR (`dev` → `main`) is titled `Release TBD` with a `## What's Changed` commit list; the publish run retitles it to the released version. Merge release PRs with a merge commit, never squash. `packages/devsite/package.json` stays at `0.0.0` — never bump it by hand and never push a `v*` tag by hand.
+The full process lives in `RELEASING.md`. Agent essentials: commit prefixes decide the published version (`fix:` and `perf:` → patch, `feat:` → minor, `BREAKING CHANGE:` footer or `!` → major; other prefixes, `docs:` included, release nothing). A release PR (`dev` → `main`) is titled `Release TBD` with a `## What's Changed` commit list; the publish run retitles it to the released version. Before a release PR is marked ready, the docs are read against it (`RELEASING.md` lists them). Merge release PRs with a merge commit, never squash. `packages/devsite/package.json` stays at `0.0.0` — never bump it by hand and never push a `v*` tag by hand.
+
+## Commits
+
+Every commit message and the title of each PR into `dev` takes a conventional prefix (`feat:`, `fix:`, `chore:`, …), because the prefixes set the release version when `dev` merges into `main`.
 
 ## Git hooks
 
-`.githooks/` holds one file per git hook, and the `prepare` script points git at the folder on every `bun install`; it does nothing in CI or in a folder with no git repo. Each file is a fixed header and one call of the root script named after it (`check:pre-commit` for `.githooks/pre-commit`), so what a hook runs is set in `package.json`. The files and `tests/githooks.test.ts` come from the Stack template and stay as it ships them.
+Never pass `--no-verify`: fix what the hook reports. A hook runs only a check that takes seconds; the build stays in CI, and the e2e tests run before Claude opens a PR and in CI. A new fast check goes into the `githook:*` script of the hook it fits in `package.json`. How the hook files are built and turned on is in `checks/githooks/README.md`. Which check runs at which moment is the table in `checks/README.md`.
 
-`commit-msg` runs `commitlint`, `pre-commit` runs `lint`, and `pre-push` runs `typecheck` and `test`. A hook runs only a check that takes seconds; the build stays in CI, and the e2e tests run before Claude opens a PR and in CI. Never pass `--no-verify`: fix what the hook reports. `checks/README.md` maps where every check runs.
+## Gaps
+
+A gap a change would leave is a question to the maintainer: fix it now, open an issue, or accept it. For a gap only a rare case reaches (no ordinary use of devsite leads to it), the question recommends accept, because a fix adds code to maintain for a case almost no one reaches. Only an accepted one goes into `docs/limitations.md`, with the reason why it is accepted.
+
+## Tests
+
+A test run uses parallelism: first where it costs nothing (a flag, such as `--parallel` on `bun test` in `test:root`), then through costlier changes, such as tests that own their state, so any runner can split them.
+
+## Version pins
+
+A change that adds a version pin, or moves, renames or reshapes a line a `customManagers` rule in `renovate.json` reads, updates `renovate.json` and `maintenance/updates/renovate-pins.json` in the same commit, because Renovate skips a version pin it cannot find and reports no error. `maintenance/updates/check-renovate.test.mjs` fails when the two disagree, and on a push to `dev` the `dependency-submission` workflow opens a PR for a pin the list lacks, and a `needs-human` issue for a listed pin Renovate missed. What counts as a version pin, and the ones with no update job, are in `maintenance/updates/README.md`.
+
+## Commands
+
+A program a `package.json` script runs (`biome`, `commitlint`) is a devDependency, never a global install, because a global one runs whatever version the machine has.
+
+A script stays only where no agent is there to run its step: a CI job, a scheduled workflow (Renovate's `postUpgradeTasks` included), a git hook, a Claude Code hook, or a `package.json` lifecycle script (`prepare`) starts it. A step an agent runs in a chat is a line in the nearest README, run with commands that already exist, because a script costs upkeep, breaks on a case it never foresaw, and leads a later chat to follow the script and forget the step's goal. A script only an agent runs stays when the maintainer said yes to a failure the README line cannot prevent, and its README line says `Script, because <failure>` or names the ADR that does.
+
+## Comments
+
+A comment earns its place by adding something the code can't say itself: a reason, a non-obvious constraint, a deliberate divergence. A comment that restates the code, or names what a type or identifier already makes clear, is deleted.
+
+## Times as text
+
+A moment written as text (a log line, CLI output, a file) carries its zone or is UTC with a `Z`, because a time alone fits every zone. A page shows the viewer's local time. The Biome plugin `checks/lint/time-without-zone.grit` flags the JavaScript calls that write a time with no zone.
+
+## Line breaks
+
+In a file in this repo, write each paragraph, list item, and comment point on one line, whoever writes it, Claude included; the editor soft-wraps, and no tool in this repo rewraps text. Line breaks go between paragraphs, list items, table rows, code blocks, separate comment points, and directive lines (`biome-ignore`, `@ts-expect-error`, JSDoc `@` tags).
 
 ## Agent skills
 
