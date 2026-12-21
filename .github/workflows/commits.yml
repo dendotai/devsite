@@ -12,7 +12,7 @@ concurrency:
 jobs:
   # Commit prefixes decide published versions (semantic-release), so every PR commit must parse as a conventional commit. Only where commits are born (PRs into dev): a dev->main promotion re-plays history that was already linted on its way into dev, plus pre-convention commits that can never be fixed.
   commitlint:
-    if: github.base_ref != 'main'
+    if: github.base_ref == 'dev'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -21,12 +21,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # commitlint walks the PR's commit range
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup
       - run: bun install --frozen-lockfile
       - run: bunx commitlint --from ${{ github.event.pull_request.base.sha }} --to ${{ github.event.pull_request.head.sha }} --verbose
-      # A squash merge of a PR with two or more commits writes the PR title as the commit subject, the one line semantic-release reads.
+      # A squash merge writes the PR title as the commit on `dev`, with ` (#<number>)` after it (setup/github-repo-settings.json sets `PR_TITLE`), so the title is linted as that commit's subject.
       - name: PR title
         if: success() || failure()
-        run: bunx commitlint --verbose <<< "$PR_TITLE"
+        run: bunx commitlint --verbose <<< "$PR_TITLE (#$PR_NUMBER)"
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}

@@ -7,6 +7,8 @@ name: Maintenance
 on:
   issues:
     types: [closed]
+  schedule:
+    - cron: "0 2 * * *" # 06:00+04:00
   workflow_dispatch:
 
 permissions:
@@ -22,6 +24,7 @@ jobs:
   close-finished-tracking-parents:
     if: github.event_name == 'issues' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -45,6 +48,7 @@ jobs:
     needs: close-finished-tracking-parents
     if: ${{ always() && (github.event_name == 'issues' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -57,4 +61,100 @@ jobs:
                 gh issue edit "$number" --repo "$REPO" --remove-label "$label"
                 echo "removed $label from #$number"
               done
+          done
+
+  # The next PR fixes a red after-merge run on `dev` (checks/README.md). An issue per workflow of checks/ci/after-merge-jobs.json opens when its runs have been red for over a day, and closes when one passes again. Runs with no result (a newer merge stopped them) do not count.
+  report-red-after-merge-runs:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: checks/ci
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_DEFAULT_ASSIGNEE: ${{ vars.WORKFLOW_DEFAULT_ASSIGNEE }}
+        run: |
+          workflows=$(jq -r '[.jobs[].workflow] | unique[]' checks/ci/after-merge-jobs.json)
+          for workflow in $workflows; do
+            title="Fix: $workflow on dev is red"
+            runs=$(gh run list --repo "$REPO" --workflow "$workflow" --branch dev --event push --limit 200 \
+              --json conclusion,createdAt,url)
+            # The first run of the unbroken row of red runs up to the newest; empty when the newest run with a result passed.
+            first_red=$(jq -c '
+              [.[] | select(.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out")]
+              | (map(.conclusion == "success") | index(true)) as $green
+              | (if $green == null then . else .[:$green] end) | last // empty' <<<"$runs")
+            issue=$(gh issue list --repo "$REPO" --state open --label bug --limit 500 --json number,title |
+              jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
+            if [ -z "$first_red" ]; then
+              if [ -n "$issue" ] && jq -e 'any(.conclusion == "success")' <<<"$runs" >/dev/null; then
+                gh issue close "$issue" --repo "$REPO" --reason completed --comment "\`$workflow\` on \`dev\` passes again."
+              fi
+            elif [ -z "$issue" ] && jq -e '(.createdAt | fromdateiso8601) < (now - 86400)' <<<"$first_red" >/dev/null; then
+              gh issue create --repo "$REPO" --title "$title" --label bug ${WORKFLOW_DEFAULT_ASSIGNEE:+--assignee "$WORKFLOW_DEFAULT_ASSIGNEE"} \
+                --body "\`$workflow\` on \`dev\` has been red for over a day. The first red run: $(jq -r .url <<<"$first_red")"
+            fi
+          done
+
+  # A run that waits for a runner has no result, which `report-red-after-merge-runs` does not count. An issue per workflow opens when a run has waited or run for over an hour, or when the newest `dev` commit that the workflow reacts to has had no run for an hour; it closes when neither holds.
+  report-stalled-after-merge-runs:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: checks/ci
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_DEFAULT_ASSIGNEE: ${{ vars.WORKFLOW_DEFAULT_ASSIGNEE }}
+        run: |
+          hour_ago=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)
+          workflows=$(jq -r '[.jobs[].workflow] | unique[]' checks/ci/after-merge-jobs.json)
+          for workflow in $workflows; do
+            title="Fix: $workflow on dev is not running"
+            runs=$(gh api "repos/$REPO/actions/workflows/$workflow/runs?branch=dev&event=push&per_page=20" --jq .workflow_runs)
+            stuck=$(jq -r --arg t "$hour_ago" '[.[] | select(.status != "completed" and .run_started_at < $t)][0].html_url // empty' <<<"$runs")
+            problem=""
+            if [ -n "$stuck" ]; then
+              problem="A run of \`$workflow\` on \`dev\` has waited or run for over an hour: $stuck"
+            else
+              last_sha=$(jq -r '.[0].head_sha // empty' <<<"$runs")
+              dev=$(gh api "repos/$REPO/commits/dev" --jq '{sha: .sha, date: .commit.committer.date}')
+              dev_sha=$(jq -r .sha <<<"$dev")
+              if [ "$last_sha" != "$dev_sha" ] && [ "$(jq -r .date <<<"$dev")" \< "$hour_ago" ]; then
+                if [ -z "$last_sha" ]; then
+                  reacts=yes
+                else
+                  # A compare fails when the last run's commit left `dev` (a force push); a run is then due.
+                  # The filter below is the paths-ignore list of each of these workflows (tests/docs-only-paths.test.ts): a commit that changes only these files starts no run.
+                  reacts=$(gh api "repos/$REPO/compare/$last_sha...$dev_sha" --jq '[.files[].filename | select((endswith(".md") or startswith("docs/") or . == "LICENSE" or . == ".gitignore" or . == ".editorconfig") | not)] | if length > 0 then "yes" else "" end') || reacts=yes
+                fi
+                if [ -n "$reacts" ]; then
+                  problem="The newest \`dev\` commit ($dev_sha) changes files that \`$workflow\` checks, and has had no run of it for over an hour."
+                fi
+              fi
+            fi
+            issue=$(gh issue list --repo "$REPO" --state open --label bug --limit 500 --json number,title |
+              jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
+            if [ -z "$problem" ]; then
+              if [ -n "$issue" ]; then
+                gh issue close "$issue" --repo "$REPO" --reason completed --comment "\`$workflow\` on \`dev\` runs again."
+              fi
+            elif [ -z "$issue" ]; then
+              gh issue create --repo "$REPO" --title "$title" --label bug ${WORKFLOW_DEFAULT_ASSIGNEE:+--assignee "$WORKFLOW_DEFAULT_ASSIGNEE"} \
+                --body "$problem"
+            fi
           done

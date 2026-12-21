@@ -8,3 +8,11 @@ packages/devsite/LICENSE
 .swiftpm/
 .tools/
 .scratch/
+.env
+.env.local
+.env.*.local
+*.log
+*.tsbuildinfo
+.DS_Store
+# Claude Code's worktree checkouts, one per agent session.
+.claude/worktrees/

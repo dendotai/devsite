@@ -1,13 +1,19 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/node_modules"]
+    "includes": ["**", "!**/node_modules", "!checks/lint/time-without-zone.sample.ts"]
   },
+  "plugins": [
+    {
+      "path": "./checks/lint/time-without-zone.grit",
+      "includes": ["**", "!packages/devsite/assets/offline.html"]
+    }
+  ],
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

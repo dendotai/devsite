@@ -53,9 +53,10 @@ jobs:
     needs: choose-jobs
     if: needs.choose-jobs.outputs.pr-jobs == 'true'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       # The published CLI must run under plain Node 22 (engines.node is >=22), not just under bun — build it and smoke-run the artifact.
@@ -74,7 +75,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup
       - run: bun install --frozen-lockfile
       - run: bun run build:app
       - run: bun run test devsite
@@ -163,10 +164,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0 # semantic-release reads every tag and commit since the last release
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version # the Node publish.yml runs
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup
       - run: bun install --frozen-lockfile --cwd .github
       # On a pull_request run, semantic-release reads the branch from GitHub's variables as `refs/pull/<n>/merge`, a branch no config lists, and exits before it checks anything. With GITHUB_ACTIONS unset it reads the branch from git instead: the PR head, checked out as a local branch of the same name, which `--branches` makes the release branch for this run.
       # `--plugins` leaves out @semantic-release/npm: its check exchanges a GitHub OIDC token for an npm token, and npmjs.com issues one only to publish.yml. The preset sits at the root of the release config, so it still reaches commit-analyzer and release-notes-generator.

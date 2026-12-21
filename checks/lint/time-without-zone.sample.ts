@@ -1,0 +1,12 @@
+const moment: Date | undefined = new Date();
+moment.toLocaleString();
+moment?.toLocaleString("en");
+moment.toLocaleTimeString("en", { hour: "2-digit" });
+moment?.toLocaleTimeString();
+moment.toLocaleDateString("en");
+moment?.toLocaleDateString();
+new Intl.DateTimeFormat("en", { dateStyle: "long" });
+Intl.DateTimeFormat("en", { timeStyle: "short" }).format(moment);
+new globalThis.Intl.DateTimeFormat("en");
+const { DateTimeFormat } = Intl;
+const { DateTimeFormat: Format } = Intl;
