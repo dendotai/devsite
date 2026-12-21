@@ -6,7 +6,12 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/node_modules", "!checks/lint/time-without-zone.sample.ts"]
+    "includes": [
+      "**",
+      "!**/node_modules",
+      "!**/.impeccable",
+      "!checks/lint/time-without-zone.sample.ts"
+    ]
   },
   "plugins": [
     {

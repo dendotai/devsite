@@ -46,6 +46,14 @@ Every commit message and the title of each PR into `dev` takes a conventional pr
 
 Never pass `--no-verify`: fix what the hook reports. A hook runs only a check that takes seconds; the build stays in CI, and the e2e tests run before Claude opens a PR and in CI. A new fast check goes into the `githook:*` script of the hook it fits in `package.json`. How the hook files are built and turned on is in `checks/githooks/README.md`. Which check runs at which moment is the table in `checks/README.md`.
 
+## Gaps
+
+A gap a change would leave is a question to the maintainer: fix it now, open an issue, or accept it. For a gap only a rare case reaches (no ordinary use of devsite leads to it), the question recommends accept, because a fix adds code to maintain for a case almost no one reaches. Only an accepted one goes into `docs/limitations.md`, with the reason why it is accepted.
+
+## Tests
+
+A test run uses parallelism: first where it costs nothing (a flag, such as `--parallel` on `bun test` in `test:root`), then through costlier changes, such as tests that own their state, so any runner can split them.
+
 ## Version pins
 
 A change that adds a version pin, or moves, renames or reshapes a line a `customManagers` rule in `renovate.json` reads, updates `renovate.json` and `maintenance/updates/renovate-pins.json` in the same commit, because Renovate skips a version pin it cannot find and reports no error. `maintenance/updates/check-renovate.test.mjs` fails when the two disagree, and on a push to `dev` the `dependency-submission` workflow opens a PR for a pin the list lacks, and a `needs-human` issue for a listed pin Renovate missed. What counts as a version pin, and the ones with no update job, are in `maintenance/updates/README.md`.
