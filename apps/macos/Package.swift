@@ -8,10 +8,10 @@ let package = Package(
         .executable(name: "devsite", targets: ["devsite"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.0"),
-        .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.0"),
-        .package(url: "https://github.com/apple/swift-nio-http2.git", from: "1.46.1"),
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.1"),
+        .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
+        .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.1"),
+        .package(url: "https://github.com/apple/swift-nio-http2.git", from: "1.47.0"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
     ],
     targets: [
         .executableTarget(
