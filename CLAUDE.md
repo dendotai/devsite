@@ -36,7 +36,7 @@ devsite.app's Swift code is one SwiftPM target per module, in `apps/macos/Source
 
 ## Releases
 
-The full process lives in `RELEASING.md`. Agent essentials: commit prefixes decide the published version (`fix:` → patch, `feat:` → minor, `BREAKING CHANGE:` footer or `!` → major; other prefixes release nothing). A release PR (`dev` → `main`) is titled `Release TBD` with a `## What's Changed` commit list; the publish run retitles it to the released version. Merge release PRs with a merge commit, never squash. `packages/devsite/package.json` stays at `0.0.0` — never bump it by hand and never push a `v*` tag by hand.
+The full process lives in `RELEASING.md`. Agent essentials: commit prefixes decide the published version (`fix:` and `perf:` → patch, `feat:` → minor, `BREAKING CHANGE:` footer or `!` → major; other prefixes, `docs:` included, release nothing). A release PR (`dev` → `main`) is titled `Release TBD` with a `## What's Changed` commit list; the publish run retitles it to the released version. Before a release PR is marked ready, the docs are read against it (`RELEASING.md` lists them). Merge release PRs with a merge commit, never squash. `packages/devsite/package.json` stays at `0.0.0` — never bump it by hand and never push a `v*` tag by hand.
 
 ## Commits
 
@@ -62,11 +62,15 @@ A change that adds a version pin, or moves, renames or reshapes a line a `custom
 
 A program a `package.json` script runs (`biome`, `commitlint`) is a devDependency, never a global install, because a global one runs whatever version the machine has.
 
-A script stays only where no agent is there to run its step: a CI job, a scheduled workflow (Renovate's `postUpgradeTasks` included), a git hook, a Claude Code hook, or a `package.json` lifecycle script (`prepare`) starts it. A step an agent runs in a chat is a line in the nearest README, run with commands that already exist, because a script costs upkeep, breaks on a case it never foresaw, and leads a later chat to follow the script and forget the step's goal.
+A script stays only where no agent is there to run its step: a CI job, a scheduled workflow (Renovate's `postUpgradeTasks` included), a git hook, a Claude Code hook, or a `package.json` lifecycle script (`prepare`) starts it. A step an agent runs in a chat is a line in the nearest README, run with commands that already exist, because a script costs upkeep, breaks on a case it never foresaw, and leads a later chat to follow the script and forget the step's goal. A script only an agent runs stays when the maintainer said yes to a failure the README line cannot prevent, and its README line says `Script, because <failure>` or names the ADR that does.
 
 ## Comments
 
 A comment earns its place by adding something the code can't say itself: a reason, a non-obvious constraint, a deliberate divergence. A comment that restates the code, or names what a type or identifier already makes clear, is deleted.
+
+## Times as text
+
+A moment written as text (a log line, CLI output, a file) carries its zone or is UTC with a `Z`, because a time alone fits every zone. A page shows the viewer's local time. The Biome plugin `checks/lint/time-without-zone.grit` flags the JavaScript calls that write a time with no zone.
 
 ## Line breaks
 

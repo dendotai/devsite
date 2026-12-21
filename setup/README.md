@@ -21,3 +21,13 @@ It sets:
 - Private vulnerability reporting.
 
 CodeQL default setup stays off, because [`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) is the advanced setup, and GitHub runs only one of the two. An About box with no description or topics is reported and never written: `gh repo edit --description … --add-topic …` fills it.
+
+One step has no API: on the repo page, open the gear next to About and untick Packages and Deployments. It is done once, in a browser signed in as a repo admin.
+
+## Assignee of the issues and PRs workflows open
+
+Each issue and PR a workflow opens (a red or stalled run on `dev`, an advisory, a missed version pin, Renovate's updates) is assigned to the login in the organization variable `WORKFLOW_DEFAULT_ASSIGNEE`. With no value, they open with no assignee. With a login GitHub cannot assign, a `gh issue create` step opens the issue, then fails and names the login.
+
+```bash
+gh variable set WORKFLOW_DEFAULT_ASSIGNEE --org <org> --visibility all --body <login>
+```

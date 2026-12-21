@@ -3,13 +3,15 @@ name: CI
 
 on:
   pull_request:
-    # No job here reads these files, so a change to them alone gets no run (lint.yml runs Biome over them). Safe only while no status check is required: a required check that never reports blocks the merge.
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
-      - ".gitignore"
-      - ".editorconfig"
+    # No job here reads the files left out, so a change to them alone gets no run (lint.yml runs Biome over them). CLAUDE.md is read: ModuleMapTests compares its module table with Package.swift. Safe only while no status check is required: a required check that never reports blocks the merge.
+    paths:
+      - "**"
+      - "!**.md"
+      - "!docs/**"
+      - "!LICENSE"
+      - "!.gitignore"
+      - "!.editorconfig"
+      - "CLAUDE.md"
   push:
     branches: [dev]
     paths-ignore:
