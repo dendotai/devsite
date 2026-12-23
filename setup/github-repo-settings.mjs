@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
-// Set the GitHub repo settings a project needs, once. On every repo: the merge rules (a feature PR into `dev` squashes, a release PR into `main` takes a merge commit), Wiki and Projects off, Dependabot alerts on, Dependabot security-fix PRs off (Renovate opens the security PRs), required SHA pinning of actions, and the label `stack`, which marks work that comes from the Stack template. On a public repo also: secret scanning with push protection and private vulnerability reporting, which GitHub gives free only there. CodeQL default setup stays off, because .github/workflows/codeql.yml is the advanced setup; an About box with no description or topics is reported, to be filled once by hand; a repo with no site has no website to fill.
+// Set the GitHub repo settings a project needs, once. On every repo: the merge rules (a feature PR into `dev` squashes, a release PR into `main` takes a merge commit), Wiki and Projects off, Dependabot alerts on, Dependabot security-fix PRs off (Renovate opens the security PRs), required SHA pinning of actions, the branches that may deploy to each GitHub environment the repo has, so a run on another branch reads none of its values, and the labels the workflows use (docs/agents/triage-labels.md). On a public repo also: secret scanning with push protection, private vulnerability reporting, and CodeQL default setup, which GitHub gives free only there and which stays off in a repo with its own `codeql.yml`, because GitHub refuses that workflow's results while it is on; an About box with no description or topics is reported, to be filled once by hand; a repo with no site has no website to fill.
 //
 //   bun setup/github-repo-settings.mjs                        # the repo of the current folder
 //   bun setup/github-repo-settings.mjs --repo <owner>/<name>
 //   bun setup/github-repo-settings.mjs --check                # change nothing; fail on each difference
 //
-// The repo settings, the rulesets and the labels are in github-repo-settings.json; the other steps are in the code. `gh` must be signed in as a repo admin. Every step is idempotent: a setting, a ruleset or a label already in place is left alone, and a ruleset or a label of the same name that differs is rewritten to the file's values.
+// The repo settings, the rulesets, the environments' branches and the labels are in github-repo-settings.json; the other steps are in the code. `gh` must be signed in as a repo admin. Every step is idempotent: a setting, a ruleset or a label already in place is left alone, and a ruleset or a label of the same name that differs is rewritten to the file's values.
 
 import { parseArgs } from "node:util";
 import wanted from "./github-repo-settings.json" with { type: "json" };
@@ -61,7 +61,7 @@ function rulesetDifferences(want, live) {
   return found;
 }
 
-function labelIfAny(api, path) {
+function getIfAny(api, path) {
   try {
     return api("GET", path);
   } catch (error) {
@@ -150,10 +150,56 @@ export function applyRepoSettings({ repo, check = false, api = ghApi(), log = co
     done: "Required actions to be pinned to a full-length commit SHA.",
   });
 
+  // A repo with no deploy has no environment, and gets none. The PUT resets what its body leaves out, so the live reviewers and wait timer go back with it. It names neither when the environment has none, because GitHub's Team plan refuses both on a private repo, an empty value included.
+  for (const { name, branches } of wanted.environments) {
+    const path = `repos/${repo}/environments/${name}`;
+    const environment = getIfAny(api, path);
+    if (!environment) continue;
+    const limited = environment.deployment_branch_policy?.custom_branch_policies === true;
+    const policies = limited
+      ? api("GET", `${path}/deployment-branch-policies?per_page=100`).branch_policies
+      : [];
+    const isWanted = (policy) => policy.type !== "tag" && branches.includes(policy.name);
+    const live = policies.map((policy) => (policy.type === "tag" ? "tag " : "") + policy.name);
+    steps.push({
+      differences:
+        limited && show(live) === show(branches)
+          ? []
+          : [
+              `environment "${name}" takes deploys from ${limited ? show(live) : "any branch"}, expected ${show(branches)}`,
+            ],
+      fix: () => {
+        if (!limited) {
+          const rule = (type) => environment.protection_rules?.find((rule) => rule.type === type);
+          const waitTimer = rule("wait_timer");
+          const reviewers = rule("required_reviewers");
+          api("PUT", path, {
+            ...(waitTimer && { wait_timer: waitTimer.wait_timer }),
+            ...(reviewers && {
+              prevent_self_review: reviewers.prevent_self_review,
+              reviewers: reviewers.reviewers.map(({ type, reviewer }) => ({
+                type,
+                id: reviewer.id,
+              })),
+            }),
+            deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+          });
+        }
+        for (const policy of policies.filter((policy) => !isWanted(policy)))
+          api("DELETE", `${path}/deployment-branch-policies/${policy.id}`);
+        for (const branch of branches.filter(
+          (branch) => !policies.some((policy) => isWanted(policy) && policy.name === branch),
+        ))
+          api("POST", `${path}/deployment-branch-policies`, { name: branch, type: "branch" });
+      },
+      done: `Limited the environment "${name}" to deploys from ${branches.join(", ")}.`,
+    });
+  }
+
   // The PATCH renames through `new_name`, so a label found under another case takes the file's name.
   for (const want of wanted.labels) {
     const path = `repos/${repo}/labels/${encodeURIComponent(want.name)}`;
-    const liveLabel = labelIfAny(api, path);
+    const liveLabel = getIfAny(api, path);
     steps.push({
       differences: labelDifferences(want, liveLabel),
       fix: () =>
@@ -189,6 +235,22 @@ export function applyRepoSettings({ repo, check = false, api = ghApi(), log = co
       differences: reporting.enabled ? [] : ["private vulnerability reporting is off"],
       fix: () => api("PUT", `repos/${repo}/private-vulnerability-reporting`),
       done: "Turned on private vulnerability reporting.",
+    });
+
+    const codeql = api("GET", `repos/${repo}/code-scanning/default-setup`);
+    const ownCodeql = getIfAny(api, `repos/${repo}/contents/.github/workflows/codeql.yml`);
+    const state = ownCodeql ? "not-configured" : "configured";
+    steps.push({
+      differences:
+        codeql.state === state
+          ? []
+          : [
+              ownCodeql
+                ? "CodeQL default setup is on beside the repo's own codeql.yml"
+                : "CodeQL default setup is off",
+            ],
+      fix: () => api("PATCH", `repos/${repo}/code-scanning/default-setup`, { state }),
+      done: `Turned ${ownCodeql ? "off" : "on"} CodeQL default setup.`,
     });
 
     if (!live.description) aboutGaps.push("About box: no description");

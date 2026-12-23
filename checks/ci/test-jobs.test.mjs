@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = join(import.meta.dir, "../..");
+const ROOT = join(import.meta.dirname, "../..");
 const readPackage = (dir) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
 const ROOT_PACKAGE = readPackage(ROOT);
 

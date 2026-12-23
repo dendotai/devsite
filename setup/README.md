@@ -16,6 +16,8 @@ It sets:
 - Dependabot alerts on: Renovate reads them for its `[SECURITY]` PRs ([maintenance/updates/README.md](../maintenance/updates/README.md#security-advisories)).
 - Dependabot security-fix PRs off: the weekly Renovate run opens the security PRs.
 - Required pinning of actions to a full-length commit SHA, so a workflow that names an action by a tag does not run.
+- On each GitHub environment the repo has, the branch that may deploy to it: `main` to `prod` and `dev` to `dev`, so a run on another branch reads none of its values.
+- Every label the workflows put on, look for or take off an issue or a PR ([docs/agents/triage-labels.md](../docs/agents/triage-labels.md)), because `gh` fails on a label the repo lacks. `github-repo-settings.test.mjs` fails when a workflow names a label the file lacks.
 - The label `stack`, which marks work that comes from the Stack template.
 - Secret scanning with push protection. A made-up secret in test code raises no alert, because [`.github/secret_scanning.yml`](../.github/secret_scanning.yml) keeps scanning off test source files.
 - Private vulnerability reporting.

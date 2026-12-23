@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   allListedPackages,
@@ -7,10 +7,10 @@ import {
   releaseAgeSeconds,
 } from "./update-intermediate-packages.mjs";
 
-const root = join(import.meta.dir, "../..");
+const root = join(import.meta.dirname, "../..");
 
 describe("update-intermediate-packages", () => {
-  test("runs first in every Renovate rule with tasks, and Renovate is allowed to run it", () => {
+  test("runs first in every Renovate rule with tasks, then the patch rebuild where the project has patches, and Renovate is allowed to run each", () => {
     const { packageRules } = JSON.parse(readFileSync(join(root, "renovate.json"), "utf8"));
     const withTasks = packageRules.filter((r) => r.postUpgradeTasks);
     expect(withTasks[0].matchPackageNames).toEqual(["*"]);
@@ -19,13 +19,15 @@ describe("update-intermediate-packages", () => {
     );
     const step = workflow.jobs.renovate.steps.find((s) => s.env?.RENOVATE_ALLOWED_COMMANDS);
     const allowed = JSON.parse(step.env.RENOVATE_ALLOWED_COMMANDS).map((p) => new RegExp(p));
+    const expected = [
+      "maintenance/updates/update-intermediate-packages.mjs",
+      "maintenance/patches/rebuild.mjs",
+    ].filter((script) => existsSync(join(root, script)));
     for (const { postUpgradeTasks } of withTasks) {
       const dir = postUpgradeTasks.workingDirTemplate ?? ".";
-      const [first] = postUpgradeTasks.commands;
-      expect(join(dir, first.replace(/^bun /, ""))).toBe(
-        "maintenance/updates/update-intermediate-packages.mjs",
-      );
-      expect(allowed.some((p) => p.test(first))).toBe(true);
+      const commands = postUpgradeTasks.commands.slice(0, expected.length);
+      expect(commands.map((command) => join(dir, command.replace(/^bun /, "")))).toEqual(expected);
+      for (const command of commands) expect(allowed.some((p) => p.test(command))).toBe(true);
     }
   });
 
