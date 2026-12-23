@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const ROOT = join(import.meta.dir, "../..");
+const ROOT = join(import.meta.dirname, "../..");
 const HOOKS_DIR = join(ROOT, ".githooks");
 const SCRIPTS = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
 
@@ -15,7 +15,7 @@ describe("git hooks", () => {
   describe("`install.mjs`", () => {
     const install = (cwd, ci) => {
       const { CI: _, ...env } = process.env;
-      return spawnSync(process.execPath, [join(import.meta.dir, "install.mjs")], {
+      return spawnSync(process.execPath, [join(import.meta.dirname, "install.mjs")], {
         cwd,
         env: ci ? { ...env, CI: "true" } : env,
       });

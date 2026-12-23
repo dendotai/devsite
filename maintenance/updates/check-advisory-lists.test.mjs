@@ -60,7 +60,7 @@ function run({
   mkdirSync(join(dir, "maintenance/updates"), { recursive: true });
   mkdirSync(join(dir, "bin"));
   for (const script of ["check-advisory-lists.mjs", "renovate-report.mjs"])
-    copyFileSync(join(import.meta.dir, script), join(dir, "maintenance/updates", script));
+    copyFileSync(join(import.meta.dirname, script), join(dir, "maintenance/updates", script));
   writeFileSync(join(dir, "maintenance/updates/advisory-lists.json"), JSON.stringify(lists));
   writeFileSync(join(dir, "report.json"), JSON.stringify(report(version)));
   writeFileSync(join(dir, "advisories.json"), JSON.stringify([advisories]));

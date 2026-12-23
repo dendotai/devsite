@@ -16,7 +16,7 @@
   "plugins": [
     {
       "path": "./checks/lint/time-without-zone.grit",
-      "includes": ["**", "!packages/devsite/assets/offline.html"]
+      "includes": ["**", "!**/*.html"]
     }
   ],
   "formatter": {

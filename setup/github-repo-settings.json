@@ -71,11 +71,76 @@
       ]
     }
   ],
+  "environments": [
+    {
+      "name": "prod",
+      "branches": ["main"]
+    },
+    {
+      "name": "dev",
+      "branches": ["dev"]
+    }
+  ],
   "labels": [
     {
       "name": "stack",
       "color": "1d76db",
       "description": "Stack work: a Stack issue, a ticket that brings a Stack change in, or a mirror of a Stack issue"
+    },
+    {
+      "name": "bug",
+      "color": "d73a4a",
+      "description": "Something isn't working"
+    },
+    {
+      "name": "p0",
+      "color": "B60205",
+      "description": "Priority: critical — rare, drop everything"
+    },
+    {
+      "name": "p1",
+      "color": "EB6420",
+      "description": "Priority: high"
+    },
+    {
+      "name": "needs-triage",
+      "color": "E4E669",
+      "description": "Captured idea awaiting triage"
+    },
+    {
+      "name": "needs-info",
+      "color": "D93F0B",
+      "description": "Waiting on reporter for more information"
+    },
+    {
+      "name": "ready-for-agent",
+      "color": "0E8A16",
+      "description": "Fully specified, ready for an AFK agent"
+    },
+    {
+      "name": "needs-human",
+      "color": "B60205",
+      "description": "Waits on answers or steps only a human can do, listed in one issue comment"
+    },
+    {
+      "name": "in-progress",
+      "color": "FBCA04",
+      "description": "An agent is implementing this issue; /next skips it (docs/agents/triage-labels.md)"
+    },
+    {
+      "name": "in-review",
+      "color": "5319E7",
+      "description": "An agent finished; its ready PR waits on review. /next serves the PR, not the issue"
+    },
+    {
+      "name": "tracking",
+      "color": "BFD4F2",
+      "description": "Spec split into child tickets; not grabbable; closes when children close"
+    },
+    {
+      "name": "blocks-release",
+      "color": "B60205",
+      "description": "While open, CI's release-blockers job fails each PR from dev into main"
     }
   ]
 }

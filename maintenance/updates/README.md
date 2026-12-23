@@ -31,6 +31,10 @@ Every update PR runs `update-intermediate-packages.mjs`, which deletes `bun.lock
 
 An intermediate package waits as long as `minimumReleaseAge` (bun's `--minimum-release-age`). A listed package skips bun's wait, because Renovate already applied it, and a package a listed parent needs in a younger version gets in too, because bun otherwise fails the install. A fix that only an intermediate package needs arrives at once with **Run workflow** on the Renovate workflow's page, without the wait for Monday. Renovate runs only the commands that `RENOVATE_ALLOWED_COMMANDS` in `renovate.yml` matches, so a new task command adds its pattern there.
 
+## `bun.lock` is never edited by hand
+
+Deleting a line of `bun.lock` makes Bun ignore the whole file and resolve every package again, so a change meant for one package moves all of them. Bun changes the file: `bun add --exact <name>@<version>`, `bun remove <name>`, or `bun install` after an edit of a `package.json`.
+
 ## Security advisories
 
 A security advisory for a pinned version reaches the project as an update PR or an issue, never only as a notification or an email, because those have no owner and no reminder.
@@ -42,7 +46,6 @@ A security advisory for a pinned version reaches the project as an update PR or 
 ### One-time repository setup for advisories
 
 - Turn on Dependabot alerts, because Renovate opens a `[SECURITY]` PR only from an alert: `bun setup/github-repo-settings.mjs` turns them on ([setup/README.md](../../setup/README.md)).
-- Create the labels the advisory issues take, when the repository lacks them: `gh label create p0 --description "Critical"`, `gh label create p1 --description "High"`, and `gh label create bug`.
 
 ## Version pins with no update job
 

@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import wanted from "./github-repo-settings.json" with { type: "json" };
 import { applyRepoSettings, ghApi } from "./github-repo-settings.mjs";
 
 const REPO = "acme/acme-com";
+
+// The labels of the template update issue. A public project has no `.stack/` and no such issue, and still uses `stack`.
+const UPDATE_ISSUE = join(import.meta.dirname, "../.stack/update-issue.mjs");
+const updateIssueLabels = existsSync(UPDATE_ISSUE)
+  ? (await import(UPDATE_ISSUE)).issueLabels(["p2"])
+  : ["stack"];
 
 // An in-memory stand-in for the REST paths the script calls. A live ruleset carries extra parameters, as GitHub returns it, to prove they are not compared.
 function fakeGitHub({
@@ -14,7 +22,10 @@ function fakeGitHub({
   shaPinning = false,
   security = "disabled",
   privateReporting = false,
+  codeql = "not-configured",
+  ownCodeql = false,
   labels = [],
+  environments = {},
 } = {}) {
   const state = {
     settings: {
@@ -41,7 +52,9 @@ function fakeGitHub({
     securityFixes,
     actions: { enabled: true, allowed_actions: "all", sha_pinning_required: shaPinning },
     privateReporting,
+    codeql,
     labels: structuredClone(labels),
+    environments: structuredClone(environments),
     writes: [],
   };
   const api = (method, path, body) => {
@@ -66,9 +79,44 @@ function fakeGitHub({
       if (method === "PUT") state.privateReporting = true;
       return { enabled: state.privateReporting };
     }
+    if (path === `repos/${REPO}/code-scanning/default-setup`) {
+      if (method === "PATCH") state.codeql = body.state;
+      return { state: state.codeql };
+    }
+    if (path === `repos/${REPO}/contents/.github/workflows/codeql.yml`) {
+      if (!ownCodeql) throw new Error(`gh api --method GET ${path}: Not Found (HTTP 404)`);
+      return { name: "codeql.yml" };
+    }
     if (path === `repos/${REPO}/labels` && method === "POST") {
       state.labels.push(body);
       return body;
+    }
+    const [, environmentName, policyPath] =
+      path.match(/\/environments\/(\w+)(\/deployment-branch-policies.*)?$/) ?? [];
+    if (environmentName) {
+      const environment = state.environments[environmentName];
+      if (!environment) throw new Error(`gh api --method ${method} ${path}: Not Found (HTTP 404)`);
+      const { settings, policies } = environment;
+      if (policyPath === undefined) {
+        if (method === "PUT") {
+          // GitHub answers 422 to a protection field with no rule behind it on a private repo of a Team plan, a zero or null value included.
+          const hasRule = (type) => settings.protection_rules.some((rule) => rule.type === type);
+          for (const [field, type] of [
+            ["wait_timer", "wait_timer"],
+            ["prevent_self_review", "required_reviewers"],
+            ["reviewers", "required_reviewers"],
+          ])
+            if (field in body && !hasRule(type))
+              throw new Error(`gh api --method PUT ${path}: ${field} refused (HTTP 422)`);
+          environment.put = body;
+        }
+        if (method === "PUT") settings.deployment_branch_policy = body.deployment_branch_policy;
+        return settings;
+      }
+      if (method === "POST") policies.push({ id: policies.length + 1, ...body });
+      if (method === "DELETE")
+        environment.policies = policies.filter(({ id }) => id !== Number(policyPath.split("/")[2]));
+      return { branch_policies: environment.policies };
     }
     const labelName = path.match(/\/labels\/([^/]+)$/)?.[1];
     if (labelName) {
@@ -123,6 +171,27 @@ const SET_ON_EVERY_REPO = {
   labels: wanted.labels,
 };
 
+test("the file lists exactly the labels that the workflows and their scripts name", () => {
+  const root = join(import.meta.dirname, "..");
+  const namesIn = (glob, ...patterns) =>
+    [...new Bun.Glob(glob).scanSync({ cwd: root, dot: true })]
+      .filter((path) => !path.includes("node_modules/") && !path.includes(".test."))
+      .map((path) => readFileSync(join(root, path), "utf8"))
+      .flatMap((text) => patterns.flatMap((pattern) => [...text.matchAll(pattern)]))
+      .flatMap(([, names]) => names.split(" "));
+  const used = new Set([
+    ...namesIn(
+      ".github/workflows/*.yml",
+      /--(?:add-|remove-)?label ([a-z][\w-]*)/g,
+      /for label in ([\w -]+);/g,
+    ),
+    // `"p0"` and `"p1"` reach `--label` through a variable.
+    ...namesIn("{checks,maintenance}/**/*.mjs", /"--(?:add-)?label",\s*"([\w-]+)"/g, /"(p\d)"/g),
+    ...updateIssueLabels,
+  ]);
+  expect(wanted.labels.map(({ name }) => name).sort()).toEqual([...used].sort());
+});
+
 describe("applyRepoSettings on a private repo", () => {
   test("a fresh repo gets every setting of every repo, and none of a public one", () => {
     const github = fakeGitHub();
@@ -134,7 +203,7 @@ describe("applyRepoSettings on a private repo", () => {
       `PUT repos/${REPO}/vulnerability-alerts`,
       `DELETE repos/${REPO}/automated-security-fixes`,
       `PUT repos/${REPO}/actions/permissions`,
-      `POST repos/${REPO}/labels`,
+      ...wanted.labels.map(() => `POST repos/${REPO}/labels`),
     ]);
     expect(github.state.settings).toMatchObject(wanted.settings);
     expect(github.state.labels).toEqual(wanted.labels);
@@ -198,14 +267,14 @@ describe("applyRepoSettings on a private repo", () => {
       "Dependabot alerts are off",
       "Dependabot security-fix PRs are on",
       "actions are not required to be pinned to a full-length commit SHA",
-      'label "stack" is missing',
+      ...wanted.labels.map(({ name }) => `label "${name}" is missing`),
     ]);
   });
 
   test("a label of the same name in another case and color is rewritten to the file's values", () => {
     const github = fakeGitHub({
       ...SET_ON_EVERY_REPO,
-      labels: [{ name: "Stack", color: "ededed", description: "" }],
+      labels: [{ name: "Stack", color: "ededed", description: "" }, ...wanted.labels.slice(1)],
     });
     const { differences } = run(github);
     expect(differences).toEqual([
@@ -218,17 +287,107 @@ describe("applyRepoSettings on a private repo", () => {
   });
 });
 
+describe("applyRepoSettings on a repo with environments", () => {
+  const anyBranch = (protection_rules = []) => ({
+    settings: { deployment_branch_policy: null, protection_rules },
+    policies: [],
+  });
+  const limitedTo = (...names) => ({
+    settings: {
+      deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+      protection_rules: [{ type: "branch_policy" }],
+    },
+    policies: names.map((name, i) => ({ id: i + 1, name, type: "branch" })),
+  });
+  const branchesOf = ({ state }, name) => state.environments[name].policies.map((p) => p.name);
+
+  test("prod takes deploys from main alone and dev from dev alone, and an e2e environment stays open", () => {
+    const github = fakeGitHub({
+      ...SET_ON_EVERY_REPO,
+      environments: { prod: anyBranch(), dev: anyBranch(), e2e: anyBranch() },
+    });
+    const { differences } = run(github);
+    expect(differences).toEqual([
+      'environment "prod" takes deploys from any branch, expected ["main"]',
+      'environment "dev" takes deploys from any branch, expected ["dev"]',
+    ]);
+    expect(branchesOf(github, "prod")).toEqual(["main"]);
+    expect(branchesOf(github, "dev")).toEqual(["dev"]);
+    expect(github.state.environments.e2e).toEqual(anyBranch());
+    expect(run(github).differences).toEqual([]);
+  });
+
+  test("a rule for every PR's ref on prod is removed", () => {
+    const github = fakeGitHub({
+      ...SET_ON_EVERY_REPO,
+      environments: { prod: limitedTo("main", "refs/pull/*/merge") },
+    });
+    run(github);
+    expect(github.state.writes).toEqual([
+      `DELETE repos/${REPO}/environments/prod/deployment-branch-policies/2`,
+    ]);
+    expect(branchesOf(github, "prod")).toEqual(["main"]);
+  });
+
+  // GitHub's Team plan answers 422 to a reviewer or a wait timer on a private repo, an empty one included.
+  test("an environment with no reviewer and no wait timer sends neither", () => {
+    const github = fakeGitHub({ ...SET_ON_EVERY_REPO, environments: { prod: anyBranch() } });
+    run(github);
+    expect(github.state.environments.prod.put).toEqual({
+      deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+    });
+  });
+
+  test("the reviewers and the wait timer of an environment stay", () => {
+    const github = fakeGitHub({
+      ...SET_ON_EVERY_REPO,
+      environments: {
+        prod: anyBranch([
+          { type: "wait_timer", wait_timer: 5 },
+          {
+            type: "required_reviewers",
+            prevent_self_review: true,
+            reviewers: [{ type: "User", reviewer: { id: 7, login: "ada" } }],
+          },
+        ]),
+      },
+    });
+    run(github);
+    expect(github.state.environments.prod.put).toMatchObject({
+      wait_timer: 5,
+      prevent_self_review: true,
+      reviewers: [{ type: "User", id: 7 }],
+    });
+  });
+});
+
 describe("applyRepoSettings on a public repo", () => {
-  test("a fresh repo also gets secret scanning, push protection and private vulnerability reporting", () => {
+  test("a fresh repo also gets secret scanning, push protection, private vulnerability reporting and CodeQL", () => {
     const github = fakeGitHub({ ...SET_ON_EVERY_REPO, visibility: "public" });
     run(github);
     expect(github.state.writes).toEqual([
       `PATCH repos/${REPO}`,
       `PUT repos/${REPO}/private-vulnerability-reporting`,
+      `PATCH repos/${REPO}/code-scanning/default-setup`,
     ]);
     expect(github.state.settings.security_and_analysis).toEqual(
       wanted.public.security_and_analysis,
     );
+    expect(github.state.codeql).toBe("configured");
+  });
+
+  test("CodeQL default setup is turned off in a repo with its own codeql.yml, and stays off", () => {
+    const set = {
+      ...SET_ON_EVERY_REPO,
+      visibility: "public",
+      security: "enabled",
+      privateReporting: true,
+      ownCodeql: true,
+    };
+    const github = fakeGitHub({ ...set, codeql: "configured" });
+    run(github);
+    expect(github.state.codeql).toBe("not-configured");
+    expect(run(fakeGitHub(set)).differences).toEqual([]);
   });
 
   test("an empty About box is reported and never written", () => {
@@ -237,6 +396,7 @@ describe("applyRepoSettings on a public repo", () => {
       visibility: "public",
       security: "enabled",
       privateReporting: true,
+      codeql: "configured",
       settings: { ...wanted.settings, description: "", topics: [], homepage: null },
     });
     const { differences, lines } = run(github);
@@ -254,6 +414,7 @@ describe("applyRepoSettings on a public repo", () => {
       visibility: "public",
       security: "enabled",
       privateReporting: true,
+      codeql: "configured",
     });
     const { differences } = run(github);
     expect(differences).toEqual([]);
