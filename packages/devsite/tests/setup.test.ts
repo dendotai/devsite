@@ -52,7 +52,7 @@ test.each([
 ])("no test reaches %s: %s is an empty directory of this run", (_, name) => {
   const dir = process.env[name] as string;
   expect(dir.startsWith(`${tmpdir()}/`)).toBe(true);
-  expect(tmpdir()).toContain("/vitest-run-");
+  expect(tmpdir()).toContain("/test-run-");
   expect(readdirSync(dir)).toEqual([]);
 });
 

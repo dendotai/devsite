@@ -16,7 +16,8 @@ Each `vitest.config.ts` spreads `unitTests()` of [`unit-tests.ts`](unit-tests.ts
 The check names the file, the count and the lines. In this order:
 
 - Write the test of the behaviour that needs the line. A test that only runs the code proves nothing.
-- Delete the line when nothing can reach it. A comment that skips code (`v8 ignore`) fails the check.
+- Keep safety code: a missing element or file, a fallback, a limit on steps, an answer to a broken input. Write the test that makes the state. "No test reaches it" and "the types say it cannot be" are no proof.
+- Delete the line only when nothing can reach it. A comment that skips code (`v8 ignore`) fails the check.
 - Write an exception, for two reasons only: the code just connects parts, or it needs a real outside service.
 
 ## Exceptions
@@ -43,4 +44,4 @@ A test never reaches the Caddy, dnsmasq, Tailscale, Keychain, Homebrew or devsit
 
 ## The temporary directory
 
-[`one-temporary-directory.mjs`](one-temporary-directory.mjs) points `TMPDIR` at one directory per run and deletes it at the end. A test calls `mkdtempSync(join(tmpdir(), "…"))` and needs no cleanup, and a failed test leaves nothing behind.
+[`one-temporary-directory.ts`](one-temporary-directory.ts) points `TMPDIR` at one directory per run and deletes it at the end. A test calls `mkdtempSync(join(tmpdir(), "…"))` and needs no cleanup, and a failed test leaves nothing behind. A run stopped by force cannot delete its directory, so the next run does.

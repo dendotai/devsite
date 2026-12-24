@@ -19,6 +19,7 @@ export function ghApi() {
     const result = spawnSync("gh", args, {
       input: body === undefined ? undefined : JSON.stringify(body),
       encoding: "utf8",
+      maxBuffer: Infinity,
     });
     if (result.error) throw result.error;
     if (result.status !== 0)

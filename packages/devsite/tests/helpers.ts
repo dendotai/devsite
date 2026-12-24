@@ -190,11 +190,11 @@ function readablePaths(text: string): string {
   };
   return text
     .replace(
-      /(?:\/private)?\/(?:var\/folders\/[^/\s]+\/[^/\s]+\/T|tmp)\/(?:vitest-run-[A-Za-z0-9]+\/)?devsite-([a-z]+)(?:-default)?-[A-Za-z0-9]+/g,
+      /(?:\/private)?\/(?:var\/folders\/[^/\s]+\/[^/\s]+\/T|tmp)\/(?:test-run-\d+-[A-Za-z0-9]+\/)?devsite-([a-z]+)(?:-default)?-[A-Za-z0-9]+/g,
       (_, kind: string) => names[kind] ?? `<${kind}>`,
     )
     .replace(
-      /(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/T\/(?:vitest-run-[A-Za-z0-9]+\/)?/g,
+      /(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/T\/(?:test-run-\d+-[A-Za-z0-9]+\/)?/g,
       "$TMPDIR/",
     );
 }
