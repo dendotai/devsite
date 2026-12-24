@@ -45,16 +45,18 @@
     "build": "bun build src/cli.ts --outdir dist --target=node --banner '#!/usr/bin/env node'",
     "prepack": "cp ../../README.md ../../LICENSE . && bun run build",
     "typecheck": "tsc --noEmit",
-    "test": "bun test --parallel -t '^(?!.*@devsite-node\\b)'",
-    "e2e": "bun test --parallel -t '@devsite-node\\b'",
-    "scenarios": "rm -f scenarios.md && DEVSITE_SCENARIOS_FILE=$PWD/scenarios.md bun test tests/init.test.ts"
+    "test": "vitest run --coverage -t '^(?!.*@devsite-node\\b)'",
+    "e2e": "vitest run -t '@devsite-node\\b'",
+    "scenarios": "rm -f scenarios.md && DEVSITE_SCENARIOS_FILE=$PWD/scenarios.md vitest run tests/init.test.ts"
   },
   "peerDependencies": {
     "vite": "^8.0.0"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
+    "@vitest/coverage-v8": "5.1.2",
     "typescript": "7.0.2",
-    "vite": "8.4.2"
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
   }
 }

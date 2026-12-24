@@ -69,6 +69,51 @@ jobs:
       - run: bun run build
       - run: node packages/devsite/dist/cli.js --help
 
+  # The tests of the root folders (checks/, maintenance/, scripts/, setup/, tests/); `app` and `test-swift` run the tests of the projects.
+  test-root:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: bun install --frozen-lockfile
+      - run: bun run test:root
+
+  # Labels the PR needs-human when it lets unit tests run less code (checks/tests/README.md).
+  unit-test-exceptions:
+    needs: choose-jobs
+    if: needs.choose-jobs.outputs.pr-jobs == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      # The configs that hold the exceptions import Vitest.
+      - run: bun install --frozen-lockfile
+      - name: Check whether unit tests run less code than on the base
+        # An explicit `shell: bash` runs with pipefail, so a failing check fails the step through `tee`.
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          mkdir -p "$RUNNER_TEMP/needs-human"
+          bun checks/tests/longer-exceptions.mjs "$BASE" | tee "$RUNNER_TEMP/needs-human/unit-test-exceptions.md"
+      - name: Label the PR needs-human when the check above asks for a decision
+        # A PR from a fork gets a read-only token, so its note stays in the step log above.
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: bun checks/ci/needs-human.mjs "$RUNNER_TEMP/needs-human"
+
   # Builds devsite.app with an ad hoc signature, so a broken app build fails its own PR and not the release, and runs the npm package's tests that need neither that app nor Caddy (e2e.yml runs the rest).
   app:
     needs: choose-jobs

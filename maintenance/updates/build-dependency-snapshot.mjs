@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { parseLock } from "./bun-lock.mjs";
 import { fail, isRequirement, readPackageFiles } from "./renovate-report.mjs";
 
 // GitHub writes a scoped npm name with `%40` in its own package URLs.
@@ -28,16 +29,17 @@ const leftOut = ({ packageFile, dep }) =>
 
 /** @returns {{ url: string, scope: "runtime" | "development" } | undefined} */
 const packageOf = ({ manager, packageFile, dep }) => {
+  const name = dep.packageName ?? dep.depName;
   if (dep.datasource === "npm")
-    return { url: npmUrl(dep.packageName ?? dep.depName, dep.currentValue), scope: "development" };
+    return { url: npmUrl(name, dep.currentValue), scope: "development" };
   if (dep.datasource === "go")
     return {
-      url: `pkg:golang/${dep.packageName ?? dep.depName}@${dep.currentValue}`,
+      url: `pkg:golang/${name}@${dep.currentValue}`,
       scope: "development",
     };
   if (dep.datasource === "github-tags" && dep.depType === "action")
     return {
-      url: `pkg:githubactions/${dep.packageName}@${dep.currentValue.replace(/^v/, "")}`,
+      url: `pkg:githubactions/${name}@${dep.currentValue.replace(/^v/, "")}`,
       scope: "development",
     };
   if (
@@ -47,7 +49,7 @@ const packageOf = ({ manager, packageFile, dep }) => {
   )
     // A Swift package ships inside the app, so it is a runtime package.
     return {
-      url: `pkg:swift/github.com/${dep.packageName ?? dep.depName}@${dep.currentValue}`,
+      url: `pkg:swift/github.com/${name}@${dep.currentValue}`,
       scope: "runtime",
     };
   if (
@@ -61,7 +63,7 @@ const packageOf = ({ manager, packageFile, dep }) => {
 
 /** @returns {string[]} the package URLs of every registry package in the lockfile */
 const lockedPackages = (lockText) =>
-  Object.values(Bun.JSONC.parse(lockText).packages ?? {}).flatMap(([id]) => {
+  Object.values(parseLock(lockText).packages).flatMap(([id]) => {
     const at = id.lastIndexOf("@");
     const name = id.slice(0, at);
     const version = id.slice(at + 1);
