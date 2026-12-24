@@ -125,6 +125,9 @@ const COMMANDS: Record<string, Command> = {
   },
 };
 
+// Only the table's own rows: every object also holds names such as `constructor`, which are no commands.
+const commandNamed = (name: string) => (Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined);
+
 // FlagDef minus the metadata parseArgs doesn't know = exactly what it accepts.
 function toParseArgsOptions(flags: Record<string, FlagDef & { command?: string }>) {
   return Object.fromEntries(
@@ -165,10 +168,10 @@ function parse(argv: string[]): Parsed {
   });
   const [first, second] = loose.positionals;
   const commandName =
-    first !== undefined && second !== undefined && COMMANDS[`${first} ${second}`] !== undefined
+    first !== undefined && second !== undefined && commandNamed(`${first} ${second}`) !== undefined
       ? `${first} ${second}`
       : first;
-  const command = commandName !== undefined ? COMMANDS[commandName] : undefined;
+  const command = commandName !== undefined ? commandNamed(commandName) : undefined;
   try {
     const { values, positionals } = parseArgs({
       args: argv,
@@ -191,7 +194,7 @@ function resolve({ commandName, values, positionals }: Parsed & { ok: true }): R
   const asFlag = Object.entries(GLOBAL_FLAGS).find(([flag]) => values[flag] === true);
   const name = asFlag ? asFlag[1].command : commandName;
   if (name === undefined) return { ok: false };
-  const command = COMMANDS[name];
+  const command = commandNamed(name);
   if (command === undefined) return { ok: false, message: `Unknown command: ${name}` };
   const extra = asFlag ? [] : positionals.slice(name.split(" ").length);
   if (extra.length > 0) return { ok: false, message: `Unexpected argument: ${extra.join(" ")}` };
