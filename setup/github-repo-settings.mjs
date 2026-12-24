@@ -7,25 +7,24 @@
 //
 // The repo settings, the rulesets, the environments' branches and the labels are in github-repo-settings.json; the other steps are in the code. `gh` must be signed in as a repo admin. Every step is idempotent: a setting, a ruleset or a label already in place is left alone, and a ruleset or a label of the same name that differs is rewritten to the file's values.
 
+import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
-import wanted from "./github-repo-settings.json" with { type: "json" };
+import fileSettings from "./github-repo-settings.json" with { type: "json" };
 
-/**
- * Calls the GitHub REST API through `gh api`, which carries the user's sign-in. `spawn` is injectable so a test runs the script against a fake.
- */
-export function ghApi({ spawn = Bun.spawnSync } = {}) {
+/** Calls the GitHub REST API through `gh api`, which carries the user's sign-in. */
+export function ghApi() {
   return (method, path, body) => {
-    const args = ["gh", "api", "--method", method, path];
+    const args = ["api", "--method", method, path];
     if (body !== undefined) args.push("--input", "-");
-    const result = spawn(args, {
-      stdin: body === undefined ? "ignore" : Buffer.from(JSON.stringify(body)),
-      stdout: "pipe",
-      stderr: "pipe",
+    const result = spawnSync("gh", args, {
+      input: body === undefined ? undefined : JSON.stringify(body),
+      encoding: "utf8",
+      maxBuffer: Infinity,
     });
-    if (result.exitCode !== 0)
-      throw new Error(`gh api --method ${method} ${path}: ${result.stderr.toString().trim()}`);
-    const text = result.stdout.toString();
-    return text ? JSON.parse(text) : {};
+    if (result.error) throw result.error;
+    if (result.status !== 0)
+      throw new Error(`gh api --method ${method} ${path}: ${result.stderr.trim()}`);
+    return result.stdout ? JSON.parse(result.stdout) : {};
   };
 }
 
@@ -89,7 +88,13 @@ function found(api, path) {
 /**
  * Reads the repo's settings, then either reports each difference (`check`) or fixes it. Returns the differences found before any fix.
  */
-export function applyRepoSettings({ repo, check = false, api = ghApi(), log = console.log }) {
+export function applyRepoSettings({
+  repo,
+  check = false,
+  api = ghApi(),
+  log = console.log,
+  wanted = fileSettings,
+}) {
   const live = api("GET", `repos/${repo}`);
   const isPublic = live.visibility === "public";
   const steps = [];

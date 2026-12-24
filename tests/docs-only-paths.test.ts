@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
 
 // GitHub Actions cannot share a trigger between workflow files, so each workflow holds its own copy of the list.
 const DOCS_ONLY = ["**.md", "docs/**", "LICENSE", ".gitignore", ".editorconfig"];
@@ -8,9 +9,9 @@ const DOCS_ONLY = ["**.md", "docs/**", "LICENSE", ".gitignore", ".editorconfig"]
 type Trigger = { paths?: string[]; "paths-ignore"?: string[] } | null;
 const triggers = (file: string): Record<string, Trigger> =>
   (
-    Bun.YAML.parse(
-      readFileSync(join(import.meta.dir, "..", ".github/workflows", file), "utf8"),
-    ) as { on: Record<string, Trigger> }
+    parse(readFileSync(join(import.meta.dirname, "..", ".github/workflows", file), "utf8")) as {
+      on: Record<string, Trigger>;
+    }
   ).on;
 
 describe("a workflow that reads no docs skips a docs-only change", () => {

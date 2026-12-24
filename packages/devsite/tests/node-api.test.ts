@@ -1,7 +1,7 @@
 // The npm package's side of the node's API against node-api-samples.json, which the Swift tests read too (apps/macos/Tests/DevsiteNodeApiTests), so a value changed in one language fails the other's tests.
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 import pkg from "../package.json";
-import { NODE_PORT } from "../src/client.mjs";
+import { NODE_PORT, nodeUrl } from "../src/client.mjs";
 import { devSiteName } from "../src/names.mjs";
 import type { PeerState, RouteState, Status } from "../src/node-api";
 import { isOlder } from "../src/version";
@@ -12,6 +12,15 @@ useNodes();
 
 test("the port", () => {
   expect(samples.nodePort).toBe(NODE_PORT);
+});
+
+test("with no DEVSITE_NODE, a client calls that port on this machine", () => {
+  const guard = process.env.DEVSITE_NODE;
+  delete process.env.DEVSITE_NODE;
+  // Only the address: a request would reach this machine's real node.
+  const url = nodeUrl();
+  process.env.DEVSITE_NODE = guard;
+  expect(url).toBe(`http://127.0.0.1:${samples.nodePort}`);
 });
 
 test("the name rule", () => {
@@ -28,6 +37,14 @@ test("the version comparison", () => {
       firstIsOlder,
     });
   }
+});
+
+test("a version with fewer parts reads the missing ones as 0", () => {
+  expect([isOlder("2", "2.0.1"), isOlder("2.0.1", "2"), isOlder("2", "2.0.0")]).toEqual([
+    true,
+    false,
+    false,
+  ]);
 });
 
 test("GET /status", () => {

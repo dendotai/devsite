@@ -1,14 +1,12 @@
 // The root commands reach every project through scripts/run-in-every-app.mjs, run here on a throwaway monorepo: a project with a package.json, one with only scripts/<task>, and one with neither.
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterAll, expect, test } from "vitest";
 
-const SCRIPT = join(import.meta.dir, "..", "scripts", "run-in-every-app.mjs");
-
-// Each run starts a fresh bun, which then starts the project's task: on a busy machine (the pre-push hook runs right after typecheck) one test with two runs took more than bun's default 5 s.
-setDefaultTimeout(30_000);
+const SCRIPT = join(import.meta.dirname, "..", "scripts", "run-in-every-app.mjs");
 
 const repos: string[] = [];
 afterAll(() => {
@@ -33,7 +31,7 @@ function monorepo({ swiftFails = false } = {}) {
 }
 
 const run = (root: string, ...args: string[]) =>
-  spawnSync("bun", [SCRIPT, ...args], { cwd: root, encoding: "utf8" });
+  spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8" });
 
 const ran = (root: string, name: string) => existsSync(join(root, `ran-${name}`));
 
@@ -71,4 +69,23 @@ test("a project name that matches no project fails the run", () => {
   const result = run(root, "test", "nope");
   expect(result.status).toBe(2);
   expect(result.stderr).toContain("nope");
+});
+
+test("a run with no task prints the usage and exits 2", () => {
+  const result = run(monorepo());
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain("usage: bun scripts/run-in-every-app.mjs <task> [<project>]");
+});
+
+test("a repo with no apps/ runs the task in packages/", () => {
+  const root = monorepo();
+  rmSync(join(root, "apps"), { recursive: true });
+  expect(run(root, "test").status).toBe(0);
+  expect(ran(root, "web")).toBe(true);
+});
+
+test("a task that a signal ends fails the run", () => {
+  const root = monorepo();
+  writeFileSync(join(root, "apps/mac/scripts/test"), "#!/bin/sh\nkill -KILL $$\n");
+  expect(run(root, "test").status).toBe(1);
 });

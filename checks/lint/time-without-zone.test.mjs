@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { describe, expect, test } from "vitest";
 
 const ROOT = join(import.meta.dirname, "../..");
 const BIOME = join(ROOT, "node_modules/.bin/biome");

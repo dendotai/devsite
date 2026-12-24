@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expect, test } from "vitest";
 import { recordScenario } from "./helpers";
 
 const run = (out: string) => `$ devsite doctor\n${out}\n(exit 0)`;

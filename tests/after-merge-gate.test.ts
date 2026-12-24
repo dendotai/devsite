@@ -1,4 +1,3 @@
-import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -11,8 +10,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterAll, describe, expect, test } from "vitest";
+import { parse } from "yaml";
 
-const ROOT = join(import.meta.dir, "..");
+const ROOT = join(import.meta.dirname, "..");
 const GATE_DIR = ".github/actions/choose-jobs";
 const LIST_PATH = "checks/ci/after-merge-jobs.json";
 
@@ -411,7 +412,7 @@ describe("checks/ci/after-merge-jobs.json", () => {
   const list: { jobs: { workflow: string; job: string; category: string; localCheck?: string }[] } =
     JSON.parse(readFileSync(join(ROOT, LIST_PATH), "utf8"));
   const workflow = (file: string): Workflow =>
-    Bun.YAML.parse(readFileSync(join(ROOT, ".github/workflows", file), "utf8")) as Workflow;
+    parse(readFileSync(join(ROOT, ".github/workflows", file), "utf8")) as Workflow;
 
   for (const file of [...new Set(list.jobs.map((entry) => entry.workflow))]) {
     describe(file, () => {

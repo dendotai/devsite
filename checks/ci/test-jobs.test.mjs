@@ -1,13 +1,14 @@
-import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
 
 const ROOT = join(import.meta.dirname, "../..");
 const readPackage = (dir) => JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
 const ROOT_PACKAGE = readPackage(ROOT);
 
 const WORKFLOWS = join(ROOT, ".github/workflows");
-const workflow = (file) => Bun.YAML.parse(readFileSync(join(WORKFLOWS, file), "utf8"));
+const workflow = (file) => parse(readFileSync(join(WORKFLOWS, file), "utf8"));
 const FILES = readdirSync(WORKFLOWS);
 // One line per command; a `run: |` step holds one command per line.
 const commands = (file) =>
@@ -65,7 +66,7 @@ describe("time limits", () => {
   for (const file of FILES) {
     for (const [name, job] of Object.entries(workflow(file).jobs)) {
       test(`\`${name}\` in ${file} has \`timeout-minutes\``, () => {
-        expect(job["timeout-minutes"]).toBeNumber();
+        expect(job["timeout-minutes"]).toBeTypeOf("number");
       });
     }
   }

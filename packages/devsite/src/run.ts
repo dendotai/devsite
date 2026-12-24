@@ -4,7 +4,7 @@
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
 import { init } from "./commands/init";
-import { type CliContext, processContext } from "./context";
+import type { CliContext } from "./context";
 import { runAppCommand } from "./devsite-app";
 
 type FlagDef = {
@@ -12,19 +12,20 @@ type FlagDef = {
   short?: string;
   default?: boolean | string;
   help: string;
-  // A flag that IS a command: resolve dispatches to this COMMANDS row when the flag is set. Only meaningful on GLOBAL_FLAGS entries.
-  command?: string;
 };
+
+// A flag that IS a command: resolve dispatches to this COMMANDS row when the flag is set.
+type CommandFlagDef = FlagDef & { command: string };
 
 type CliValues = { [flag: string]: string | boolean | (string | boolean)[] | undefined };
 
 type Command = {
-  summary: string[];
+  summary: [string, ...string[]];
   flags: Record<string, FlagDef>;
   run: (values: CliValues, ctx: CliContext) => Promise<number>;
 };
 
-const GLOBAL_FLAGS: Record<string, FlagDef> = {
+const GLOBAL_FLAGS: Record<string, CommandFlagDef> = {
   help: {
     type: "boolean",
     short: "h",
@@ -125,7 +126,7 @@ const COMMANDS: Record<string, Command> = {
 };
 
 // FlagDef minus the metadata parseArgs doesn't know = exactly what it accepts.
-function toParseArgsOptions(flags: Record<string, FlagDef>) {
+function toParseArgsOptions(flags: Record<string, FlagDef & { command?: string }>) {
   return Object.fromEntries(
     Object.entries(flags).map(([name, { help: _help, command: _command, ...def }]) => [name, def]),
   );
@@ -139,7 +140,7 @@ function flagLine(name: string, f: FlagDef): string {
 function usage(): string {
   const lines = ["Usage: devsite <command> [flags]", "", "Commands:"];
   for (const [name, cmd] of Object.entries(COMMANDS)) {
-    lines.push(`  ${name.padEnd(HELP_COLUMN)}${cmd.summary[0] ?? ""}`);
+    lines.push(`  ${name.padEnd(HELP_COLUMN)}${cmd.summary[0]}`);
     for (const s of cmd.summary.slice(1)) lines.push(`  ${" ".repeat(HELP_COLUMN)}${s}`);
     for (const [flagName, f] of Object.entries(cmd.flags)) {
       lines.push(`  ${flagLine(flagName, f)}`);
@@ -179,7 +180,7 @@ function parse(argv: string[]): Parsed {
     });
     return { ok: true, commandName, values, positionals };
   } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    return { ok: false, message: (err as Error).message };
   }
 }
 
@@ -187,20 +188,17 @@ type Resolution = { ok: true; name: string; command: Command } | { ok: false; me
 
 function resolve({ commandName, values, positionals }: Parsed & { ok: true }): Resolution {
   // The flag form of a command wins over a positional (`devsite init --help` is a help run) — matching git's behavior.
-  for (const [flag, def] of Object.entries(GLOBAL_FLAGS)) {
-    if (def.command === undefined || values[flag] !== true) continue;
-    const command = COMMANDS[def.command];
-    if (command) return { ok: true, name: def.command, command };
-  }
-  if (commandName === undefined) return { ok: false };
-  const command = COMMANDS[commandName];
-  if (command === undefined) return { ok: false, message: `Unknown command: ${commandName}` };
-  const extra = positionals.slice(commandName.split(" ").length);
+  const asFlag = Object.entries(GLOBAL_FLAGS).find(([flag]) => values[flag] === true);
+  const name = asFlag ? asFlag[1].command : commandName;
+  if (name === undefined) return { ok: false };
+  const command = COMMANDS[name];
+  if (command === undefined) return { ok: false, message: `Unknown command: ${name}` };
+  const extra = asFlag ? [] : positionals.slice(name.split(" ").length);
   if (extra.length > 0) return { ok: false, message: `Unexpected argument: ${extra.join(" ")}` };
-  return { ok: true, name: commandName, command };
+  return { ok: true, name, command };
 }
 
-export async function run(argv: string[], ctx: CliContext = processContext()): Promise<number> {
+export async function run(argv: string[], ctx: CliContext): Promise<number> {
   const parsed = parse(argv);
   if (!parsed.ok) {
     ctx.stderr.write(`${parsed.message}\n\n${usage()}\n`);

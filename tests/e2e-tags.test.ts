@@ -1,10 +1,11 @@
 // A package test that starts the built devsite node is an e2e test, and its name carries `@devsite-node`: the package's `test` script leaves those out and its `e2e` script runs only them (checks/README.md). This check fails `bun run test` when a test file that starts one holds no tag, because that test would then slow down every push, and fail with no Swift build.
-import { afterAll, describe, expect, test } from "bun:test";
+
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterAll, describe, expect, test } from "vitest";
 
-const PACKAGE_TESTS = join(import.meta.dir, "..", "packages", "devsite", "tests");
+const PACKAGE_TESTS = join(import.meta.dirname, "..", "packages", "devsite", "tests");
 
 // seeds: the names that start the process, followed through the helpers that call them.
 type Kind = { tag: string; seeds: string[] };
