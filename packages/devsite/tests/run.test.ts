@@ -57,6 +57,15 @@ test("an unknown command exits 1 and names the command", async () => {
   expect(r.stderr).toContain("Usage: devsite");
 });
 
+test.each(["constructor", "toString", "__proto__"])(
+  "%s, a name every JavaScript object holds, is an unknown command too",
+  async (name) => {
+    const r = await cli([name]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(new RegExp(`^Unknown command: ${name}\\n\\nUsage: devsite`));
+  },
+);
+
 test("an unknown flag exits 1 and names the flag — no silent real apply", async () => {
   const r = await cli(["init", "--dyr-run"]);
   expect(r.status).toBe(1);
