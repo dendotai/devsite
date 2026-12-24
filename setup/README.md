@@ -2,7 +2,7 @@
 
 Sets up once what GitHub keeps outside the repo's files.
 
-`github-repo-settings.mjs` sets the GitHub repo settings, from `github-repo-settings.json`. It needs `gh` signed in as a repo admin, and a rerun changes only what differs:
+`github-repo-settings.mjs` sets the GitHub repo settings, from `github-repo-settings.json`. It needs `gh` signed in as a repo admin, and a rerun changes only what differs. Script, because a wrong setting shows no error:
 
 ```bash
 bun setup/github-repo-settings.mjs           # set the settings on the repo of this folder
@@ -13,7 +13,7 @@ It sets:
 
 - The merge rules, through the repo settings and two rulesets: a feature PR squashes into `dev`, so `dev` gets one commit per PR with the linted PR title as its subject; a release PR takes a merge commit into `main`, because semantic-release reads each commit's prefix.
 - Wiki and Projects off: docs live in the repo's files, and work lives in issues.
-- Dependabot alerts on: Renovate reads them for its `[SECURITY]` PRs ([maintenance/updates/README.md](../maintenance/updates/README.md#security-advisories)).
+- Dependabot alerts and the dependency graph on: Renovate reads the alerts for its `[SECURITY]` PRs, and the `dependency-submission` workflow fails on each push to `dev` while either is off, because GitHub refuses its snapshot ([maintenance/updates/README.md](../maintenance/updates/README.md#security-advisories)). The alerts can be on while the graph is off, so the script checks each. When the graph stays off after the script's call, it prints the repo's Advanced Security settings page, where the "Dependency graph" switch turns it on.
 - Dependabot security-fix PRs off: the weekly Renovate run opens the security PRs.
 - Required pinning of actions to a full-length commit SHA, so a workflow that names an action by a tag does not run.
 - On each GitHub environment the repo has, the branch that may deploy to it: `main` to `prod` and `dev` to `dev`, so a run on another branch reads none of its values.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Set the GitHub repo settings a project needs, once. On every repo: the merge rules (a feature PR into `dev` squashes, a release PR into `main` takes a merge commit), Wiki and Projects off, Dependabot alerts on, Dependabot security-fix PRs off (Renovate opens the security PRs), required SHA pinning of actions, the branches that may deploy to each GitHub environment the repo has, so a run on another branch reads none of its values, and the labels the workflows use (docs/agents/triage-labels.md). On a public repo also: secret scanning with push protection, private vulnerability reporting, and CodeQL default setup, which GitHub gives free only there and which stays off in a repo with its own `codeql.yml`, because GitHub refuses that workflow's results while it is on; an About box with no description or topics is reported, to be filled once by hand; a repo with no site has no website to fill.
+// Set the GitHub repo settings a project needs, once. On every repo: the merge rules (a feature PR into `dev` squashes, a release PR into `main` takes a merge commit), Wiki and Projects off, Dependabot alerts and the dependency graph on, Dependabot security-fix PRs off (Renovate opens the security PRs), required SHA pinning of actions, the branches that may deploy to each GitHub environment the repo has, so a run on another branch reads none of its values, and the labels the workflows use (docs/agents/triage-labels.md). On a public repo also: secret scanning with push protection, private vulnerability reporting, and CodeQL default setup, which GitHub gives free only there and which stays off in a repo with its own `codeql.yml`, because GitHub refuses that workflow's results while it is on; an About box with no description or topics is reported, to be filled once by hand; a repo with no site has no website to fill.
 //
 //   bun setup/github-repo-settings.mjs                        # the repo of the current folder
 //   bun setup/github-repo-settings.mjs --repo <owner>/<name>
@@ -75,10 +75,10 @@ function labelDifferences(want, live) {
   return settingDifferences(want, live).map((line) => `label "${want.name}": ${line}`);
 }
 
-// The endpoint answers 204 when the alerts are on and 404 when they are off.
-function vulnerabilityAlertsOn(api, repo) {
+// Answers false where the endpoint answers 404: `vulnerability-alerts` while the alerts are off, `dependency-graph/sbom/generate-report` while the dependency graph is off.
+function found(api, path) {
   try {
-    api("GET", `repos/${repo}/vulnerability-alerts`);
+    api("GET", path);
     return true;
   } catch (error) {
     if (String(error.message).includes("HTTP 404")) return false;
@@ -123,10 +123,22 @@ export function applyRepoSettings({ repo, check = false, api = ghApi(), log = co
     });
   }
 
+  // The alerts can be on while the graph is off, and the snapshot upload then fails. GitHub's docs give one route that turns the graph on: the PUT that turns on the alerts.
+  const graphOn = () => found(api, `repos/${repo}/dependency-graph/sbom/generate-report`);
+  const alertsOff = !found(api, `repos/${repo}/vulnerability-alerts`);
+  const graphOff = !graphOn();
   steps.push({
-    differences: vulnerabilityAlertsOn(api, repo) ? [] : ["Dependabot alerts are off"],
+    differences: [
+      ...(alertsOff ? ["Dependabot alerts are off"] : []),
+      ...(graphOff ? ["the dependency graph is off"] : []),
+    ],
     fix: () => api("PUT", `repos/${repo}/vulnerability-alerts`),
-    done: "Turned on Dependabot alerts.",
+    done: () => {
+      if (graphOff && !graphOn())
+        return `${alertsOff ? "Turned on Dependabot alerts. " : ""}The dependency graph is still off: turn on "Dependency graph" at https://github.com/${repo}/settings/security_analysis.`;
+      const turnedOn = [alertsOff && "Dependabot alerts", graphOff && "the dependency graph"];
+      return `Turned on ${turnedOn.filter(Boolean).join(" and ")}.`;
+    },
   });
 
   const securityFixes = api("GET", `repos/${repo}/automated-security-fixes`);
@@ -264,7 +276,7 @@ export function applyRepoSettings({ repo, check = false, api = ghApi(), log = co
     for (const step of steps) {
       if (step.differences.length === 0) continue;
       step.fix();
-      log(step.done);
+      log(typeof step.done === "function" ? step.done() : step.done);
     }
     for (const line of aboutGaps) log(`${line}: fill it with \`gh repo edit ${repo}\`.`);
   }

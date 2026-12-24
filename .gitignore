@@ -8,6 +8,8 @@ packages/devsite/LICENSE
 .swiftpm/
 .tools/
 .scratch/
+# The console logs and page snapshots of the Playwright MCP.
+.playwright-mcp/
 .env
 .env.local
 .env.*.local

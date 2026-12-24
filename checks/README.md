@@ -4,6 +4,10 @@ Where and when each change is checked: before a commit or a push (git hooks), be
 
 The git hooks are in [`githooks/`](githooks/README.md), the lint script and the Biome plugins in [`lint/`](lint/README.md), and the workflows in [`ci/`](ci/README.md).
 
+## A false alarm
+
+A false alarm is excused on its line, with the tool's own comment that names the rule, and the reason beside it. A rule turns off for the whole repo only when it is false for every line, with the reason in the tool's config or README, because a rule that is off misses the real fault on every other line. The comment of each tool: Biome in [`lint/README.md`](lint/README.md), SwiftLint in [`maintenance/code-style/README.md`](../maintenance/code-style/README.md), CodeQL in [`.github/codeql/codeql-config.yml`](../.github/codeql/codeql-config.yml).
+
 ## Where each check runs
 
 This table is the one map of every check and the moment it runs. A PR that adds a check or moves one changes its row here; the files in the last column hold the reasons.

@@ -18,6 +18,8 @@ function fakeGitHub({
   settings = {},
   rulesets = [],
   vulnerabilityAlerts = false,
+  dependencyGraph = false,
+  alertsPutTurnsOnGraph = true,
   securityFixes = true,
   shaPinning = false,
   security = "disabled",
@@ -49,6 +51,7 @@ function fakeGitHub({
     },
     rulesets: rulesets.map((r, i) => ({ id: i + 1, ...structuredClone(r) })),
     vulnerabilityAlerts,
+    dependencyGraph,
     securityFixes,
     actions: { enabled: true, allowed_actions: "all", sha_pinning_required: shaPinning },
     privateReporting,
@@ -62,10 +65,19 @@ function fakeGitHub({
     if (path === `repos/${REPO}` && method === "GET") return state.settings;
     if (path === `repos/${REPO}` && method === "PATCH") return Object.assign(state.settings, body);
     if (path === `repos/${REPO}/vulnerability-alerts`) {
-      if (method === "PUT") state.vulnerabilityAlerts = true;
-      else if (!state.vulnerabilityAlerts)
+      if (method === "PUT") {
+        state.vulnerabilityAlerts = true;
+        if (alertsPutTurnsOnGraph) state.dependencyGraph = true;
+      } else if (!state.vulnerabilityAlerts)
         throw new Error(`gh api --method GET ${path}: Not Found (HTTP 404)`);
       return {};
+    }
+    if (path === `repos/${REPO}/dependency-graph/sbom/generate-report` && method === "GET") {
+      if (!state.dependencyGraph)
+        throw new Error(`gh api --method GET ${path}: Not Found (HTTP 404)`);
+      return {
+        sbom_url: `https://api.github.com/repos/${REPO}/dependency-graph/sbom/fetch-report/1`,
+      };
     }
     if (path === `repos/${REPO}/automated-security-fixes`) {
       if (method === "DELETE") state.securityFixes = false;
@@ -166,6 +178,7 @@ const SET_ON_EVERY_REPO = {
   settings: wanted.settings,
   rulesets: wanted.rulesets,
   vulnerabilityAlerts: true,
+  dependencyGraph: true,
   securityFixes: false,
   shaPinning: true,
   labels: wanted.labels,
@@ -216,6 +229,29 @@ describe("applyRepoSettings on a private repo", () => {
       allowed_actions: "all",
       sha_pinning_required: true,
     });
+    expect(github.state.dependencyGraph).toBe(true);
+  });
+
+  test("a repo with Dependabot alerts on and the dependency graph off gets the graph turned on", () => {
+    const github = fakeGitHub({ ...SET_ON_EVERY_REPO, dependencyGraph: false });
+    const { differences, lines } = run(github);
+    expect(differences).toEqual(["the dependency graph is off"]);
+    expect(github.state.writes).toEqual([`PUT repos/${REPO}/vulnerability-alerts`]);
+    expect(github.state.dependencyGraph).toBe(true);
+    expect(lines).toEqual(["Turned on the dependency graph."]);
+  });
+
+  test("a dependency graph the API leaves off is named with the settings page that turns it on", () => {
+    const github = fakeGitHub({
+      ...SET_ON_EVERY_REPO,
+      dependencyGraph: false,
+      alertsPutTurnsOnGraph: false,
+    });
+    const { lines } = run(github);
+    expect(github.state.dependencyGraph).toBe(false);
+    expect(lines).toEqual([
+      `The dependency graph is still off: turn on "Dependency graph" at https://github.com/${REPO}/settings/security_analysis.`,
+    ]);
   });
 
   test("a repo already set writes nothing, and an empty About box is not reported", () => {
@@ -265,6 +301,7 @@ describe("applyRepoSettings on a private repo", () => {
       "has_projects is true, expected false",
       'ruleset "Feature PRs squash" is missing',
       "Dependabot alerts are off",
+      "the dependency graph is off",
       "Dependabot security-fix PRs are on",
       "actions are not required to be pinned to a full-length commit SHA",
       ...wanted.labels.map(({ name }) => `label "${name}" is missing`),
