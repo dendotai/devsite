@@ -81,6 +81,14 @@ function run({
 const creates = (calls) => calls.filter((c) => c.startsWith("issue create"));
 
 describe("check-advisory-lists", () => {
+  test("opens an issue for an advisory whose range is a text no one can compare", () => {
+    const { status, calls } = run({
+      published: [advisory("GHSA-dddd-dddd-dddd", "high", "all", "")],
+    });
+    expect(status).toBe(0);
+    expect(creates(calls)).toHaveLength(1);
+  });
+
   test("reads the list from the entry's repo and opens one issue per advisory that covers the pinned version, p0 when critical", () => {
     const { status, calls } = run();
     expect(status).toBe(0);
