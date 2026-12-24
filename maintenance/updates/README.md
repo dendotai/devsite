@@ -10,7 +10,7 @@ Each update PR runs the checks of a PR into `dev` ([`checks/README.md`](../../ch
 
 [`renovate.json`](../../renovate.json) holds the rules:
 
-- Every dependency stays at an exact version (`:pinAllExceptPeerDependencies`), so what runs is what the PR tested. The published package's `dependencies` and `peerDependencies` keep ranges (`rangeStrategy: auto`), because an exact version there forces every project that installs devsite to install that exact copy.
+- Every dependency stays at an exact version (`:pinAllExceptPeerDependencies`), so what runs is what the PR tested. The published package's `dependencies` and `peerDependencies` keep ranges (`rangeStrategy: auto`), because an exact version there forces every project that installs devsite to install that exact copy. `Package.swift` keeps `from:` too, because Renovate writes an exact Swift version in a form that `Package.swift` cannot hold; `Package.resolved` holds the exact ones.
 - Every `uses:` keeps its full commit SHA, and Renovate updates the SHA and the `# vX.Y.Z` comment together.
 - Every update, majors included, arrives in one PR a week (`group:all`), so a week's updates take one check run and one merge.
 - Renovate proposes a version only once it is 5 days old (`minimumReleaseAge`), so malware scanners get time to flag a bad release and npm's 72-hour unpublish window has closed. A `[SECURITY]` update skips the wait, because Renovate's `vulnerabilityAlerts` defaults set `minimumReleaseAge` to null. Own packages (`@den-ai/**`) skip it too: they publish from their own CI through npm trusted publishing, so a stolen npm token cannot publish them.
