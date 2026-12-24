@@ -187,6 +187,28 @@ struct ANameLiveOnTheOtherMachine {
         }
     }
 
+    /// In a process of its own, as the full queue would hold every other test.
+    @Test func `a request gets its answer while blocking calls hold every thread of the global queue`() async throws {
+        await #expect(processExitsWith: .success) {
+            let vite = try DevServer(named: "web")
+            defer { vite.stop() }
+            try await relayMachines { _, here, there, _ in
+                try await there.start("web", on: vite)
+                let ended = DispatchSemaphore(value: 0)
+                // Dispatch gives the global queue 64 threads at most.
+                let calls = 200
+                for _ in 0 ..< calls {
+                    DispatchQueue.global().async { ended.wait() }
+                }
+                let answer = try await here.visit("web.internal")
+                for _ in 0 ..< calls {
+                    ended.signal()
+                }
+                #expect(answer.status == 200)
+            }
+        }
+    }
+
     @Test func `an answer that takes 12 s comes through, also on a connection that an earlier request opened`(
     ) async throws {
         let vite = try DevServer { $0.head.uri == "/slow" ? .hold : .answer }
