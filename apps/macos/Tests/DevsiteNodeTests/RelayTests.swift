@@ -188,7 +188,7 @@ struct ANameLiveOnTheOtherMachine {
     }
 
     /// In a process of its own, as the full queue would hold every other test.
-    @Test func `a request gets its answer while blocking calls hold every thread of the global queue`() async throws {
+    @Test func `a request gets its answer while blocking calls hold every thread of the global queue`() async {
         await #expect(processExitsWith: .success) {
             let vite = try DevServer(named: "web")
             defer { vite.stop() }
