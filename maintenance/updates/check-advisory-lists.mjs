@@ -24,6 +24,13 @@ const pinsOf = (depName) =>
         .map((d) => ({ version: d.currentValue.replace(/^v/, ""), packageFile: f.packageFile })),
     );
 
+/** Whether an advisory's range holds the version. A person types the range, so one that semver cannot read ("all versions") counts as holding it: an issue too many is read, and an advisory passed over is not. */
+const covers = (range, version) => {
+  // GitHub writes a range as `>= 2.2.0, <= 2.9.5`; the semver package reads the same range without the comma.
+  const plain = range.replaceAll(",", "");
+  return !semver.validRange(plain, true) || semver.satisfies(version, plain, true);
+};
+
 const readers = {
   // A repository's own advisories, the list GitHub shows on its Security tab.
   github: (repo) =>
@@ -44,12 +51,11 @@ for (const { depName, repo = depName, source } of lists) {
     );
   for (const advisory of read(repo))
     for (const { version, packageFile } of pins) {
-      // GitHub writes a range as `>= 2.2.0, <= 2.9.5`; the semver package reads the same range without the comma.
-      const affected = (advisory.vulnerabilities ?? []).some((vulnerability) => {
-        const range = vulnerability.vulnerable_version_range?.replaceAll(",", "");
-        // The advisory's author types the range, so a text such as `all` is no range semver reads; a person then judges it in the issue.
-        return range && (semver.validRange(range) === null || semver.satisfies(version, range));
-      });
+      const affected = (advisory.vulnerabilities ?? []).some(
+        (vulnerability) =>
+          vulnerability.vulnerable_version_range &&
+          covers(vulnerability.vulnerable_version_range, version),
+      );
       if (!affected) continue;
       // An issue in any state counts: a closed one records a decision on this advisory.
       const existing = gh(
