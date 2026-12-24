@@ -44,6 +44,8 @@ Every commit message and the title of each PR into `dev` takes a conventional pr
 
 ## Git hooks
 
+In a fresh clone, run `bun install` before the first commit, because the `prepare` script turns the hooks on at install, and a commit before it is checked only in CI.
+
 Never pass `--no-verify`: fix what the hook reports. A hook runs only a check that takes seconds; the build stays in CI, and the e2e tests run before Claude opens a PR and in CI. A new fast check goes into the `githook:*` script of the hook it fits in `package.json`. How the hook files are built and turned on is in `checks/githooks/README.md`. Which check runs at which moment is the table in `checks/README.md`.
 
 ## Gaps

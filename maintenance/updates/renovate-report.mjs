@@ -20,10 +20,15 @@ export const readPackageFiles = (reportPath) => {
     fail(`Cannot read the Renovate report at ${reportPath}: ${err.message}`);
   }
   // `reportType` is experimental, so its shape can change in any Renovate release.
-  const packageFiles = Object.values(report.repositories ?? {})[0]?.packageFiles;
+  const packageFiles = Object.values(report?.repositories ?? {})[0]?.packageFiles;
   if (!packageFiles)
     fail(`The Renovate report at ${reportPath} has no packageFiles; its shape changed.`);
-  return packageFiles;
+  return Object.fromEntries(
+    Object.entries(packageFiles).map(([manager, list]) => [
+      manager,
+      list.map((f) => ({ ...f, deps: f.deps ?? [] })),
+    ]),
+  );
 };
 
 // An Xcode project's `minimumVersion` and a SwiftPM manifest's `from:` are requirements; the version in use is in Package.resolved.
