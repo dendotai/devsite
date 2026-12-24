@@ -35,6 +35,11 @@
       }
     },
     {
+      "description": "Pinned, a Swift version becomes a bare `2.106.1`, which Package.swift cannot hold: Renovate then stops the whole update with only a warning in its log. Package.resolved holds the exact versions.",
+      "matchManagers": ["swift"],
+      "rangeStrategy": "auto"
+    },
+    {
       "description": "Own packages publish from their own CI through npm trusted publishing, so a stolen npm token cannot publish them, and their new release is proposed with no wait.",
       "matchPackageNames": ["@den-ai/**"],
       "minimumReleaseAge": null
