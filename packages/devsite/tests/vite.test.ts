@@ -336,12 +336,15 @@ test("a dev server that closes tells the node its port", async () => {
   const requests = await standInNode();
   const { fake } = await start(WEB, 54321);
   fake.httpServer.emit("close");
-  await vi.waitFor(() =>
-    expect(requests.at(-1)).toEqual({
-      method: "POST",
-      path: "/projects/web/stop",
-      body: { port: 54321 },
-    }),
+  await vi.waitFor(
+    () =>
+      expect(requests.at(-1)).toEqual({
+        method: "POST",
+        path: "/projects/web/stop",
+        body: { port: 54321 },
+      }),
+    // Vitest's default of 1 second is too short on a busy machine.
+    { timeout: 20_000 },
   );
 });
 

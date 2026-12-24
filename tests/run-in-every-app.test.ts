@@ -4,12 +4,9 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, test, vi } from "vitest";
+import { afterAll, expect, test } from "vitest";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "run-in-every-app.mjs");
-
-// Each run starts the script, which then starts the project's task with bun: on a busy machine (the pre-push hook runs right after typecheck) one test with two runs is slow.
-vi.setConfig({ testTimeout: 30_000 });
 
 const repos: string[] = [];
 afterAll(() => {

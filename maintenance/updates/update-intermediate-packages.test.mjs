@@ -139,7 +139,7 @@ const install = (folder, excludes = "left-pad") =>
   `${folder} install --ignore-scripts --minimum-release-age=432000 --minimum-release-age-excludes=${excludes}`;
 
 describe("update-intermediate-packages, run on a project", () => {
-  // The `convex` rule in renovate.json starts the script from packages/api.
+  // A Renovate rule can run its tasks from a package's folder.
   test("resolves bun.lock and .github/bun.lock again from nothing, with Renovate's wait on every package no package.json lists, also when started from a workspace", () => {
     expect(run({ files: ["bun.lock", ".github/bun.lock"], from: "packages/api" })).toEqual({
       status: 0,

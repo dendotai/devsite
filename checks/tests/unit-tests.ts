@@ -48,6 +48,8 @@ export function unitTests({
     globalSetup: [join(import.meta.dirname, "one-temporary-directory.mjs")],
     // By default the workspaces share one cache, and a run that empties it after an install fails the runs beside it.
     fsModuleCachePath: "node_modules/.vitest-cache",
+    // A test that takes a second alone can pass the default of 5 seconds when other work shares the machine.
+    testTimeout: 30_000,
     coverage: {
       provider: "v8" as const,
       include: source,

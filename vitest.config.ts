@@ -19,7 +19,5 @@ export default defineConfig({
       },
     }),
     include: [...FOLDERS, "tests"].map((folder) => `${folder}/**/*.test.{mjs,ts}`),
-    // Many of these tests start git, bun or Biome, which take seconds on a busy machine.
-    testTimeout: 20_000,
   },
 });

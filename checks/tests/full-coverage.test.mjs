@@ -92,6 +92,15 @@ test("hello", () => { expect(run("Ada")).toBe("hello\\n"); expect(run()).toBe("n
     expect(status, output).toBe(0);
   });
 
+  test("leaves the tests of a directory whose name starts with a dot out, and counts its code", () => {
+    write(".scripts/hello.mjs", `export const hello = () => "hello";\n`);
+    write(".scripts/hello.test.mjs", "");
+    expect(run({ source: [".scripts/**/*.mjs"] }).faults).toEqual([
+      "- .scripts/hello.mjs: no test runs 1 line (line 1)",
+      "- .scripts/hello.mjs: no test runs 1 function (line 1)",
+    ]);
+  });
+
   test("fails on a file that Vitest cannot read, which its own report leaves out", () => {
     write("src/broken.mjs", "export const = 1;\n");
     expect(run().faults).toEqual([
