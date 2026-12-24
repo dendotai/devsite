@@ -121,6 +121,16 @@ test("an app whose program cannot start exits 1", async () => {
   expect((await cli(["doctor"], { runCommand })).status).toBe(1);
 });
 
+test("a command that throws a plain text still names its cause", async () => {
+  const r = await cli(["doctor"], {
+    runCommand: () => {
+      throw "the terminal is gone";
+    },
+  });
+  expect(r.stderr).toBe("\ndevsite doctor failed: the terminal is gone\n");
+  expect(r.status).toBe(1);
+});
+
 test("--dry-run without a command is not an init: usage, exit 1", async () => {
   const r = await cli(["--dry-run"]);
   expect(r.status).toBe(1);

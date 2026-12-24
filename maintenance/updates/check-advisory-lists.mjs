@@ -45,11 +45,11 @@ for (const { depName, repo = depName, source } of lists) {
   for (const advisory of read(repo))
     for (const { version, packageFile } of pins) {
       // GitHub writes a range as `>= 2.2.0, <= 2.9.5`; the semver package reads the same range without the comma.
-      const affected = (advisory.vulnerabilities ?? []).some(
-        (vulnerability) =>
-          vulnerability.vulnerable_version_range &&
-          semver.satisfies(version, vulnerability.vulnerable_version_range.replaceAll(",", "")),
-      );
+      const affected = (advisory.vulnerabilities ?? []).some((vulnerability) => {
+        const range = vulnerability.vulnerable_version_range?.replaceAll(",", "");
+        // The advisory's author types the range, so a text such as `all` is no range semver reads; a person then judges it in the issue.
+        return range && (semver.validRange(range) === null || semver.satisfies(version, range));
+      });
       if (!affected) continue;
       // An issue in any state counts: a closed one records a decision on this advisory.
       const existing = gh(

@@ -215,7 +215,9 @@ export async function run(argv: string[], ctx: CliContext): Promise<number> {
   try {
     return await resolved.command.run(parsed.values, ctx);
   } catch (err) {
-    ctx.stderr.write(`\ndevsite ${resolved.name} failed: ${(err as Error).message}\n`);
+    ctx.stderr.write(
+      `\ndevsite ${resolved.name} failed: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
     return 1;
   }
 }
