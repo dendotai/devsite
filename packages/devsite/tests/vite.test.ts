@@ -1,10 +1,13 @@
 // The Vite plugin, a client of the node, through its Vite hooks: its requests go to a real test node, and a local HTTP server stands in for Vite's dev server.
-import { afterEach, expect, test } from "bun:test";
+
 import { cpSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { json } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, expect, test, vi } from "vitest";
 import pkg from "../package.json";
 import { devsite } from "../src/vite.mjs";
 import { fakeViteServer, makeViteRoot, viteConfigHook, viteConfigureServerHook } from "./helpers";
@@ -25,6 +28,8 @@ const ENV = { command: "serve", mode: "development" } as const;
 
 const savedNode = process.env.DEVSITE_NODE;
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   process.env.DEVSITE_NODE = savedNode;
 });
 
@@ -83,8 +88,8 @@ test("on listening, the node gets the name, the bound port and the folder, and t
     project: "@acme/web",
     live: true,
   });
-  expect((await viaNode(node, "web.internal")).body).toStartWith("web /");
-  expect((await viaNode(node, "web.localhost")).body).toStartWith("web /");
+  expect((await viaNode(node, "web.internal")).body).toMatch(/^web \//);
+  expect((await viaNode(node, "web.localhost")).body).toMatch(/^web \//);
   expect(fake.infos).toEqual([
     `devsite: https://web.internal and https://web.localhost → 127.0.0.1:${dev.port}`,
   ]);
@@ -96,15 +101,14 @@ async function startRefused() {
   const before = process.exitCode;
   const { fake } = await start({ name: "web", devSite: { name: "web" } }, 54321);
   const exitCode = process.exitCode;
-  // bun keeps 1 when the code is set back to undefined, so the run would exit 1.
-  process.exitCode = before ?? 0;
+  process.exitCode = before;
   return { fake, exitCode };
 }
 
 // The plugin as a project's node_modules holds it, at that devsite version.
 async function pluginAt(version: string): Promise<typeof devsite> {
   const pkgDir = mkdtempSync(join(tmpdir(), "devsite-pkg-"));
-  cpSync(join(import.meta.dir, "../src"), join(pkgDir, "src"), {
+  cpSync(join(import.meta.dirname, "../src"), join(pkgDir, "src"), {
     recursive: true,
     filter: (path) => !path.endsWith(".ts"),
   });
@@ -208,8 +212,8 @@ test("a node that answers an error: the warning names the status", async () => {
   process.env.DEVSITE_NODE = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const { fake } = await start({ name: "web", devSite: { name: "web" } }, 54321);
   server.close();
-  expect(fake.warns[0]).toStartWith(
-    "devsite: the devsite node answered HTTP 500 — run bunx devsite doctor",
+  expect(fake.warns[0]).toMatch(
+    /^devsite: the devsite node answered HTTP 500 — run bunx devsite doctor/,
   );
 });
 
@@ -287,4 +291,113 @@ test("a devSite.name with a dot or a space stops the dev server", () => {
       viteConfigHook(plugin)({ root: makeViteRoot({ name: "web", devSite: { name } }) }, ENV),
     ).toThrow("not one DNS label");
   }
+});
+
+// A server that stands in for the node: it keeps each request and answers with `answer`.
+async function standInNode(
+  answer: { status?: number; headers?: Record<string, string>; body?: string } = {},
+) {
+  const requests: { method?: string; path?: string; body: unknown }[] = [];
+  const port = await listen(
+    createServer(async (req, res) => {
+      requests.push({ method: req.method, path: req.url, body: await json(req) });
+      res.writeHead(answer.status ?? 200, answer.headers);
+      res.end(answer.body);
+    }),
+  );
+  process.env.DEVSITE_NODE = `http://127.0.0.1:${port}`;
+  return requests;
+}
+
+const WEB = { name: "web", devSite: { name: "web" } };
+
+test("a node that updates now, and a second dev server of the name: bun dev says both before the URLs", async () => {
+  await standInNode({
+    headers: { "devsite-update": "2.3.0", "devsite-also-in": encodeURIComponent("~/Projects/wéb") },
+  });
+  const { fake } = await start(WEB, 54321);
+  expect(fake.infos).toEqual([
+    `devsite: the devsite node 2.3.0 is older than this project's devsite ${pkg.version}; it updates now`,
+    "devsite: web also runs from ~/Projects/wéb; its names open this dev server until it stops",
+    "devsite: https://web.internal and https://web.localhost → 127.0.0.1:54321",
+  ]);
+});
+
+test("a refusal with no words of its own: the error still says why the dev server stops", async () => {
+  for (const body of ["", "{}"]) {
+    await standInNode({ status: 409, body });
+    const { fake, exitCode } = await startRefused();
+    expect(fake.errors).toEqual(["devsite: web.internal runs on another machine"]);
+    expect(exitCode).toBe(1);
+  }
+});
+
+test("a dev server that closes tells the node its port", async () => {
+  const requests = await standInNode();
+  const { fake } = await start(WEB, 54321);
+  fake.httpServer.emit("close");
+  await vi.waitFor(() =>
+    expect(requests.at(-1)).toEqual({
+      method: "POST",
+      path: "/projects/web/stop",
+      body: { port: 54321 },
+    }),
+  );
+});
+
+test("a node that is gone when the dev server closes does not crash Vite", async () => {
+  await standInNode();
+  const { fake } = await start(WEB, 54321);
+  const crash = vi.fn();
+  process.on("unhandledRejection", crash);
+  // A plain function, because a Vitest mock handles the rejection of the promise it returns.
+  let requests = 0;
+  vi.stubGlobal("fetch", async () => {
+    requests++;
+    throw new TypeError("fetch failed");
+  });
+  fake.httpServer.emit("close");
+  // Node reports an unhandled rejection before the next timer.
+  await sleep(0);
+  process.off("unhandledRejection", crash);
+  expect(requests).toBe(1);
+  expect(crash).not.toHaveBeenCalled();
+});
+
+test("a package with no name registers under its devSite name", async () => {
+  const requests = await standInNode();
+  await start({ devSite: { name: "web" } }, 54321);
+  expect(requests[0]?.body).toMatchObject({ project: "web" });
+});
+
+test("a Vite config with no root reads the package.json of the directory Vite starts in", async () => {
+  vi.spyOn(process, "cwd").mockReturnValue(makeViteRoot(WEB));
+  const result = await viteConfigHook(devsite())({}, ENV);
+  expect(result?.server?.allowedHosts).toEqual(["web.internal"]);
+});
+
+test("a project with no devSite name, and a server with no TCP port, register nothing and log nothing", async () => {
+  const requests = await standInNode();
+  const unnamed = await start({ name: "web" }, 54321);
+  const plugin = devsite();
+  await viteConfigHook(plugin)({ root: makeViteRoot(WEB) }, ENV);
+  for (const address of [null, "/tmp/vite.sock"]) {
+    const fake = fakeViteServer(0);
+    Object.assign(fake.httpServer, { address: () => address });
+    viteConfigureServerHook(plugin)(fake.server as never);
+    fake.httpServer.emit("listening");
+    await plugin.api.settled;
+    expect([...fake.infos, ...fake.warns, ...fake.errors]).toEqual([]);
+  }
+  expect([...unnamed.fake.infos, ...unnamed.fake.warns]).toEqual([]);
+  expect(requests).toEqual([]);
+});
+
+test("Vite in middleware mode, which has no server of its own, starts with the plugin", async () => {
+  const plugin = devsite();
+  await viteConfigHook(plugin)({ root: makeViteRoot(WEB) }, ENV);
+  const { server } = fakeViteServer(0);
+  expect(() =>
+    viteConfigureServerHook(plugin)({ ...server, httpServer: null } as never),
+  ).not.toThrow();
 });

@@ -1,13 +1,7 @@
-// bunfig.toml preloads this module before every suite (and helpers.ts imports it), so the overrides hold in full runs, filtered runs, and watch mode alike. Unconditional on purpose: an inherited shell value would be the developer's real setup.
-import { afterAll } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+// vitest.config.ts runs this module before each test file (and helpers.ts imports it), so the overrides hold in full runs, filtered runs, and watch mode alike. Unconditional on purpose: an inherited shell value would be the developer's real setup.
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-// Every temp folder of the run, the tests' and devsite's own, lands in one folder deleted after the last suite, so no run leaves any behind. tmpdir() reads TMPDIR on each call.
-const run = mkdtempSync(join(tmpdir(), "devsite-run-"));
-process.env.TMPDIR = run;
-afterAll(() => rmSync(run, { recursive: true, force: true }));
 
 // devsite's files (settings, state, logs) hang from this home, so no test reads or writes the developer's real ones. Suites that need their own re-point it per test.
 process.env.DEVSITE_USER_HOME = mkdtempSync(join(tmpdir(), "devsite-home-default-"));

@@ -1,14 +1,16 @@
 // A real node in its own process, on a scratch home and a free loopback port, plus small local HTTP servers that stand in for dev servers: for the tests that the npm package and the node work together. The node's own tests run in Swift (apps/macos/Tests/DevsiteNodeTests, ADR 0006).
-import { afterEach } from "bun:test";
+
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach } from "vitest";
 
 // apps/macos/scripts/e2e builds it, so the root `bun run e2e` starts the node it just built.
-const SWIFT_NODE = join(import.meta.dir, "../../../apps/macos/.build/debug/devsite");
+const SWIFT_NODE = join(import.meta.dirname, "../../../apps/macos/.build/debug/devsite");
 
 // The devsite program: DEVSITE_TEST_NODE when set (CI's e2e job names the node in the built app), otherwise the Swift one this repo built.
 function devsiteProgram(): string {
@@ -84,7 +86,7 @@ export async function until(check: () => Promise<boolean>, ms: number): Promise<
   const start = Date.now();
   while (!(await check())) {
     if (Date.now() - start > ms) throw new Error(`not within ${ms} ms`);
-    await Bun.sleep(20);
+    await sleep(20);
   }
 }
 

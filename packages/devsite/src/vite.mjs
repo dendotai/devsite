@@ -62,7 +62,8 @@ export function devsite() {
   let folder = "";
   /** @type {string} */
   let project = "";
-  let settle = () => {};
+  /** @type {() => void} */
+  let settle;
   /** @type {Promise<void>} */
   const settled = new Promise((r) => {
     settle = r;
@@ -102,15 +103,17 @@ export function devsite() {
         return;
       }
       const { internal, localhost } = hostsOf(n);
-      server.httpServer?.once("listening", () => {
-        const addr = server.httpServer?.address();
+      // Vite in middleware mode has no server of its own.
+      const { httpServer } = server;
+      httpServer?.once("listening", () => {
+        const addr = httpServer.address();
         const port = typeof addr === "object" && addr ? addr.port : undefined;
         if (!port) {
           settle();
           return;
         }
         // A dev server that ends with no close event (Ctrl-C) is found by the node at the next request.
-        server.httpServer?.once("close", () => {
+        httpServer.once("close", () => {
           callNode(`/projects/${n}/stop`, {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -140,7 +143,7 @@ export function devsite() {
                 return server.close();
               }
               server.config.logger.warn(
-                `devsite: ${err instanceof Error ? err.message : err}\n` +
+                `devsite: ${err.message}\n` +
                   `devsite: the dev server runs at http://127.0.0.1:${port}/ only; HMR works only through the https names.`,
               );
             },

@@ -1,12 +1,13 @@
 // End-to-end tests of the CLI surface. Runs that stop before init installs devsite.app spawn the bin shim (src/cli.ts): the real process boundary — exit codes, stdout/stderr routing. Runs of init go in-process through dryRun(), because a spawned run would read this machine's devsite.app. In-process coverage of parse/dispatch lives in run.test.ts (#9).
-import { expect, test } from "bun:test";
+
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { expect, test } from "vitest";
 import { run } from "../src/run";
 import { makeIo, makeRepo, makeSystemRoot } from "./helpers";
 
-const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+const CLI = join(import.meta.dirname, "..", "src", "cli.ts");
 
 function devsite(args: string[], opts: { cwd?: string } = {}) {
   // An ambient DEVSITE_UID must never leak into a run.

@@ -1,5 +1,5 @@
 // Shared fixtures for the CLI and Vite-plugin test suites.
-// The setup import is a belt-and-braces double of the bunfig.toml preload: its scratch home holds even when bun test runs from a cwd where bunfig.toml is not picked up.
+// The setup import is a belt-and-braces double of `setupFiles` in vitest.config.ts: its scratch home holds even in a run with another config.
 import "./setup";
 import { EventEmitter } from "node:events";
 import {
@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Plugin } from "vite";
+import { expect } from "vitest";
 import pkg from "../package.json";
 import { type CliContext, type CommandResult, processRunner } from "../src/context";
 import { run } from "../src/run";
@@ -129,17 +130,16 @@ export async function cli(argv: string[], opts: IoOpts = {}) {
 
 // run(), plus a record of the run in the file DEVSITE_SCENARIOS_FILE names (`bun run scenarios`), so every flow's words can be read as one transcript.
 export async function runAndRecordScenario(argv: string[], ctx: CliContext): Promise<number> {
-  const scenario = process.env.DEVSITE_SCENARIOS_FILE ? currentTest() : undefined;
   const status = await run(argv, ctx);
   const out = process.env.DEVSITE_SCENARIOS_FILE;
-  if (out && scenario) {
+  if (out) {
     const block = [
       `$ devsite ${argv.join(" ")}`,
       (ctx.stdout as ReturnType<typeof sink>).text?.() ?? "",
       (ctx.stderr as ReturnType<typeof sink>).text?.() ?? "",
       `(exit ${status})`,
     ].join("\n");
-    recordScenario(out, scenario, readablePaths(adminAsCaddyDefault(block)));
+    recordScenario(out, currentTest(), readablePaths(block));
   }
   return status;
 }
@@ -172,36 +172,11 @@ export function recordScenario(file: string, title: string, block: string) {
   writeFileSync(file, records.join(""));
 }
 
-// The title of the test that is running, read from its source: bun:test exposes no test name. The outermost frame in a test file is the test's own callback; the nearest `test(` above that line holds the title.
-function currentTest(): string | undefined {
-  const frames = [
-    ...(new Error().stack ?? "").matchAll(/(\/[^\s()]+\/tests\/[^/]+\.test\.ts):(\d+)/g),
-  ];
-  const last = frames.at(-1);
-  if (last === undefined) return undefined;
-  const [, file, line] = last as unknown as [string, string, string];
-  const lines = readFileSync(file, "utf8").split("\n");
-  for (let i = Number(line) - 1; i >= 0; i--) {
-    const m = /^\s*test\(\s*(?:["'`](.*)["'`],)?\s*$|^\s*test\(\s*["'`](.*?)["'`],/.exec(
-      lines[i] ?? "",
-    );
-    if (m === null) continue;
-    const title = m[2] ?? m[1] ?? lines[i + 1]?.trim().replace(/^["'`]|["'`],$/g, "");
-    // The tags that pick a test's suite (checks/README.md) are no part of the flow a scenario shows.
-    return `${basename(file)}: ${title?.replace(/ @(devsite-node|caddy)\b/g, "")}`;
-  }
-  return undefined;
-}
-
-// The admin API a test points at (a mock's port, or setup.ts's closed one) reads as the address Caddy's admin API takes by default.
-function adminAsCaddyDefault(text: string): string {
-  const admin = process.env.DEVSITE_CADDY_ADMIN;
-  return admin === undefined
-    ? text
-    : text.replace(
-        new RegExp(`${admin.replaceAll(".", "\\.")}(?!\\d)`, "g"),
-        "http://localhost:2019",
-      );
+// The test file and the title of the test that is running.
+function currentTest(): string {
+  const { testPath = "", currentTestName = "" } = expect.getState();
+  // The tag that picks a test's suite (checks/README.md) is no part of the flow a scenario shows.
+  return `${basename(testPath)}: ${currentTestName.replace(/ @devsite-node\b/g, "")}`;
 }
 
 // Scratch dirs read as the machine paths they stand for.
@@ -215,11 +190,11 @@ function readablePaths(text: string): string {
   };
   return text
     .replace(
-      /(?:\/private)?\/(?:var\/folders\/[^/\s]+\/[^/\s]+\/T|tmp)\/(?:devsite-run-[A-Za-z0-9]+\/)?devsite-([a-z]+)(?:-default)?-[A-Za-z0-9]+/g,
+      /(?:\/private)?\/(?:var\/folders\/[^/\s]+\/[^/\s]+\/T|tmp)\/(?:vitest-run-[A-Za-z0-9]+\/)?devsite-([a-z]+)(?:-default)?-[A-Za-z0-9]+/g,
       (_, kind: string) => names[kind] ?? `<${kind}>`,
     )
     .replace(
-      /(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/T\/(?:devsite-run-[A-Za-z0-9]+\/)?/g,
+      /(?:\/private)?\/var\/folders\/[^/\s]+\/[^/\s]+\/T\/(?:vitest-run-[A-Za-z0-9]+\/)?/g,
       "$TMPDIR/",
     );
 }
