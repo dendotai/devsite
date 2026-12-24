@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,7 +54,7 @@ function check({
   tree = files,
   list = pins,
   packageFiles = found,
-  reportFile = report(packageFiles),
+  reportText = JSON.stringify(report(packageFiles)),
   folder = "",
 } = {}) {
   const repo = mkdtempSync(join(tmpdir(), "check-renovate-test-"));
@@ -65,11 +66,11 @@ function check({
   mkdirSync(join(dir, "maintenance/updates"), { recursive: true });
   writeFileSync(join(dir, "maintenance/updates/renovate-pins.json"), JSON.stringify(list));
   for (const script of ["check-renovate.mjs", "renovate-report.mjs"])
-    copyFileSync(join(import.meta.dir, script), join(dir, "maintenance/updates", script));
+    copyFileSync(join(import.meta.dirname, script), join(dir, "maintenance/updates", script));
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["add", "."], { cwd: repo });
   const reportPath = join(dir, "renovate-report.json");
-  if (reportFile) writeFileSync(reportPath, JSON.stringify(reportFile));
+  if (reportText) writeFileSync(reportPath, reportText);
   const unlistedPath = join(dir, "unlisted-pins.json");
   const run = spawnSync(
     "bun",
@@ -139,34 +140,101 @@ describe("check-renovate", () => {
   });
 
   test("fails, naming the path, when the report file is missing", () => {
-    const result = check({ reportFile: null });
+    const result = check({ reportText: null });
     expect(result.status).toBe(1);
     expect(result.output).toContain("renovate-report.json");
+  });
+
+  test("fails with its own message when the report is not an object", () => {
+    const result = check({ reportText: "null" });
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("has no packageFiles; its shape changed.");
+    expect(result.output).not.toContain("TypeError");
+  });
+
+  test("passes over a file the report lists with no dependencies", () => {
+    const regex = [...found.regex, { packageFile: "tools.toml" }];
+    expect(check({ packageFiles: { ...found, regex } })).toEqual({
+      status: 0,
+      output: "",
+      unlisted: null,
+    });
+  });
+
+  test("passes when Renovate leaves out a package.json with an empty dependency list", () => {
+    const tree = { ...files, "packages/empty/package.json": JSON.stringify({ dependencies: {} }) };
+    expect(check({ tree })).toEqual({ status: 0, output: "", unlisted: null });
+  });
+});
+
+// Each pin the regex rules find in `files` (path to content), as `<dependency> in <file>`. A rule names its dependency with `depNameTemplate`, or per match with a `depName` group, as one lock file holds several.
+function matchedPins(customManagers, files) {
+  const matched = new Set();
+  for (const rule of customManagers.filter((m) => m.customType === "regex")) {
+    const patterns = rule.managerFilePatterns.map((p) => new RegExp(p.slice(1, -1)));
+    for (const file of Object.keys(files).filter((f) => patterns.some((p) => p.test(f)))) {
+      for (const matchString of rule.matchStrings) {
+        for (const match of files[file].matchAll(new RegExp(matchString, "g"))) {
+          const name = match.groups?.depName ?? rule.depNameTemplate;
+          if (!name || name.includes("{{"))
+            throw new Error(
+              `This test cannot read the dependency name of the rule "${rule.description}" in ${file}: it reads a depName group or a plain depNameTemplate.`,
+            );
+          matched.add(`${name} in ${file}`);
+        }
+      }
+    }
+  }
+  return [...matched].sort();
+}
+
+describe("matchedPins", () => {
+  const lockRule = {
+    customType: "regex",
+    description: "Each package of a lock file",
+    managerFilePatterns: ["/\\.resolved$/"],
+    matchStrings: ["(?<depName>\\S+)@(?<currentValue>\\S+)"],
+  };
+
+  test("names each package of a file that holds several, and a rule's one dependency", () => {
+    const versionRule = {
+      customType: "regex",
+      managerFilePatterns: ["/^VERSION$/"],
+      matchStrings: ["(?<currentValue>\\S+)"],
+      depNameTemplate: "acme",
+    };
+    const files = { "Package.resolved": "ada/one@1.0.0\nada/two@2.0.0\n", VERSION: "3.0.0\n" };
+    expect(matchedPins([lockRule, versionRule], files)).toEqual([
+      "acme in VERSION",
+      "ada/one in Package.resolved",
+      "ada/two in Package.resolved",
+    ]);
+  });
+
+  test("fails, naming the rule, when it cannot read the dependency name", () => {
+    const rule = { ...lockRule, matchStrings: ["(?<packageName>\\S+)@"] };
+    expect(() => matchedPins([rule], { "Package.resolved": "ada/one@1.0.0\n" })).toThrow(
+      "Each package of a lock file",
+    );
   });
 });
 
 // The regex rules in renovate.json, applied to the template's own files, find exactly the places in renovate-pins.json, so a change that moves a line or adds a rule fails here before a Renovate run.
 test("renovate-pins.json lists every place the regex rules in renovate.json match", () => {
-  const root = join(import.meta.dir, "../..");
-  const { customManagers } = JSON.parse(readFileSync(join(root, "renovate.json"), "utf8"));
+  const root = join(import.meta.dirname, "../..");
+  const { customManagers = [] } = JSON.parse(readFileSync(join(root, "renovate.json"), "utf8"));
   const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
     .stdout.split("\n")
     .filter(Boolean);
-  const matched = new Set();
-  for (const rule of customManagers.filter((m) => m.customType === "regex")) {
-    const patterns = rule.managerFilePatterns.map((p) => new RegExp(p.slice(1, -1)));
-    for (const file of tracked.filter((f) => patterns.some((p) => p.test(f)))) {
-      const content = readFileSync(join(root, file), "utf8");
-      // A rule names its dependency with depNameTemplate, or per match with a depName group, as one lock file holds several.
-      for (const s of rule.matchStrings) {
-        for (const m of content.matchAll(new RegExp(s, "g"))) {
-          matched.add(`${m.groups?.depName ?? rule.depNameTemplate} in ${file}`);
-        }
-      }
-    }
-  }
+  const files = Object.fromEntries(
+    tracked
+      .filter((file) => statSync(join(root, file), { throwIfNoEntry: false })?.isFile())
+      .map((file) => [file, readFileSync(join(root, file), "utf8")]),
+  );
   const listed = JSON.parse(
     readFileSync(join(root, "maintenance/updates/renovate-pins.json"), "utf8"),
   );
-  expect([...matched].sort()).toEqual(listed.map((p) => `${p.depName} in ${p.file}`).sort());
+  expect(matchedPins(customManagers, files)).toEqual(
+    listed.map((p) => `${p.depName} in ${p.file}`).sort(),
+  );
 });

@@ -1,4 +1,4 @@
-# Releases @den-ai/devsite from main. semantic-release computes the version from the commits since the last release tag (fix, perf, docs -> patch, feat -> minor, a `!` after any type or a BREAKING CHANGE footer -> major), pushes the tag, writes GitHub release notes, and publishes to npm — or exits without releasing when nothing releasable landed. devsite.app is built, signed, and notarized at that version before npm publishes, and uploaded after.
+# Releases @den-ai/devsite from main. semantic-release computes the version from the commits since the last release tag (fix, perf -> patch, feat -> minor, a `!` after any type or a BREAKING CHANGE footer -> major), pushes the tag, writes GitHub release notes, and publishes to npm — or exits without releasing when nothing releasable landed. devsite.app is built, signed, and notarized at that version before npm publishes, and uploaded after.
 # packages/devsite/package.json stays at 0.0.0 on purpose: the real version lives in git tags and on npm, so no release commits ever land on main.
 # Auth is trusted publishing (OIDC): npmjs.com trusts this exact workflow file in this repo, so no token or secret exists anywhere. Provenance is automatic.
 # The publish job waits for the gate `checks`, which runs no check again: it reads every check that ran on the release PR's head, the slow ones after the merge into dev included, and passes only when all of them passed (scripts/wait-for-release-checks.sh).
@@ -63,6 +63,7 @@ jobs:
     needs: [version, app]
     if: needs.version.outputs.version != ''
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     outputs:
       tag: ${{ steps.release.outputs.tag }}
     steps:

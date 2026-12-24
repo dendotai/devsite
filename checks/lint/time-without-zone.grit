@@ -1,0 +1,16 @@
+language js
+
+or {
+  `$receiver.toLocaleString($args)`,
+  `$receiver?.toLocaleString($args)`,
+  `$receiver.toLocaleTimeString($args)`,
+  `$receiver?.toLocaleTimeString($args)`,
+  `$receiver.toLocaleDateString($args)`,
+  `$receiver?.toLocaleDateString($args)`,
+  `Intl.DateTimeFormat`,
+  `globalThis.Intl.DateTimeFormat`,
+  `{ DateTimeFormat: $_ } = Intl`,
+  `{ DateTimeFormat } = Intl`
+} as $call where {
+  register_diagnostic(span=$call, message="This writes a time with no zone, or in the server's UTC (or a number in the runtime's locale). Write the moment as text with its offset (`2026-11-24 14:45:38+04:00`) and the number with no locale, or add `// biome-ignore lint/plugin/time-without-zone: <reason>`.")
+}

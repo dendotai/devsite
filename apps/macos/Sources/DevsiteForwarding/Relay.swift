@@ -290,6 +290,7 @@ final class Relay: Sendable {
     ) -> NWProtocolTLS.Options {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, name)
+        // A queue of its own: calls that wait for `ps` or `tailscale` can hold every thread of the global queue past the connect limit.
         sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trustRef, complete in
             let trust = sec_trust_copy_ref(trustRef).takeRetainedValue()
             SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, name as CFString))
@@ -301,7 +302,7 @@ final class Relay: Sendable {
                 verdict.withLockedValue { $0 = failure(ofTrust: error) }
             }
             complete(trusted)
-        }, DispatchQueue.global())
+        }, DispatchQueue(label: "devsite.relay.certificate-check"))
         return tls
     }
 

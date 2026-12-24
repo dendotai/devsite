@@ -8,3 +8,13 @@ packages/devsite/LICENSE
 .swiftpm/
 .tools/
 .scratch/
+# The console logs and page snapshots of the Playwright MCP.
+.playwright-mcp/
+.env
+.env.local
+.env.*.local
+*.log
+*.tsbuildinfo
+.DS_Store
+# Claude Code's worktree checkouts, one per agent session.
+.claude/worktrees/

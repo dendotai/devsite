@@ -17,10 +17,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # setup-bun installs the latest Bun when `packageManager` names no version, so CI would run a Bun no one chose.
+      # The setup action's setup-bun installs the latest Bun when `packageManager` names no version, so CI would run a Bun no one chose.
       - name: packageManager pins Bun
         run: jq -e '.packageManager | test("^bun@[0-9]+\\.[0-9]+\\.[0-9]+$")' package.json
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: ./.github/actions/setup
       - run: bun install --frozen-lockfile
       # Biome runs over the whole repo first; the project name keeps the Swift checks, which need macOS, out of this Linux job.
       - run: bun run lint devsite

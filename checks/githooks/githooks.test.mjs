@@ -1,34 +1,34 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const ROOT = join(import.meta.dir, "..");
+const ROOT = join(import.meta.dirname, "../..");
 const HOOKS_DIR = join(ROOT, ".githooks");
-const SCRIPTS: Record<string, string> = JSON.parse(
-  readFileSync(join(ROOT, "package.json"), "utf8"),
-).scripts;
+const SCRIPTS = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
 
 // Without `set -e`, a failing line before the last one lets the commit through. Each hook file says why it has the `unset`.
 const HEADER = ["#!/bin/sh", "set -e", "unset GIT_DIR GIT_INDEX_FILE GIT_PREFIX"];
 
 describe("git hooks", () => {
-  describe("`prepare`", () => {
-    const prepare = (cwd: string, ci: boolean) => {
+  describe("`install.mjs`", () => {
+    const install = (cwd, ci) => {
       const { CI: _, ...env } = process.env;
-      return spawnSync("sh", ["-c", SCRIPTS.prepare ?? ""], {
+      return spawnSync(process.execPath, [join(import.meta.dirname, "install.mjs")], {
         cwd,
-        env: ci ? { ...env, CI: "true" } : env,
+        env: ci === undefined ? env : { ...env, CI: ci },
       });
     };
-    const hooksPath = (cwd: string) =>
-      spawnSync("git", ["config", "core.hooksPath"], { cwd, encoding: "utf8" }).stdout.trim();
-    const tempDirs: string[] = [];
+    const hooksPath = (cwd) =>
+      spawnSync("git", ["config", "--local", "core.hooksPath"], {
+        cwd,
+        encoding: "utf8",
+      }).stdout.trim();
+    const tempDirs = [];
     const tempDir = () => {
-      const dir = mkdtempSync(join(tmpdir(), "githooks-"));
-      tempDirs.push(dir);
-      return dir;
+      tempDirs.push(mkdtempSync(join(tmpdir(), "githooks-")));
+      return tempDirs.at(-1);
     };
     afterAll(() => {
       for (const dir of tempDirs) rmSync(dir, { recursive: true });
@@ -39,20 +39,38 @@ describe("git hooks", () => {
       return dir;
     };
 
+    test("is what the root `prepare` script runs", () => {
+      expect(SCRIPTS.prepare).toBe("bun checks/githooks/install.mjs");
+    });
+
     test("points git at .githooks", () => {
       const repo = tempRepo();
-      expect(prepare(repo, false).status).toBe(0);
+      expect(install(repo).status).toBe(0);
+      expect(hooksPath(repo)).toBe(".githooks");
+    });
+
+    test("points git at .githooks with `CI=false`", () => {
+      const repo = tempRepo();
+      expect(install(repo, "false").status).toBe(0);
       expect(hooksPath(repo)).toBe(".githooks");
     });
 
     test("leaves the hooks off in CI, where a release push would run pre-push", () => {
       const repo = tempRepo();
-      expect(prepare(repo, true).status).toBe(0);
+      expect(install(repo, "true").status).toBe(0);
       expect(hooksPath(repo)).toBe("");
     });
 
     test("passes in a folder with no git repo, so `bun install` passes there", () => {
-      expect(prepare(tempDir(), false).status).toBe(0);
+      expect(install(tempDir()).status).toBe(0);
+    });
+
+    test("leaves the hooks of an outer repo alone, when the project is a copy inside it", () => {
+      const outer = tempRepo();
+      const copy = join(outer, "copy");
+      mkdirSync(copy);
+      expect(install(copy).status).toBe(0);
+      expect(hooksPath(outer)).toBe("");
     });
   });
 
@@ -77,8 +95,8 @@ describe("git hooks", () => {
       });
 
       test("runs the root script named after it", () => {
-        expect(lines.some((line) => line.startsWith(`bun run check:${hook}`))).toBe(true);
-        expect(SCRIPTS[`check:${hook}`]).toBeString();
+        expect(lines.some((line) => line.startsWith(`bun run githook:${hook}`))).toBe(true);
+        expect(SCRIPTS[`githook:${hook}`]).toBeString();
       });
     });
   }

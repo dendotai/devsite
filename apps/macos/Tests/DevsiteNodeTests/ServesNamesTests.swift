@@ -37,19 +37,16 @@ private func serves(ip: String, dns address: [UInt8]?, caddy: Bool) async throws
     let dns = try await DatagramBootstrap(group: loops)
         .channelInitializer { $0.pipeline.addHandler(DnsAnswers(address)) }
         .bind(host: "127.0.0.1", port: 0).get()
-    let web = try await ServerBootstrap(group: loops).bind(host: "127.0.0.1", port: 0).get()
+    let web = caddy ? try await ServerBootstrap(group: loops).bind(host: "127.0.0.1", port: 0).get() : nil
+    // Never a port that a listener here just closed: macOS can give that one to another test before the check connects.
+    let caddyPort = try web.map { try #require($0.localAddress?.port) } ?? ClosedPort().port
     let env = try [
         "DEVSITE_DNSMASQ_AT": "127.0.0.1:\(#require(dns.localAddress?.port))",
-        "DEVSITE_CADDY_AT": "127.0.0.1:\(#require(web.localAddress?.port))",
+        "DEVSITE_CADDY_AT": "127.0.0.1:\(caddyPort)",
     ]
-    if !caddy {
-        try await web.close()
-    }
     let found = await servesInternalNames(ip, on: loops.next(), env: env)
     try await dns.close()
-    if caddy {
-        try await web.close()
-    }
+    try await web?.close()
     return found
 }
 
