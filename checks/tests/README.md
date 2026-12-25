@@ -20,6 +20,16 @@ The check names the file, the count and the lines. In this order:
 - Delete the line only when nothing can reach it. A comment that skips code (`v8 ignore`) fails the check.
 - Write an exception, for two reasons only: the code just connects parts, or it needs a real outside service.
 
+## A warning in a test
+
+A test fails when it prints a `console.warn` or a `console.error` that nothing expects, because a warning in a green run is read by no one: Vitest hides it when an agent runs the tests. [`vitest.setup.ts`](vitest.setup.ts) does it in `packages/devsite` and in the root folders. In this order:
+
+- Fix the cause: the code, or a test that hands it data devsite never gets.
+- When the test is about the warning, replace the call and check it: `const logged = vi.spyOn(console, "error").mockImplementation(() => {})`, then `expect(logged)`.
+- When a library logs what a test does on purpose, add the line to `expectedWarnings` in the `vitest.config.ts` that runs the test, with its reason. `text` is a part of the line, long enough to match no other warning. A listed line passes in every test of that config, so a line of devsite's own code is never listed.
+
+It does not see what Node prints itself (`ExperimentalWarning`), or the output of a program that a test starts.
+
 ## Exceptions
 
 `exceptions` in a `vitest.config.ts` is the one list:

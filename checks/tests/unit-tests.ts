@@ -11,6 +11,13 @@ export type Exception = {
   branches?: number;
 };
 
+export type ExpectedWarning = {
+  /** A part of the line, long enough to match no other warning. */
+  text: string;
+  /** Why the tests print it, and why it is no fault. */
+  reason: string;
+};
+
 type Options = {
   /** Globs of the source files that count. */
   source?: string[];
@@ -18,6 +25,8 @@ type Options = {
   leftOut?: string[];
   /** One line per file, named by its path in the workspace. The list only gets shorter: a longer one waits for an explicit yes on the PR. */
   exceptions?: Record<string, Exception>;
+  /** The warnings that tests print and that are no fault. Every other `console.warn` or `console.error` fails its test. */
+  expectedWarnings?: ExpectedWarning[];
 };
 
 const NEVER_SOURCE = [
@@ -37,14 +46,17 @@ const NEVER_SOURCE = [
   "**/vitest.setup.*",
 ];
 
-/** The part of a Vitest config that every workspace shares: 100% of the code, and one temporary directory per run (README.md). */
+/** The part of a Vitest config that every workspace shares: 100% of the code, no unexpected warning, and one temporary directory per run (README.md). */
 export function unitTests({
   source = ["**/*.{js,jsx,mjs,ts,tsx}"],
   leftOut = [],
   exceptions = {},
+  expectedWarnings = [],
 }: Options = {}) {
   const exclude = [...NEVER_SOURCE, ...leftOut];
   return {
+    setupFiles: [join(import.meta.dirname, "vitest.setup.ts")],
+    provide: { expectedWarnings: expectedWarnings.map(({ text }) => text) },
     globalSetup: [join(import.meta.dirname, "one-temporary-directory.ts")],
     // By default the workspaces share one cache, and a run that empties it after an install fails the runs beside it.
     fsModuleCachePath: "node_modules/.vitest-cache",

@@ -7,7 +7,7 @@ const FOLDERS = ["checks", "maintenance", "scripts", "setup"];
 export default defineConfig({
   test: {
     ...unitTests({
-      source: FOLDERS.map((folder) => `${folder}/**/*.{mjs,ts}`),
+      source: [".claude/hooks/*.mjs", ...FOLDERS.map((folder) => `${folder}/**/*.{mjs,ts}`)],
       exceptions: {
         // Only bun has the S3 client, so the test starts the script with bun, and that run is not counted.
         "scripts/upload-app-release.ts": {
