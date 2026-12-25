@@ -116,6 +116,43 @@ test("hello", () => { expect(run("Ada")).toBe("hello\\n"); expect(run()).toBe("n
   });
 });
 
+describe("a warning", () => {
+  const warns = (line) => `import { expect, test } from "vitest";
+import { sign } from "./sign.mjs";
+test("sign", () => { expect([-1, 0, 1].map(sign)).toEqual(["minus", "zero", "plus"]); ${line} });
+`;
+
+  test.each([
+    ["a text", 'console.warn("low disk", 7);', "console.warn: low disk [object Number]"],
+    ["an error", 'console.error(new Error("no answer"));', "console.error: no answer"],
+    ["nothing", "console.error(null);", "console.error: [object Null]"],
+  ])("that prints %s and that nothing expects fails its test", (_, line, printed) => {
+    write("src/sign.test.mjs", warns(line));
+    const { status, output } = run();
+    expect(status).toBe(1);
+    expect(output).toContain(printed);
+    expect(output).toContain("1 failed");
+  });
+
+  test("that a file prints while it loads fails the file", () => {
+    write("src/sign.test.mjs", `console.warn("too early");\n${warns("")}`);
+    const { status, output } = run();
+    expect(status).toBe(1);
+    expect(output).toContain("console.warn: too early");
+  });
+
+  test("passes when the workspace expects it, or when the test replaces the call", () => {
+    write("src/sign.test.mjs", warns('console.warn("disk 7 \\x1b[33mis\\x1b[0m low");'));
+    const expectedWarnings = [{ text: "is low", reason: "a sample" }];
+    expect(run({ expectedWarnings }).status).toBe(0);
+    write(
+      "src/sign.test.mjs",
+      `import { vi } from "vitest";\n${warns('vi.spyOn(console, "warn").mockImplementation(() => {}); console.warn("low disk");')}`,
+    );
+    expect(run().status).toBe(0);
+  });
+});
+
 describe("an exception", () => {
   const exceptions = (numbers) => ({
     exceptions: {

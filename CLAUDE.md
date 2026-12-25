@@ -46,7 +46,7 @@ Every commit message and the title of each PR into `dev` takes a conventional pr
 
 In a fresh clone, run `bun install` before the first commit, because the `prepare` script turns the hooks on at install, and a commit before it is checked only in CI.
 
-Never pass `--no-verify`: fix what the hook reports. A hook runs only a check that takes seconds; the build stays in CI, and the e2e tests run before Claude opens a PR and in CI. A new fast check goes into the `githook:*` script of the hook it fits in `package.json`. How the hook files are built and turned on is in `checks/githooks/README.md`. Which check runs at which moment is the table in `checks/README.md`.
+Never pass `--no-verify`: fix what the hook reports. A hook runs only a check that takes seconds; the build and the e2e tests stay in CI. A new fast check goes into the `githook:*` script of the hook it fits in `package.json`. How the hook files are built and turned on, and the Claude Code hook that checks a PR title, are in `checks/githooks/README.md`. Which check runs at which moment is the table in `checks/README.md`.
 
 ## Gaps
 
@@ -57,6 +57,8 @@ A gap a change would leave is a question to the maintainer: fix it now, open an 
 Unit tests run 100% of the JavaScript and TypeScript: every line, function and branch (ADR 0010). `bun run test` fails on a line no test runs, and `checks/tests/README.md` says what to do then. A test states a behaviour someone relies on, because a test that only runs the code hides that nothing checks it.
 
 A test run uses parallelism: first where it costs nothing (a flag, a config option), then through costlier changes, such as tests that own their state, so any runner can split them.
+
+Before a PR into `dev`, run the e2e tests that fit the change, by file, because CI runs them only after the merge and no hook runs them: `apps/macos/scripts/e2e` builds the Swift devsite node they start, then `bun run e2e tests/vite.test.ts` or `bun run e2e tests/node-api.test.ts` in `packages/devsite`. `bun run e2e` at the root does both for every e2e test. A change that no e2e test reaches (docs, a unit test) runs none.
 
 ## Version pins
 
