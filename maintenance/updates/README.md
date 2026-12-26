@@ -6,7 +6,7 @@ Every version pin in the repo gets an update job or a reason why it has none. A 
 
 Renovate opens the update PRs. [`.github/workflows/renovate.yml`](../../.github/workflows/renovate.yml) runs it every Monday at 03:17 UTC, and **Run workflow** on the workflow's page in the Actions tab starts a run at any time. A tick of the checkbox "If you want to rebase/retry this PR, check this box" in an update PR's description starts a run too; every other edit of the description starts a run that the job's `if` skips. It runs as a GitHub App, because a PR opened with `GITHUB_TOKEN` starts no workflow, so its checks would never run. A failed run is read at Renovate's debug level with **Re-run jobs** → **Enable debug logging** on the run's page, because the log at the default level does not name a failed lock file update or post-upgrade command.
 
-The workflow starts Renovate through `run-renovate.mjs`, because Renovate itself ends green when it could not update a PR. The script reads Renovate's report (`reportType: file`) and ends red when a branch in it has the result `error`. Renovate's warnings do not turn a run red, because most good runs have some.
+The workflow starts Renovate through `run-renovate.mjs`, because Renovate itself ends green when it could not update a PR. The script reads Renovate's report (`reportType: file`) and ends red when a branch in it has the result `error`, or when Renovate stopped before any PR, such as on an invalid `renovate.json` (`exitCodeForErrors`). Renovate's warnings do not turn a run red, because most good runs have some.
 
 Each update PR runs the checks of a PR into `dev` ([`checks/README.md`](../../checks/README.md)) on the new version, and the slow checks run after its merge. Nothing merges unattended.
 
