@@ -139,10 +139,21 @@ final class Relay: Sendable {
         env.devsite.peerCaddyPort ?? 443
     }
 
+    /// Asks twice: a machine that stalls past the limit misses Caddy's answer, though Caddy is well (#341).
     private func readRoot() async -> Data? {
         if let kept = root.withLockedValue({ $0 }) {
             return kept
         }
+        var bytes = await askRoot()
+        if bytes == nil {
+            bytes = await askRoot()
+        }
+        guard let bytes else { return nil }
+        root.withLockedValue { $0 = bytes }
+        return bytes
+    }
+
+    private func askRoot() async -> Data? {
         let admin = caddyAdminUrl(env)
         guard let url = URL(string: "\(admin)\(caRootApiPath)") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: adminSeconds)
@@ -150,10 +161,9 @@ final class Relay: Sendable {
         request.setValue(admin, forHTTPHeaderField: "origin")
         guard let (data, response) = try? await adminSession.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              let pem = caRootPem(inAnswer: data), let bytes = firstCertificateDer(pem)
+              let pem = caRootPem(inAnswer: data)
         else { return nil }
-        root.withLockedValue { $0 = bytes }
-        return bytes
+        return firstCertificateDer(pem)
     }
 
     /// A stream for one request on the HTTP/2 connection to that machine's Caddy for the name the browser asked, carrying HTTP/1 parts as the exchange writes and reads them. The failure, when it comes, names why.
