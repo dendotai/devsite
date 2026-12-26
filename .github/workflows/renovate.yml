@@ -5,17 +5,21 @@ on:
     - cron: "17 3 * * 1" # Mondays, 03:17 UTC
   workflow_dispatch:
   # A tick of the checkbox in a Renovate PR's description edits the PR. `pull_request_target`, not `pull_request`: GitHub starts no `pull_request` workflow for a PR in conflict, and that is the PR whose checkbox gets ticked. The job checks out the PR's base branch, never the PR's code.
-  pull_request_target:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] the job runs only for a branch of this repo, and never runs the PR's code
     types: [edited]
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   renovate:
     # Renovate edits a PR's description itself, with the checkbox empty, so most `edited` events are not a tick. The head repo test keeps a PR from a fork, which anyone can name `renovate/…`, from starting a run with the repo's secrets.
     if: github.event_name != 'pull_request_target' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'renovate/') && contains(github.event.pull_request.body, '- [x] <!-- rebase-check -->'))
-    # On the job, not the workflow: a run this `if` skips must not replace a waiting run that a tick started.
+    # On the job, not the workflow: a run this `if` skips must not cancel a run that a tick started. A new run cancels a running one, because each run reads the whole repo and every update PR again.
     concurrency:
       group: renovate
-      cancel-in-progress: false
+      cancel-in-progress: true
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     # Renovate writes with the app token below, not with GITHUB_TOKEN: a PR opened with GITHUB_TOKEN starts no workflow, so its checks would never run.
@@ -28,6 +32,15 @@ jobs:
         with:
           client-id: ${{ vars.RENOVATE_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_PRIVATE_KEY }}
+          # What Renovate needs (https://docs.renovatebot.com/modules/platform/github/#running-as-a-github-app); the app holds more, for other jobs.
+          permission-administration: read
+          permission-checks: write
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+          permission-statuses: write
+          permission-vulnerability-alerts: read
+          permission-workflows: write
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

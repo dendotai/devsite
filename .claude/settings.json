@@ -6,9 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.github/actions/choose-jobs/block-pr-while-dev-jobs-fail.sh",
-            "timeout": 60,
-            "onFailure": "block"
+            "command": "bun \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/block-pr-while-dev-jobs-fail.mjs",
+            "timeout": 60
           },
           {
             "type": "command",

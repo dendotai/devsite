@@ -1,10 +1,13 @@
 name: Choose jobs
-description: "Decides which jobs of a workflow run, from checks/ci/after-merge-jobs.json (choose-jobs.sh has the rules). The job that uses it checks out the repo first and has `actions: read` and `pull-requests: read`."
+description: "Decides which jobs of a workflow run, from checks/ci/after-merge-jobs.json (choose-jobs.sh has the rules). The job that uses it checks out the repo first, because the list is read from the checkout, and has `actions: read` and `pull-requests: read`."
 
 inputs:
   workflow:
-    description: The file name of the calling workflow, as the list names it (`ci.yml`). In a workflow another workflow calls, `github.workflow_ref` names the caller, so the name is passed.
+    description: The file name of the calling workflow, as the list names it (`e2e.yml`). In a workflow another workflow calls, `github.workflow_ref` names the caller, so the name is passed.
     required: true
+  working-directory:
+    description: The project's directory, relative to the repo root, which holds `checks/ci/after-merge-jobs.json`.
+    default: "."
 
 outputs:
   pr-jobs:
@@ -13,6 +16,9 @@ outputs:
   after-merge-jobs:
     description: The listed jobs that run, as a JSON array.
     value: ${{ steps.choose.outputs.after-merge-jobs }}
+  tests:
+    description: "The tests that a job with `promotionRun` runs: `every-merge`, `promotion` or `all`."
+    value: ${{ steps.choose.outputs.tests }}
 
 runs:
   using: composite
@@ -22,6 +28,7 @@ runs:
       run: '"$GITHUB_ACTION_PATH/choose-jobs.sh" "$WORKFLOW"'
       env:
         WORKFLOW: ${{ inputs.workflow }}
+        PROJECT_DIR: ${{ inputs.working-directory }}
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
         EVENT: ${{ github.event_name }}
