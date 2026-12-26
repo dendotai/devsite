@@ -4,6 +4,7 @@
 import DevsiteNodeApi
 @testable import DevsitePeers
 import Foundation
+import NIOConcurrencyHelpers
 import NIOHTTP1
 import Testing
 
@@ -171,6 +172,41 @@ struct ANameLiveOnTheOtherMachine {
             defer { socket.close() }
             try await socket.send("ping")
             #expect(await socket.read(until: "ping").hasSuffix("\r\n\r\nping"))
+        }
+    }
+
+    /// A machine that stalls for 2 s, as a busy one can, misses its own Caddy's answer.
+    @Test(arguments: [false, true])
+    func `a request and a WebSocket get through when Caddy's admin API misses the first question for the CA root`(
+        webSocket: Bool,
+    ) async throws {
+        let root = try TestCa.shared.get()
+        let answer = try JSONEncoder().encode(["root_certificate": root.root])
+        let body = try #require(String(bytes: answer, encoding: .utf8))
+        let questions = NIOLockedValueBox(0)
+        let admin = try DevServer { _ in
+            let nth = questions.withLockedValue { $0 += 1; return $0 }
+            return nth == 1 ? .hold : .text(body)
+        }
+        defer { admin.stop() }
+        let caddy = try await CaddyStandIn(signedBy: root)
+        defer { caddy.stop() }
+        let vite = try DevServer(named: "web")
+        defer { vite.stop() }
+        let setUp = RelaySetUp(
+            caddyPort: caddy.port, env: ["DEVSITE_CADDY_ADMIN": "http://127.0.0.1:\(admin.port)"],
+        )
+        try await relayMachines(setUp) { _, here, there in
+            caddy.serve(nodeAt: there.port)
+            try await there.start("web", on: vite)
+            if webSocket {
+                let socket = try await openWebSocket(nodePort: here.port, host: "web.internal")
+                defer { socket.close() }
+                try await socket.send("ping")
+                #expect(await socket.read(until: "ping").hasSuffix("\r\n\r\nping"))
+            } else {
+                #expect(try await here.visit("web.internal", "/a").body == "web /a host=web.internal")
+            }
         }
     }
 
