@@ -36,6 +36,7 @@ A warning fails lint too (`--error-on-warnings`), because a warning that passes 
 - A comment line continues the point above it, unless that line ends a sentence (`.`, `!`, `?`, `:`, `;`, a bracket), a heading between dashes (`// --- setup ---`) or a link, because this repo writes the points of one comment on consecutive lines. So a heading with no full stop is joined to the text under it: end it with a full stop, or put an empty comment line after it.
 - An empty comment line, a list item (`-`, `* `, `1.`) and a JSDoc tag (`@`) start a new point.
 - A directive (`biome-ignore`, `@ts-expect-error`), a line indented past the comment's text, a fenced block, the code of an `@example`, commented-out code and a divider line (`// ----`) stay as written.
+- The check misses a wrapped line that looks like code: one that starts with a bracket or with a word such as `import`.
 - A file with a syntax error is skipped, and Biome reports the error.
 
 `wrapped-comments.test.mjs` holds each of these cases and runs the script in a scratch git repo.
