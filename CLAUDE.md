@@ -6,7 +6,7 @@ Feature branches merge into `dev` via PR. `main` follows `dev`; keep them close.
 
 ## Layout
 
-A bun workspace in Stack's layout. `packages/devsite` is the npm package `@den-ai/devsite` (`src/`, `tests/`, `assets/`, and the `package.json` with the publish fields). `apps/macos` holds devsite.app's sources and has no `package.json`: the app's scripts, and the SwiftPM package of the Swift devsite node (ADR 0006); `build:app` builds the app into `dist/devsite.app`. The root `typecheck`, `test`, `lint`, and `format` run that task in every project under `apps/` and `packages/` through `scripts/run-in-every-app.mjs`: a project with a `package.json` runs its script, and `apps/macos` runs its executable `scripts/<task>` (SwiftLint, SwiftFormat, Swift Testing; `maintenance/code-style/README.md`). A project name after the task runs one project (`bun run lint devsite`), as the Linux job `lint` in `lint.yml` does, because the Swift tools need macOS. Around that, `typecheck` checks the root `tests/` TypeScript (`tsconfig.json`, on the shared `tsconfig.base.json`), `test` runs `test:root` (the tests in the root `checks/`, `maintenance/`, `scripts/`, `setup/` and `tests/`) first, and `lint` and `format` run Biome over the whole repo first. `build` runs each workspace's script with `bun --filter '*'`. The root `e2e` runs the npm package's tests that start a devsite node, which `test` leaves out (`checks/README.md`); they start the Swift devsite node that `apps/macos/scripts/e2e` builds, and `DEVSITE_TEST_NODE` names another devsite node binary.
+A bun workspace in Stack's layout. `packages/devsite` is the npm package `@den-ai/devsite` (`src/`, `tests/`, `assets/`, and the `package.json` with the publish fields). `apps/macos` holds devsite.app's sources and has no `package.json`: the app's scripts, and the SwiftPM package of the Swift devsite node (ADR 0006); `build:app` builds the app into `dist/devsite.app`. The root `typecheck`, `test`, `lint`, and `format` run that task in every project under `apps/` and `packages/` through `scripts/run-in-every-app.mjs`: a project with a `package.json` runs its script, and `apps/macos` runs its executable `scripts/<task>` (SwiftLint, SwiftFormat, Swift Testing; `maintenance/code-style/README.md`). A project name after the task runs one project (`bun run lint devsite`), as the Linux job `lint` in `lint.yml` does, because the Swift tools need macOS. Around that, `typecheck` checks the root `tests/` TypeScript (`tsconfig.json`, on the shared `tsconfig.base.json`), `test` runs `test:root` (the tests in the root `checks/`, `maintenance/`, `scripts/`, `setup/` and `tests/`) first, and `lint` and `format` run Biome and the check for wrapped comments (`checks/lint/README.md`) over the whole repo first. `build` runs each workspace's script with `bun --filter '*'`. The root `e2e` runs the npm package's tests that start a devsite node, which `test` leaves out (`checks/README.md`); they start the Swift devsite node that `apps/macos/scripts/e2e` builds, and `DEVSITE_TEST_NODE` names another devsite node binary.
 
 The folders `checks/` (git hooks, lint, CI, unit tests), `maintenance/` (updates, tools, Swift code style) and `setup/` (GitHub repo settings) each hold their scripts, tests, data and README together. A new one adds itself to `FOLDERS` in the root `vitest.config.ts`, or its tests never run. A file often fits more than one place. One that exists stays where it is, because a move breaks each path that names it, and a move is proposed to the maintainer with what it gains.
 
@@ -33,6 +33,21 @@ devsite.app's Swift code is one SwiftPM target per module, in `apps/macos/Source
 - `DevsiteNode` and `DevsiteSetup` share no code of their own: what both need goes into a module both may import.
 - A Swift subject of several files is its own target, and what other targets use of it is `package`, never `public`.
 - The tests in `apps/macos/Tests/ModuleMapTests` fail `bun run test` when `Package.swift` or an `import` line differs from this table.
+
+The TypeScript and JavaScript code follows these rules, so building and reviewing it judge the grouping the same way ([ADR 0011](docs/adr/0011-code-layout-and-file-names.md)):
+
+- A module that fits in one file stays a file; what it does not export is its inside.
+- A module that spans several files is a directory whose `index.ts` is its interface. Outside the directory, a file imports only the directory, never a file inside it.
+- A directory with no `index.ts` only groups files, and its files are imported one by one, as in `packages/devsite/src/commands/`.
+- An import cycle is fixed at its misplaced edge, in this order: a function that sits in the wrong module moves to the module whose job it does; otherwise the caller that imports both passes it into the lower-level module; otherwise the module splits along its two concerns.
+- A test outside a module imports only its `index.ts`; a test of an inner part lives in the module's directory. A test that a test at the interface already covers is deleted.
+- An export added to an `index.ts` only so a test can reach it is a fault: the test moves into the directory.
+
+Lint fails on an import cycle, and on an import past the `index.ts` of a directory that `biome.json` names. A new directory with an `index.ts` gets its name there in the same change (`checks/lint/README.md`, "Imports").
+
+## File names
+
+A TypeScript, JavaScript, HTML or SVG file is kebab-case, `run-in-every-app.mjs`, and lint fails on another form (ADR 0011). Lint does not see the name of a directory. A rename that changes only capitals is a `git mv`, because a Mac does not see it as a change.
 
 ## Releases
 
@@ -80,7 +95,7 @@ A moment written as text (a log line, CLI output, a file) carries its zone or is
 
 ## Line breaks
 
-In a file in this repo, write each paragraph, list item, and comment point on one line, whoever writes it, Claude included; the editor soft-wraps, and no tool in this repo rewraps text. Line breaks go between paragraphs, list items, table rows, code blocks, separate comment points, and directive lines (`biome-ignore`, `@ts-expect-error`, JSDoc `@` tags).
+In a file in this repo, write each paragraph, list item, and comment point on one line, whoever writes it, Claude included; the editor soft-wraps, and no tool in this repo wraps text. Line breaks go between paragraphs, list items, table rows, code blocks, separate comment points, and directive lines (`biome-ignore`, `@ts-expect-error`, JSDoc `@` tags). For comments in TypeScript and JavaScript, lint fails on a wrapped point and `bun run format` joins it (`checks/lint/README.md`, "Wrapped comments").
 
 ## Agent skills
 
