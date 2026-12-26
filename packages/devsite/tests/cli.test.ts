@@ -59,6 +59,7 @@ test("unknown flag prints usage and exits 1 — a typo'd --dry-run must not appl
 });
 
 // --- running as root: refuse, because devsite.app and every file the setup writes would be root-owned ---
+//
 // DEVSITE_UID pretends the uid so these run without actually being root.
 
 test("init as root refuses", async () => {
