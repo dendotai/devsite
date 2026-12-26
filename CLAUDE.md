@@ -34,6 +34,21 @@ devsite.app's Swift code is one SwiftPM target per module, in `apps/macos/Source
 - A Swift subject of several files is its own target, and what other targets use of it is `package`, never `public`.
 - The tests in `apps/macos/Tests/ModuleMapTests` fail `bun run test` when `Package.swift` or an `import` line differs from this table.
 
+The TypeScript and JavaScript code follows these rules, so building and reviewing it judge the grouping the same way ([ADR 0011](docs/adr/0011-code-layout-and-file-names.md)):
+
+- A module that fits in one file stays a file; what it does not export is its inside.
+- A module that spans several files is a directory whose `index.ts` is its interface. Outside the directory, a file imports only the directory, never a file inside it.
+- A directory with no `index.ts` only groups files, and its files are imported one by one, as in `packages/devsite/src/commands/`.
+- An import cycle is fixed at its misplaced edge, in this order: a function that sits in the wrong module moves to the module whose job it does; otherwise the caller that imports both passes it into the lower-level module; otherwise the module splits along its two concerns.
+- A test outside a module imports only its `index.ts`; a test of an inner part lives in the module's directory. A test that a test at the interface already covers is deleted.
+- An export added to an `index.ts` only so a test can reach it is a fault: the test moves into the directory.
+
+Lint fails on an import cycle, and on an import past the `index.ts` of a directory that `biome.json` names. A new directory with an `index.ts` gets its name there in the same change (`checks/lint/README.md`, "Imports").
+
+## File names
+
+A TypeScript, JavaScript, HTML or SVG file is kebab-case, `run-in-every-app.mjs`, and lint fails on another form (ADR 0011). Lint does not see the name of a directory. A rename that changes only capitals is a `git mv`, because a Mac does not see it as a change.
+
 ## Releases
 
 The full process lives in `RELEASING.md`. Agent essentials: commit prefixes decide the published version (`fix:` and `perf:` → patch, `feat:` → minor, `BREAKING CHANGE:` footer or `!` → major; other prefixes, `docs:` included, release nothing). A release PR (`dev` → `main`) is titled `Release TBD` with a `## What's Changed` commit list; the publish run retitles it to the released version. Before a release PR is marked ready, the docs are read against it (`RELEASING.md` lists them). Merge release PRs with a merge commit, never squash. `packages/devsite/package.json` stays at `0.0.0` — never bump it by hand and never push a `v*` tag by hand.

@@ -61,7 +61,7 @@
     "test": "bun run test:root && bun scripts/run-in-every-app.mjs test",
     "test:root": "vitest run --coverage",
     "e2e": "bun scripts/run-in-every-app.mjs e2e",
-    "lint": "biome check . && bun scripts/run-in-every-app.mjs lint",
+    "lint": "biome check --error-on-warnings . && bun scripts/run-in-every-app.mjs lint",
     "format": "biome format --write . && bun scripts/run-in-every-app.mjs format",
     "scenarios": "bun --filter @den-ai/devsite scenarios",
     "prepare": "bun checks/githooks/install.mjs",
