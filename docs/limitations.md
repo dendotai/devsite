@@ -1,6 +1,6 @@
 # Limitations
 
-What this project does not do, each entry with the reason why it is accepted. A gap found during work is fixed, opened as an issue, or accepted by the user; only an accepted one goes here. A change that removes a limitation deletes its entry.
+What this project does not do, each entry with the reason why it is accepted. A gap found during work is fixed, opened as an issue, or accepted by the user; only an accepted one goes here. An entry is accepted only for the use its reason names: work that needs more decides it again, from the current docs of the tool it names, and never takes it as a limit of that tool. A change that removes a limitation deletes its entry.
 
 - **The CA root key.** A program that runs as the user can read the key of Caddy's CA root, which the phone trusts, and issue a certificate for any name the phone then accepts as real. Accepted because Caddy keeps the key as a file in its storage, which it reads with no one present.
 - **A secret that a devsite.app built on a machine stored.** Such an app is signed with an Apple Development certificate, and the Keychain item it stores trusts that certificate, so a released devsite.app, signed with the Developer ID certificate, cannot read it; `doctor` shows the secret red, and `bunx devsite init` asks for it again. Accepted because only a machine where a dev build ran `init` has it.
