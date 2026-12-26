@@ -101,6 +101,24 @@ describe("check-renovate", () => {
     });
   });
 
+  test("fails when Renovate lost one of two listed pins with one name in one file", () => {
+    const result = check({ list: [...pins, pins[1]] });
+    expect(result.status).toBe(1);
+    expect(result.output).toContain(
+      "did not find semantic-release in .github/workflows/deploy.yml",
+    );
+  });
+
+  test("passes, and writes the pin for the PR, when Renovate found a second pin with a listed name in the same file", () => {
+    const deps = [{ depName: "semantic-release" }, { depName: "semantic-release" }];
+    const regex = [found.regex[0], { ...found.regex[1], deps }];
+    expect(check({ packageFiles: { ...found, regex } })).toEqual({
+      status: 0,
+      output: "",
+      unlisted: [pins[1]],
+    });
+  });
+
   test("fails, naming the file, when Renovate skipped a package.json or a workflow", () => {
     const result = check({
       packageFiles: { ...found, bun: found.bun.slice(0, 1), "github-actions": [] },
@@ -176,7 +194,7 @@ describe("check-renovate", () => {
 
 // Each pin the regex rules find in `files` (path to content), as `<dependency> in <file>`. A rule names its dependency with `depNameTemplate`, or per match with a `depName` group, as one lock file holds several.
 function matchedPins(customManagers, files) {
-  const matched = new Set();
+  const matched = [];
   for (const rule of customManagers.filter((m) => m.customType === "regex")) {
     const patterns = rule.managerFilePatterns.map((p) => new RegExp(p.slice(1, -1)));
     for (const file of Object.keys(files).filter((f) => patterns.some((p) => p.test(f)))) {
@@ -187,12 +205,12 @@ function matchedPins(customManagers, files) {
             throw new Error(
               `This test cannot read the dependency name of the rule "${rule.description}" in ${file}: it reads a depName group or a plain depNameTemplate.`,
             );
-          matched.add(`${name} in ${file}`);
+          matched.push(`${name} in ${file}`);
         }
       }
     }
   }
-  return [...matched].sort();
+  return matched.sort();
 }
 
 describe("matchedPins", () => {
@@ -202,6 +220,14 @@ describe("matchedPins", () => {
     managerFilePatterns: ["/\\.resolved$/"],
     matchStrings: ["(?<depName>\\S+)@(?<currentValue>\\S+)"],
   };
+
+  test("names a package two times when two lines of one file hold it", () => {
+    const files = { "Package.resolved": "ada/one@1.0.0\nada/one@2.0.0\n" };
+    expect(matchedPins([lockRule], files)).toEqual([
+      "ada/one in Package.resolved",
+      "ada/one in Package.resolved",
+    ]);
+  });
 
   test("names each package of a file that holds several, and a rule's one dependency", () => {
     const versionRule = {
