@@ -1,4 +1,5 @@
 {
+  "releaseBranch": "main",
   "jobs": [
     {
       "workflow": "e2e.yml",

@@ -8,6 +8,14 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 tools="$root/.tools"
 mkdir -p "$tools/bin"
 
+# Rust's name for this machine, which `{target}` in `file` stands for.
+arch="$(uname -m)"
+[ "$arch" != arm64 ] || arch=aarch64
+case "$(uname -s)" in
+    Darwin) target="$arch-apple-darwin" ;;
+    *) target="$arch-unknown-linux-gnu" ;;
+esac
+
 # tools.toml holds only flat tables of quoted strings, so awk reads it and the script needs no TOML library. Each output line: name repo version file.
 entries="$(awk '
     /^[[:space:]]*(#|$)/ { next }
@@ -27,19 +35,34 @@ while read -r name repo version file; do
         echo "tools.toml: [$name] needs repo, version and file" >&2
         exit 1
     fi
+    file="${file//\{target\}/$target}"
     dir="$tools/$name/$version"
     if [ ! -x "$dir/$name" ]; then
         echo "Installing $name $version from $repo"
-        rm -rf "$dir"
-        mkdir -p "$dir"
+        # Unpacked beside its place and moved there whole, so an install that stops halfway never passes for a finished one.
+        part="$dir.part"
+        rm -rf "${dir:?}" "${part:?}"
+        mkdir -p "$part"
+        url="https://github.com/$repo/releases/download/$version/$file"
         # The authors publish no checksum for every file (SwiftFormat has none), so a download is trusted by its version tag over HTTPS.
-        curl --fail --silent --show-error --location --output "$dir/$file" "https://github.com/$repo/releases/download/$version/$file"
-        unzip -q -o "$dir/$file" -d "$dir"
-        rm "$dir/$file"
-        if [ ! -x "$dir/$name" ]; then
+        if ! curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 --output "$part/$file" "$url"; then
+            echo "$name $version is not installed, because the download of $url failed. Check the network connection and this tool's lines in tools.toml, then run the command again. The tool then stays in .tools/, and runs with no network." >&2
+            exit 1
+        fi
+        case "$file" in
+            *.zip) unzip -q -o "$part/$file" -d "$part" ;;
+            *.tar.gz) tar -xzf "$part/$file" -C "$part" ;;
+            *)
+                echo "tools.toml: [$name] has the file $file, and only a .zip or a .tar.gz can be unpacked" >&2
+                exit 1
+                ;;
+        esac
+        rm "${part:?}/${file:?}"
+        if [ ! -x "$part/$name" ]; then
             echo "$repo $version: $file holds no executable named $name at its top level" >&2
             exit 1
         fi
+        mv "$part" "$dir"
     fi
     ln -sfn "../$name/$version/$name" "$tools/bin/$name"
 done <<<"$entries"

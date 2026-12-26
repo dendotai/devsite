@@ -20,6 +20,10 @@ on:
       - ".gitignore"
       - ".editorconfig"
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   contents: read
 
@@ -42,11 +46,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: |
-            .github/actions/choose-jobs
-            checks/ci
+          persist-credentials: false
+          sparse-checkout: checks/ci
       - id: choose
-        uses: ./.github/actions/choose-jobs
+        uses: $/.github/actions/choose-jobs
         with:
           workflow: e2e.yml
 
@@ -58,7 +61,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - run: bun install --frozen-lockfile
       - run: bun run build:app
       # The package alone: the root `e2e` would also build the debug Swift devsite node, which DEVSITE_TEST_NODE replaces here.
@@ -74,7 +79,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup
       - run: bun install --frozen-lockfile
       - run: bun run build:app
       - run: scripts/check-install-on-runner.sh dist/devsite.app

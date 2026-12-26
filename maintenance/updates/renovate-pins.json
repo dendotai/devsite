@@ -8,5 +8,6 @@
   { "file": "apps/macos/Package.resolved", "depName": "apple/swift-system" },
   { "file": "apps/macos/Package.resolved", "depName": "sparkle-project/Sparkle" },
   { "file": "tools.toml", "depName": "nicklockwood/SwiftFormat" },
-  { "file": "tools.toml", "depName": "realm/SwiftLint" }
+  { "file": "tools.toml", "depName": "realm/SwiftLint" },
+  { "file": "tools.toml", "depName": "zizmorcore/zizmor" }
 ]

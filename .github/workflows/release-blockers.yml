@@ -5,6 +5,10 @@ on:
   pull_request:
     branches: [main]
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   issues: read
 
@@ -20,7 +24,7 @@ jobs:
       - run: |
           open=$(gh issue list --repo "$GITHUB_REPOSITORY" --label blocks-release --state open --json number,title --jq '.[] | "#\(.number) \(.title)"')
           if [ -n "$open" ]; then
-            echo "These open issues hold back the release; each one's PR closes it:"
+            echo "These open issues hold back the release. Close each one, then run this job again:"
             echo "$open"
             exit 1
           fi

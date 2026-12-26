@@ -9,3 +9,8 @@ file = "swiftformat.zip"
 repo = "realm/SwiftLint"
 version = "0.65.1"
 file = "portable_swiftlint.zip"
+
+[zizmor]
+repo = "zizmorcore/zizmor"
+version = "v1.33.1"
+file = "zizmor-{target}.tar.gz"
