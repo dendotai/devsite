@@ -17,6 +17,10 @@
       "secret_scanning_push_protection": {
         "status": "enabled"
       }
+    },
+    "creation_policies": {
+      "issueCreationPolicy": "COLLABORATORS_ONLY",
+      "pullRequestCreationPolicy": "COLLABORATORS_ONLY"
     }
   },
   "rulesets": [

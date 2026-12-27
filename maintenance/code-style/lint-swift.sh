@@ -7,8 +7,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 
-if [ ! -x .tools/bin/swiftlint ] || ! cmp -s tools.toml .tools/tools.toml; then
-    maintenance/tools/install-tools.sh
+if [ ! -x .tools/bin/swiftlint ] || ! cmp -s tools.toml .tools/swiftlint/tools.toml; then
+    maintenance/tools/install-tools.sh swiftlint
 fi
 
 exec .tools/bin/swiftlint lint --strict --quiet

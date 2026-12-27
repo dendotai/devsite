@@ -14,7 +14,7 @@ const updateIssueLabels = existsSync(UPDATE_ISSUE)
   ? (await import(UPDATE_ISSUE)).issueLabels(["p2"])
   : ["stack"];
 
-// An in-memory stand-in for the REST paths the script calls. A live ruleset carries extra parameters, as GitHub returns it, to prove they are not compared.
+// An in-memory stand-in for the REST paths and the GraphQL calls of the script. A live ruleset carries extra parameters, as GitHub returns it, to prove they are not compared.
 function fakeGitHub({
   visibility = "private",
   settings = {},
@@ -27,6 +27,7 @@ function fakeGitHub({
   actions = { enabled: true, allowed_actions: "all" },
   security = "disabled",
   privateReporting = false,
+  creationPolicy = "ALL",
   codeql = "not-configured",
   ownCodeql = false,
   labels = [],
@@ -34,6 +35,7 @@ function fakeGitHub({
 } = {}) {
   const state = {
     settings: {
+      node_id: "R_1",
       visibility,
       allow_merge_commit: true,
       allow_squash_merge: true,
@@ -58,12 +60,26 @@ function fakeGitHub({
     securityFixes,
     actions: { ...actions, sha_pinning_required: shaPinning },
     privateReporting,
+    creationPolicies: {
+      issueCreationPolicy: creationPolicy,
+      pullRequestCreationPolicy: creationPolicy,
+    },
     codeql,
     labels: structuredClone(labels),
     environments: structuredClone(environments),
     writes: [],
   };
+  const graphql = ({ query, variables: { owner, name, input } }) => {
+    if (query.startsWith("query") && `${owner}/${name}` === REPO)
+      return { data: { repository: state.creationPolicies } };
+    if (input?.repositoryId !== state.settings.node_id) throw new Error(`unexpected ${query}`);
+    const { repositoryId, ...policies } = input;
+    state.writes.push("updateRepository");
+    Object.assign(state.creationPolicies, policies);
+    return { data: { updateRepository: { clientMutationId: null } } };
+  };
   const api = (method, path, body) => {
+    if (path === "graphql") return graphql(body);
     if (method !== "GET") state.writes.push(`${method} ${path}`);
     if (path === `repos/${REPO}` && method === "GET") return state.settings;
     if (path === `repos/${REPO}` && method === "PATCH") return Object.assign(state.settings, body);
@@ -185,6 +201,15 @@ const SET_ON_EVERY_REPO = {
   securityFixes: false,
   shaPinning: true,
   labels: wanted.labels,
+};
+
+const SET_ON_PUBLIC_REPO = {
+  ...SET_ON_EVERY_REPO,
+  visibility: "public",
+  security: "enabled",
+  privateReporting: true,
+  creationPolicy: "COLLABORATORS_ONLY",
+  codeql: "configured",
 };
 
 test("the file lists exactly the labels that the workflows and their scripts name", () => {
@@ -463,40 +488,42 @@ describe("applyRepoSettings on a repo with environments", () => {
 });
 
 describe("applyRepoSettings on a public repo", () => {
-  test("a fresh repo also gets secret scanning, push protection, private vulnerability reporting and CodeQL", () => {
+  test("a fresh repo also gets secret scanning, push protection, private vulnerability reporting, closed issues and pull requests, and CodeQL", () => {
     const github = fakeGitHub({ ...SET_ON_EVERY_REPO, visibility: "public" });
     run(github);
     expect(github.state.writes).toEqual([
       `PATCH repos/${REPO}`,
       `PUT repos/${REPO}/private-vulnerability-reporting`,
+      "updateRepository",
       `PATCH repos/${REPO}/code-scanning/default-setup`,
     ]);
     expect(github.state.settings.security_and_analysis).toEqual(
       wanted.public.security_and_analysis,
     );
+    expect(github.state.creationPolicies).toEqual(wanted.public.creation_policies);
     expect(github.state.codeql).toBe("configured");
   });
 
+  test("a repo where anyone opens issues and pull requests is reported, and --check leaves it so", () => {
+    const github = fakeGitHub({ ...SET_ON_PUBLIC_REPO, creationPolicy: "ALL" });
+    expect(run(github, { check: true }).differences).toEqual([
+      'issueCreationPolicy is "ALL", expected "COLLABORATORS_ONLY"',
+      'pullRequestCreationPolicy is "ALL", expected "COLLABORATORS_ONLY"',
+    ]);
+    expect(github.state.writes).toEqual([]);
+  });
+
   test("CodeQL default setup is turned off in a repo with its own codeql.yml, and stays off", () => {
-    const set = {
-      ...SET_ON_EVERY_REPO,
-      visibility: "public",
-      security: "enabled",
-      privateReporting: true,
-      ownCodeql: true,
-    };
-    const github = fakeGitHub({ ...set, codeql: "configured" });
+    const set = { ...SET_ON_PUBLIC_REPO, ownCodeql: true };
+    const github = fakeGitHub(set);
     run(github);
     expect(github.state.codeql).toBe("not-configured");
-    expect(run(fakeGitHub(set)).differences).toEqual([]);
+    expect(run(fakeGitHub({ ...set, codeql: "not-configured" })).differences).toEqual([]);
   });
 
   test("secret scanning counts as off when GitHub does not say", () => {
     const github = fakeGitHub({
-      ...SET_ON_EVERY_REPO,
-      visibility: "public",
-      privateReporting: true,
-      codeql: "configured",
+      ...SET_ON_PUBLIC_REPO,
       settings: { ...wanted.settings, security_and_analysis: undefined },
     });
     expect(run(github, { check: true }).differences).toEqual([
@@ -507,11 +534,7 @@ describe("applyRepoSettings on a public repo", () => {
 
   test("an empty About box is reported and never written", () => {
     const github = fakeGitHub({
-      ...SET_ON_EVERY_REPO,
-      visibility: "public",
-      security: "enabled",
-      privateReporting: true,
-      codeql: "configured",
+      ...SET_ON_PUBLIC_REPO,
       settings: { ...wanted.settings, description: "", topics: [], homepage: null },
     });
     const { differences, lines } = run(github);
@@ -525,11 +548,7 @@ describe("applyRepoSettings on a public repo", () => {
 
   test("a repo already set writes nothing", () => {
     const github = fakeGitHub({
-      ...SET_ON_EVERY_REPO,
-      visibility: "public",
-      security: "enabled",
-      privateReporting: true,
-      codeql: "configured",
+      ...SET_ON_PUBLIC_REPO,
     });
     const { differences } = run(github);
     expect(differences).toEqual([]);
@@ -587,8 +606,8 @@ cat "${dir}/answers/$3 $(echo "$4" | tr / _)" 2>/dev/null || { echo "Not Found (
     // Every answer the script reads from a repo in this state.
     const serve = (options) => {
       const github = fakeGitHub(options);
-      const api = (method, path) => {
-        const value = github.api(method, path);
+      const api = (method, path, body) => {
+        const value = github.api(method, path, body);
         answer(method, path, value);
         return value;
       };
@@ -625,11 +644,7 @@ cat "${dir}/answers/$3 $(echo "$4" | tr / _)" 2>/dev/null || { echo "Not Found (
 
     test("--check on an empty About box names the command that fills it, not this script", () => {
       serve({
-        ...SET_ON_EVERY_REPO,
-        visibility: "public",
-        security: "enabled",
-        privateReporting: true,
-        codeql: "configured",
+        ...SET_ON_PUBLIC_REPO,
         settings: { ...wanted.settings, topics: [] },
       });
       const { status, stderr } = start("--check", "--repo", REPO);

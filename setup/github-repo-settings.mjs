@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Set the GitHub repo settings a project needs, once. On every repo: the merge rules (a feature PR into `dev` squashes, a release PR into `main` takes a merge commit), Wiki and Projects off, Dependabot alerts and the dependency graph on, Dependabot security-fix PRs off (Renovate opens the security PRs), required SHA pinning of actions, the branches that may deploy to each GitHub environment the repo has, so a run on another branch reads none of its values, and the labels the workflows use (docs/agents/triage-labels.md). On a public repo also: secret scanning with push protection, private vulnerability reporting, and CodeQL default setup, which GitHub gives free only there and which stays off in a repo with its own `codeql.yml`, because GitHub refuses that workflow's results while it is on; an About box with no description or topics is reported, to be filled once by hand; a repo with no site has no website to fill.
+// Set the GitHub repo settings a project needs, once. On every repo: the merge rules (a feature PR into `dev` squashes, a release PR into `main` takes a merge commit), Wiki and Projects off, Dependabot alerts and the dependency graph on, Dependabot security-fix PRs off (Renovate opens the security PRs), required SHA pinning of actions, the branches that may deploy to each GitHub environment the repo has, so a run on another branch reads none of its values, and the labels the workflows use (docs/agents/triage-labels.md). On a public repo also: secret scanning with push protection, private vulnerability reporting, issues and pull requests opened by collaborators only, and CodeQL default setup, which GitHub gives free only there and which stays off in a repo with its own `codeql.yml`, because GitHub refuses that workflow's results while it is on; an About box with no description or topics is reported, to be filled once by hand; a repo with no site has no website to fill.
 //
 //   bun setup/github-repo-settings.mjs                        # the repo of the current folder
 //   bun setup/github-repo-settings.mjs --repo <owner>/<name>
@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import fileSettings from "./github-repo-settings.json" with { type: "json" };
 
-/** Calls the GitHub REST API through `gh api`, which carries the user's sign-in. */
+/** Calls the GitHub API through `gh api`, which carries the user's sign-in: a REST path, or `graphql` with the query and its variables as the body. */
 export function ghApi() {
   return (method, path, body) => {
     const args = ["api", "--method", method, path];
@@ -84,6 +84,13 @@ function found(api, path) {
     throw error;
   }
 }
+
+const CREATION_POLICIES_QUERY = `query ($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { issueCreationPolicy pullRequestCreationPolicy }
+}`;
+const UPDATE_REPOSITORY = `mutation ($input: UpdateRepositoryInput!) {
+  updateRepository(input: $input) { clientMutationId }
+}`;
 
 /**
  * Reads the repo's settings, then either reports each difference (`check`) or fixes it. Returns the differences found before any fix.
@@ -252,6 +259,22 @@ export function applyRepoSettings({
       differences: reporting.enabled ? [] : ["private vulnerability reporting is off"],
       fix: () => api("PUT", `repos/${repo}/private-vulnerability-reporting`),
       done: "Turned on private vulnerability reporting.",
+    });
+
+    // REST takes only the policy for pull requests, so both go through GraphQL.
+    const [owner, name] = repo.split("/");
+    const { data } = api("POST", "graphql", {
+      query: CREATION_POLICIES_QUERY,
+      variables: { owner, name },
+    });
+    steps.push({
+      differences: settingDifferences(wanted.public.creation_policies, data.repository),
+      fix: () =>
+        api("POST", "graphql", {
+          query: UPDATE_REPOSITORY,
+          variables: { input: { repositoryId: live.node_id, ...wanted.public.creation_policies } },
+        }),
+      done: "Limited new issues and pull requests to collaborators.",
     });
 
     const codeql = api("GET", `repos/${repo}/code-scanning/default-setup`);
