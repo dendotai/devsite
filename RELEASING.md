@@ -21,6 +21,7 @@
 
 ## Invariants
 
+- npm trusts only `publish.yml` of this repo to publish the package. The trust is set once, just before a release, with npm 11.15 or later: `npm trust github @den-ai/devsite --file publish.yml --repository dendotai/devsite --allow-publish -y`. A package owner approves it with a second factor on npm's page. [A new trust expires](https://docs.npmjs.com/trusted-publishers) when no publish through it succeeds within 2 days.
 - `packages/devsite/package.json` stays at `0.0.0` on purpose. The real version lives in git tags and on npm. Never bump it by hand.
 - Never push a `v*` tag by hand.
 - commitlint checks every commit and the title of every PR into `dev`, so the version math never meets a malformed commit message. A squash merge of a PR with two or more commits writes the PR title as the commit subject.

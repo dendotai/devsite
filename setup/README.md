@@ -21,6 +21,9 @@ It sets:
 - The label `stack`, which marks work that comes from the Stack template.
 - Secret scanning with push protection. A made-up secret in test code raises no alert, because [`.github/secret_scanning.yml`](../.github/secret_scanning.yml) keeps scanning off test source files.
 - Private vulnerability reporting.
+- Issues and pull requests opened by collaborators only, because an AI agent reads those texts and can take an order hidden in one for a real one. Anyone can still report a security fault through private vulnerability reporting, and comment on an open issue.
+
+The repo has no `SECURITY.md`: its security policy is the organization's, in [dendotai/.github](https://github.com/dendotai/.github), and GitHub shows it under the Security tab of each repo of the organization that has no `SECURITY.md` of its own. The policy sends a reporter to the private vulnerability reporting form.
 
 CodeQL default setup stays off, because [`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) is the advanced setup, and GitHub runs only one of the two. An About box with no description or topics is reported and never written: `gh repo edit --description … --add-topic …` fills it.
 
