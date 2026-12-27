@@ -329,8 +329,10 @@ struct MemoryTailscale: Tailscale {
     }
 
     func connect(
-        to ip: String, port: Int, within seconds: Double, on loop: any EventLoop, setUp: @escaping ChannelSetUp,
+        to ip: String, port: Int, within seconds: Double, on _: any EventLoop, setUp: @escaping ChannelSetUp,
     ) -> EventLoopFuture<any Channel> {
+        // A loop that runs until the process ends, not the node's: a call that starts as the node stops would otherwise meet a loop that has shut down, where NIO ends the process ("leaking promise").
+        let loop = MultiThreadedEventLoopGroup.singleton.next()
         switch net.way(from: machine.ip, to: ip, port: port) {
         case .refused:
             return loop.makeFailedFuture(IOError(errnoCode: ECONNREFUSED, reason: "connect"))
