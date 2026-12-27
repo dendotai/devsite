@@ -356,7 +356,7 @@ describe("buildManifests", () => {
     expect(manifests).toEqual({});
   });
 
-  test("sends a tool in tools.toml as a development Swift package, and zizmor as the Rust crate it is", () => {
+  test("sends a tool in tools.toml as a development Swift package, zizmor as a Rust crate, and DNSControl as a Go module", () => {
     const { manifests, unknown } = build({
       regex: [
         {
@@ -372,6 +372,11 @@ describe("buildManifests", () => {
               datasource: "github-releases",
               currentValue: "v1.33.1",
             },
+            {
+              depName: "DNSControl/dnscontrol",
+              datasource: "github-releases",
+              currentValue: "v5.13.0",
+            },
           ],
         },
       ],
@@ -384,6 +389,11 @@ describe("buildManifests", () => {
         scope: "development",
       },
       { package_url: "pkg:cargo/zizmor@1.33.1", relationship: "direct", scope: "development" },
+      {
+        package_url: "pkg:golang/github.com/DNSControl/dnscontrol/v5@v5.13.0",
+        relationship: "direct",
+        scope: "development",
+      },
     ]);
   });
 

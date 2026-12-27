@@ -30,6 +30,14 @@ const leftOut = ({ packageFile, dep }) =>
     ["actions/node-versions", "get-convex/convex-backend"].includes(dep.packageName)) ||
   isRequirement(packageFile);
 
+// The package URL of a tool in tools.toml, by its GitHub repo; a tool not named here is a Swift package.
+const toolUrls = {
+  "zizmorcore/zizmor": (version) => `pkg:cargo/zizmor@${version.replace(/^v/, "")}`,
+  // A Go module's path ends in its major version.
+  "DNSControl/dnscontrol": (version) =>
+    `pkg:golang/github.com/DNSControl/dnscontrol/${version.split(".")[0]}@${version}`,
+};
+
 const isExact = (version) => /^\d+\.\d+\.\d+[^\s|]*$/.test(version);
 
 /** @returns {{ url: string | undefined, scope: "runtime" | "development" } | undefined} no `url` for an npm range, whose version is in bun.lock */
@@ -65,12 +73,11 @@ const packageOf = ({ manager, packageFile, dep }) => {
     manager === "regex" &&
     packageFile.endsWith("tools.toml")
   )
-    // A tool in tools.toml runs only on a developer machine and in CI (maintenance/tools/README.md). zizmor is a Rust crate; every other one is a Swift package on GitHub.
+    // A tool in tools.toml runs only on a developer machine and in CI (maintenance/tools/README.md).
     return {
       url:
-        dep.depName === "zizmorcore/zizmor"
-          ? `pkg:cargo/zizmor@${dep.currentValue.replace(/^v/, "")}`
-          : `pkg:swift/github.com/${dep.depName}@${dep.currentValue}`,
+        toolUrls[dep.depName]?.(dep.currentValue) ??
+        `pkg:swift/github.com/${dep.depName}@${dep.currentValue}`,
       scope: "development",
     };
 };

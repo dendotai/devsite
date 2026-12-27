@@ -7,8 +7,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 
-if [ ! -x .tools/bin/swiftformat ] || ! cmp -s tools.toml .tools/tools.toml; then
-    maintenance/tools/install-tools.sh
+if [ ! -x .tools/bin/swiftformat ] || ! cmp -s tools.toml .tools/swiftformat/tools.toml; then
+    maintenance/tools/install-tools.sh swiftformat
 fi
 
 case "${1:-}" in
