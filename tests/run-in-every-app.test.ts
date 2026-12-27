@@ -1,10 +1,11 @@
 // The root commands reach every project through scripts/run-in-every-app.mjs, run here on a throwaway monorepo: a project with a package.json, one with only scripts/<task>, and one with neither.
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "vitest";
+import { writeProgram } from "../checks/tests/programs.mjs";
 
 const SCRIPT = join(import.meta.dirname, "..", "scripts", "run-in-every-app.mjs");
 
@@ -24,8 +25,7 @@ function monorepo({ swiftFails = false } = {}) {
   );
   mkdirSync(join(root, "apps", "mac", "scripts"), { recursive: true });
   const swiftTest = join(root, "apps", "mac", "scripts", "test");
-  writeFileSync(swiftTest, `#!/bin/sh\ntouch ../../ran-mac\nexit ${swiftFails ? 3 : 0}\n`);
-  chmodSync(swiftTest, 0o755);
+  writeProgram(swiftTest, `#!/bin/sh\ntouch ../../ran-mac\nexit ${swiftFails ? 3 : 0}\n`);
   mkdirSync(join(root, "apps", "docs"), { recursive: true });
   return root;
 }
@@ -86,6 +86,6 @@ test("a repo with no apps/ runs the task in packages/", () => {
 
 test("a task that a signal ends fails the run", () => {
   const root = monorepo();
-  writeFileSync(join(root, "apps/mac/scripts/test"), "#!/bin/sh\nkill -KILL $$\n");
+  writeProgram(join(root, "apps/mac/scripts/test"), "#!/bin/sh\nkill -KILL $$\n");
   expect(run(root, "test").status).toBe(1);
 });

@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { writeProgram } from "../checks/tests/programs.mjs";
 
 // A fake `gh api --paginate <url> --jq <filter>` that applies the script's own filter to each page of the answer, as the real one does. A page that is `null` is one GitHub does not give: `gh` then ends with 1 after the pages before it. Each look of the script takes the next of the answers, and the last one stays.
 const fakeGh = `#!/usr/bin/env bash
@@ -80,10 +81,9 @@ function gate(answers, { change = () => {} } = {}) {
   mkdirSync(join(dir, "bin"));
   writeFileSync(join(dir, "answers.json"), JSON.stringify(answers));
   writeFileSync(join(dir, "calls"), "");
-  writeFileSync(join(dir, "bin/gh"), fakeGh);
+  writeProgram(join(dir, "bin/gh"), fakeGh);
   // The script pauses between two looks.
-  writeFileSync(join(dir, "bin/sleep"), "#!/bin/sh\n");
-  for (const name of ["gh", "sleep"]) chmodSync(join(dir, "bin", name), 0o755);
+  writeProgram(join(dir, "bin/sleep"), "#!/bin/sh\n");
   const { status, stdout, stderr } = spawnSync(
     join(import.meta.dirname, "wait-for-release-checks.sh"),
     ["acme/tool", git(repo, "rev-parse", "HEAD")],

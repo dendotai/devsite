@@ -52,6 +52,10 @@ A PR that adds an exception, raises a number, or leaves out more files gets the 
 
 A test never reaches the Caddy, dnsmasq, Tailscale, Keychain, Homebrew or devsite node this machine really runs. `packages/devsite/tests/setup.ts` points each of them at a closed port, a program that fails or an empty directory, and Vitest runs it before each test file (`setupFiles` in `packages/devsite/vitest.config.ts`). `packages/devsite/tests/setup.test.ts` fails when one of them is gone.
 
+## A program that a test starts
+
+A test that needs a fake program (a `gh` that answers from a file) writes it with `writeProgram` of [`programs.mjs`](programs.mjs), never with `writeFileSync` and `chmodSync`: macOS checks each new program file at its first start, which takes over 100 ms, and `writeProgram` keeps one file per text for the whole run. What differs per test goes to the program through its environment, because another text is another file. A test file that starts many programs runs its tests beside each other: `describe.concurrent`, with `runProgram` in place of `spawnSync`.
+
 ## The temporary directory
 
 [`one-temporary-directory.ts`](one-temporary-directory.ts) points `TMPDIR` at one directory per run and deletes it at the end. A test calls `mkdtempSync(join(tmpdir(), "…"))` and needs no cleanup, and a failed test leaves nothing behind. A run stopped by force cannot delete its directory, so the next run does.
