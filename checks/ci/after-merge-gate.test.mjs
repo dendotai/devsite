@@ -1,9 +1,8 @@
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
-  cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -13,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
+import { runProgram, writeProgram } from "../tests/programs.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
 const GATE_DIR = ".github/actions/choose-jobs";
@@ -62,6 +62,14 @@ const NO_RELEASE_BRANCH = { ...LIST, releaseBranch: null };
 const runUrl = (id) => `https://github.com/ada/project/actions/runs/${id}`;
 const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value));
 
+/** The gate finds the list of its repo by its own path, so each test's repo has the files. */
+function copyGate(directory) {
+  mkdirSync(directory, { recursive: true });
+  for (const file of readdirSync(join(ROOT, GATE_DIR))) {
+    writeProgram(join(directory, file), readFileSync(join(ROOT, GATE_DIR, file)));
+  }
+}
+
 /** A git repo with the gate and the list, and a fake `gh` on `PATH` that answers from `files`. With no `runs`, `gh` cannot read them. */
 function setup({ runs, files = {}, list = LIST, project = "." }) {
   const dir = mkdtempSync(join(tmpdir(), "after-merge-gate-"));
@@ -71,12 +79,11 @@ function setup({ runs, files = {}, list = LIST, project = "." }) {
   for (const path of [join(repo, project, dirname(LIST_PATH)), fake, bin]) {
     mkdirSync(path, { recursive: true });
   }
-  cpSync(join(ROOT, GATE_DIR), join(repo, project, GATE_DIR), { recursive: true });
+  copyGate(join(repo, project, GATE_DIR));
   writeJson(join(repo, project, LIST_PATH), list);
   spawnSync("git", ["init", "--quiet", "--initial-branch", "feature"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "git@github.com:ada/project.git"], { cwd: repo });
-  writeFileSync(join(bin, "gh"), FAKE_GH);
-  chmodSync(join(bin, "gh"), 0o755);
+  writeProgram(join(bin, "gh"), FAKE_GH);
 
   if (runs) {
     writeJson(
@@ -102,105 +109,105 @@ function setup({ runs, files = {}, list = LIST, project = "." }) {
 const passed = { e2e: "success", scan: "success", webkit: "success" };
 const GREEN = [{ id: 1, jobs: passed }];
 
-function getFailed(options) {
+async function getFailed(options) {
   const { repo, env } = setup(options);
   const script = join(repo, GATE_DIR, "get-failed-dev-jobs.sh");
-  const { stdout, stderr } = spawnSync(script, [], { env, encoding: "utf8" });
+  const { stdout, stderr } = await runProgram(script, [], { env });
   expect(stderr).toBe("");
   const lines = stdout.split("\n").filter(Boolean);
   return lines.map((line) => line.split("\t"));
 }
 const stateAndJob = ([state, , job]) => [state, job];
 
-describe("get-failed-dev-jobs.sh", () => {
-  test("prints nothing for a job whose last finished run on dev passed", () => {
-    expect(getFailed({ runs: GREEN })).toEqual([]);
+describe.concurrent("get-failed-dev-jobs.sh", () => {
+  test("prints nothing for a job whose last finished run on dev passed", async () => {
+    expect(await getFailed({ runs: GREEN })).toEqual([]);
   });
 
-  test("prints a job whose last finished run failed, with a newer run that still goes", () => {
+  test("prints a job whose last finished run failed, with a newer run that still goes", async () => {
     const runs = [
       { id: 3, status: "in_progress" },
       { id: 2, jobs: { ...passed, e2e: "failure" } },
     ];
-    expect(getFailed({ runs })).toEqual([
+    expect(await getFailed({ runs })).toEqual([
       ["failure", "slow.yml", "e2e", runUrl(2), "2026-12-02T10:00:00Z", runUrl(3)],
     ]);
   });
 
-  test("judges each job on its own, not on the run's result", () => {
+  test("judges each job on its own, not on the run's result", async () => {
     const runs = [
       { id: 2, jobs: { ...passed, scan: "failure" } },
       { id: 1, jobs: { ...passed, e2e: "failure" } },
     ];
-    expect(getFailed({ runs }).map(stateAndJob)).toEqual([["failure", "scan"]]);
+    expect((await getFailed({ runs })).map(stateAndJob)).toEqual([["failure", "scan"]]);
   });
 
-  test("a job that a failed gate skipped counts as failed, not as the older pass", () => {
+  test("a job that a failed gate skipped counts as failed, not as the older pass", async () => {
     const skipped = { "choose-jobs": "failure", e2e: "skipped", scan: "skipped" };
-    const lines = getFailed({ runs: [{ id: 2, jobs: skipped }, ...GREEN] });
+    const lines = await getFailed({ runs: [{ id: 2, jobs: skipped }, ...GREEN] });
     expect(lines.map((line) => [line[0], line[2], line[3]])).toEqual([
       ["failure", "e2e", runUrl(2)],
       ["failure", "scan", runUrl(2)],
     ]);
   });
 
-  test("a job that a passed gate skipped says nothing, so the run before it decides", () => {
+  test("a job that a passed gate skipped says nothing, so the run before it decides", async () => {
     const skipped = { ...passed, "choose-jobs": "success", scan: "skipped" };
-    expect(getFailed({ runs: [{ id: 2, jobs: skipped }, ...GREEN] })).toEqual([]);
-    expect(getFailed({ runs: [{ id: 2, jobs: skipped }] }).map(stateAndJob)).toEqual([
+    expect(await getFailed({ runs: [{ id: 2, jobs: skipped }, ...GREEN] })).toEqual([]);
+    expect((await getFailed({ runs: [{ id: 2, jobs: skipped }] })).map(stateAndJob)).toEqual([
       ["unknown", "scan"],
     ]);
   });
 
-  test("a run that a newer merge stopped says nothing, so the run before it decides", () => {
+  test("a run that a newer merge stopped says nothing, so the run before it decides", async () => {
     const failed = { id: 1, jobs: { e2e: "failure", scan: "failure" } };
     const stopped = { id: 2, jobs: { e2e: "cancelled", scan: "cancelled" } };
-    expect(getFailed({ runs: [{ id: 3, jobs: passed }, stopped, failed] })).toEqual([]);
+    expect(await getFailed({ runs: [{ id: 3, jobs: passed }, stopped, failed] })).toEqual([]);
     const waiting = { id: 3, status: "queued" };
-    expect(getFailed({ runs: [waiting, stopped, failed] }).map(stateAndJob)).toEqual([
+    expect((await getFailed({ runs: [waiting, stopped, failed] })).map(stateAndJob)).toEqual([
       ["failure", "e2e"],
       ["failure", "scan"],
     ]);
   });
 
-  test("prints a job whose newest run stopped with no result", () => {
+  test("prints a job whose newest run stopped with no result", async () => {
     const runs = [{ id: 2, jobs: { ...passed, e2e: "cancelled" } }, ...GREEN];
-    expect(getFailed({ runs }).map(stateAndJob)).toEqual([["stopped", "e2e"]]);
+    expect((await getFailed({ runs })).map(stateAndJob)).toEqual([["stopped", "e2e"]]);
   });
 
-  test("leaves out a PR's run, such as the release PR from dev", () => {
+  test("leaves out a PR's run, such as the release PR from dev", async () => {
     const failed = { e2e: "failure", scan: "failure" };
     const runs = [{ id: 2, event: "pull_request", jobs: failed }, ...GREEN];
-    expect(getFailed({ runs })).toEqual([]);
+    expect(await getFailed({ runs })).toEqual([]);
   });
 
-  test("prints a job as unknown when dev has no finished run of it, or `gh` fails", () => {
-    expect(getFailed({ runs: [{ id: 1, jobs: { e2e: "success" } }] }).map(stateAndJob)).toEqual([
-      ["unknown", "scan"],
-    ]);
-    expect(getFailed({}).map(stateAndJob)).toEqual([
+  test("prints a job as unknown when dev has no finished run of it, or `gh` fails", async () => {
+    expect(
+      (await getFailed({ runs: [{ id: 1, jobs: { e2e: "success" } }] })).map(stateAndJob),
+    ).toEqual([["unknown", "scan"]]);
+    expect((await getFailed({})).map(stateAndJob)).toEqual([
       ["unknown", "e2e"],
       ["unknown", "scan"],
     ]);
   });
 
-  test("reads the promotion jobs too when there is no release branch", () => {
+  test("reads the promotion jobs too when there is no release branch", async () => {
     const runs = [{ id: 1, jobs: { ...passed, webkit: "failure" } }];
-    expect(getFailed({ runs })).toEqual([]);
-    expect(getFailed({ runs, list: NO_RELEASE_BRANCH }).map(stateAndJob)).toEqual([
+    expect(await getFailed({ runs })).toEqual([]);
+    expect((await getFailed({ runs, list: NO_RELEASE_BRANCH })).map(stateAndJob)).toEqual([
       ["failure", "webkit"],
     ]);
   });
 });
 
 /** Runs the gate as the action does, with its files outside the checkout, where GitHub can put them. */
-function runGate(facts, { workflow = "slow.yml", project = ".", ...options }) {
+async function runGate(facts, { workflow = "slow.yml", project = ".", ...options }) {
   const { dir, repo, env } = setup({ project, ...options });
   const action = join(dir, "action");
-  cpSync(join(ROOT, GATE_DIR), action, { recursive: true });
+  copyGate(action);
   const output = join(dir, "output");
   writeFileSync(output, "");
-  const { status, stdout, stderr } = spawnSync(join(action, "choose-jobs.sh"), [workflow], {
+  const { status, stdout, stderr } = await runProgram(join(action, "choose-jobs.sh"), [workflow], {
     cwd: repo,
     env: {
       ...env,
@@ -214,15 +221,14 @@ function runGate(facts, { workflow = "slow.yml", project = ".", ...options }) {
       HEAD_SHA: "head",
       ...facts,
     },
-    encoding: "utf8",
   });
   const lines = readFileSync(output, "utf8").split("\n").filter(Boolean);
   const outputs = Object.fromEntries(lines.map((line) => line.split("=")));
   return { status, stderr, notices: stdout, outputs };
 }
 
-function choose(facts, options) {
-  const { status, stderr, notices, outputs } = runGate(facts, options);
+async function choose(facts, options) {
+  const { status, stderr, notices, outputs } = await runGate(facts, options);
   expect({ status, stderr }).toEqual({ status: 0, stderr: "" });
   return {
     prJobs: outputs["pr-jobs"],
@@ -243,9 +249,9 @@ const trees = (merge, head, run) => ({
 });
 const PASSED_RUN = { status: "completed", conclusion: "success" };
 
-describe("choose-jobs.sh", () => {
-  test("the push to dev runs the every-merge jobs only", () => {
-    expect(choose(PUSH, {})).toMatchObject({
+describe.concurrent("choose-jobs.sh", () => {
+  test("the push to dev runs the every-merge jobs only", async () => {
+    expect(await choose(PUSH, {})).toMatchObject({
       prJobs: "false",
       jobs: ["e2e", "scan"],
       tests: "every-merge",
@@ -256,47 +262,52 @@ describe("choose-jobs.sh", () => {
     { EVENT: "schedule" },
     { EVENT: "workflow_dispatch" },
     { EVENT: "push", BRANCH: "main" },
-  ])("%o runs every job and every test", (facts) => {
-    expect(choose(facts, {})).toMatchObject({
+  ])("%o runs every job and every test", async (facts) => {
+    expect(await choose(facts, {})).toMatchObject({
       prJobs: "true",
       jobs: ["e2e", "scan", "webkit"],
       tests: "all",
     });
   });
 
-  test("a PR into dev runs no listed job while dev is green", () => {
+  test("a PR into dev runs no listed job while dev is green", async () => {
     const files = changes("src/a.ts");
-    expect(choose(PR_INTO_DEV, { runs: GREEN, files })).toMatchObject({ prJobs: "true", jobs: [] });
+    expect(await choose(PR_INTO_DEV, { runs: GREEN, files })).toMatchObject({
+      prJobs: "true",
+      jobs: [],
+    });
   });
 
-  test("a PR into dev runs a job that is not green on dev, and says why", () => {
+  test("a PR into dev runs a job that is not green on dev, and says why", async () => {
     const files = changes("src/a.ts");
     const runs = [{ id: 2, jobs: { e2e: "cancelled", scan: "failure" } }];
-    const { jobs, tests, notices } = choose(PR_INTO_DEV, { runs, files });
+    const { jobs, tests, notices } = await choose(PR_INTO_DEV, { runs, files });
     expect({ jobs, tests }).toEqual({ jobs: ["e2e", "scan"], tests: "every-merge" });
     expect(notices).toContain(
       `scan runs in this PR because its last run on dev failed: ${runUrl(2)}`,
     );
     expect(notices).toContain("e2e runs in this PR because its newest run on dev stopped");
-    expect(choose(PR_INTO_DEV, { files }).notices).toContain("dev has no finished run of it");
+    expect((await choose(PR_INTO_DEV, { files })).notices).toContain(
+      "dev has no finished run of it",
+    );
   });
 
-  test("a PR into dev runs a job when it changes a path the job's runOnPrWhenChanged names", () => {
+  test("a PR into dev runs a job when it changes a path the job's runOnPrWhenChanged names", async () => {
     const files = changes("src/a.ts", "pins/deep/VERSION");
-    expect(choose(PR_INTO_DEV, { runs: GREEN, files }).jobs).toEqual(["e2e"]);
+    expect((await choose(PR_INTO_DEV, { runs: GREEN, files })).jobs).toEqual(["e2e"]);
   });
 
-  test("a project in a subdirectory has its list and its changed paths there", () => {
+  test("a project in a subdirectory has its list and its changed paths there", async () => {
     const options = { runs: GREEN, project: "template" };
     const inside = changes("template/pins/VERSION");
-    expect(choose(PR_INTO_DEV, { ...options, files: inside }).jobs).toEqual(["e2e"]);
+    expect((await choose(PR_INTO_DEV, { ...options, files: inside })).jobs).toEqual(["e2e"]);
     const outside = changes("pins/VERSION");
-    expect(choose(PR_INTO_DEV, { ...options, files: outside }).jobs).toEqual([]);
+    expect((await choose(PR_INTO_DEV, { ...options, files: outside })).jobs).toEqual([]);
   });
 
-  test("a PR into main runs only the promotion jobs and tests when the run on dev tested the same files", () => {
+  test("a PR into main runs only the promotion jobs and tests when the run on dev tested the same files", async () => {
     for (const run of [PASSED_RUN, { status: "in_progress", conclusion: "" }]) {
-      expect(choose(PR_INTO_MAIN, { files: trees("a", "a", run) })).toMatchObject({
+      expect(await choose(PR_INTO_MAIN, { files: trees("a", "a", run) })).toMatchObject({
         prJobs: "true",
         jobs: ["scan", "webkit"],
         tests: "promotion",
@@ -308,43 +319,43 @@ describe("choose-jobs.sh", () => {
     ["its merge changes files", trees("a", "b", PASSED_RUN)],
     ["the run on dev failed", trees("a", "a", { status: "completed", conclusion: "failure" })],
     ["dev has no run on its head", trees("a", "a")],
-  ])("a PR into main runs every job and test when %s", (_, files) => {
-    expect(choose(PR_INTO_MAIN, { files })).toMatchObject({
+  ])("a PR into main runs every job and test when %s", async (_, files) => {
+    expect(await choose(PR_INTO_MAIN, { files })).toMatchObject({
       prJobs: "true",
       jobs: ["e2e", "scan", "webkit"],
       tests: "all",
     });
   });
 
-  test("with no release branch, the push to dev runs every listed job and test", () => {
-    expect(choose(PUSH, { list: NO_RELEASE_BRANCH })).toMatchObject({
+  test("with no release branch, the push to dev runs every listed job and test", async () => {
+    expect(await choose(PUSH, { list: NO_RELEASE_BRANCH })).toMatchObject({
       prJobs: "false",
       jobs: ["e2e", "scan", "webkit"],
       tests: "all",
     });
   });
 
-  test("with no release branch, a PR runs a promotion job that is red on dev, with every test", () => {
+  test("with no release branch, a PR runs a promotion job that is red on dev, with every test", async () => {
     const runs = [{ id: 2, jobs: { ...passed, webkit: "failure" } }];
     const files = changes("src/a.ts");
     for (const facts of [PR_INTO_DEV, PR_INTO_MAIN]) {
-      expect(choose(facts, { runs, files, list: NO_RELEASE_BRANCH })).toMatchObject({
+      expect(await choose(facts, { runs, files, list: NO_RELEASE_BRANCH })).toMatchObject({
         jobs: ["webkit"],
         tests: "all",
       });
     }
   });
 
-  test("fails when it cannot read the PR's files or the list, so the PR shows a red gate", () => {
-    const { status, stderr } = runGate(PR_INTO_DEV, { runs: GREEN });
+  test("fails when it cannot read the PR's files or the list, so the PR shows a red gate", async () => {
+    const { status, stderr } = await runGate(PR_INTO_DEV, { runs: GREEN });
     expect({ status, stderr }).toEqual({ status: 1, stderr: "fake gh: no files.json\n" });
-    expect(runGate({ ...PUSH, PROJECT_DIR: "gone" }, {}).status).not.toBe(0);
+    expect((await runGate({ ...PUSH, PROJECT_DIR: "gone" }, {})).status).not.toBe(0);
   });
 });
 
-describe("the listed jobs of this repo", () => {
-  const chosen = (workflow, facts, options = {}) =>
-    choose(facts, { ...options, workflow, list: REAL_LIST }).jobs.toSorted();
+describe.concurrent("the listed jobs of this repo", () => {
+  const chosen = async (workflow, facts, options = {}) =>
+    (await choose(facts, { ...options, workflow, list: REAL_LIST })).jobs.toSorted();
   const green = { devsite: "success", install: "success" };
 
   test.each([
@@ -353,21 +364,27 @@ describe("the listed jobs of this repo", () => {
     ["codeql.yml", ["codeql-swift"]],
   ])(
     "the push to dev, and a PR into main that dev did not test, run those of %s",
-    (workflow, jobs) => {
-      expect(chosen(workflow, PUSH)).toEqual(jobs);
-      expect(chosen(workflow, PR_INTO_MAIN, { files: trees("a", "b", PASSED_RUN) })).toEqual(jobs);
-      expect(chosen(workflow, PR_INTO_MAIN, { files: trees("a", "a", PASSED_RUN) })).toEqual([]);
+    async (workflow, jobs) => {
+      expect(await chosen(workflow, PUSH)).toEqual(jobs);
+      expect(await chosen(workflow, PR_INTO_MAIN, { files: trees("a", "b", PASSED_RUN) })).toEqual(
+        jobs,
+      );
+      expect(await chosen(workflow, PR_INTO_MAIN, { files: trees("a", "a", PASSED_RUN) })).toEqual(
+        [],
+      );
     },
   );
 
-  test("a PR into dev runs the one that is red there, or whose files it changes", () => {
+  test("a PR into dev runs the one that is red there, or whose files it changes", async () => {
     const files = changes("tools.toml");
     const e2e = (install) => ({ runs: [{ id: 2, jobs: { ...green, install } }], files });
-    expect(chosen("e2e.yml", PR_INTO_DEV, e2e("success"))).toEqual([]);
-    expect(chosen("e2e.yml", PR_INTO_DEV, e2e("failure"))).toEqual(["install"]);
+    expect(await chosen("e2e.yml", PR_INTO_DEV, e2e("success"))).toEqual([]);
+    expect(await chosen("e2e.yml", PR_INTO_DEV, e2e("failure"))).toEqual(["install"]);
     const swift = { runs: [{ id: 2, jobs: { "analyze-swift": "success" } }] };
-    expect(chosen("ci.yml", PR_INTO_DEV, { ...swift, files })).toEqual(["analyze-swift"]);
-    expect(chosen("ci.yml", PR_INTO_DEV, { ...swift, files: changes("README.md") })).toEqual([]);
+    expect(await chosen("ci.yml", PR_INTO_DEV, { ...swift, files })).toEqual(["analyze-swift"]);
+    expect(await chosen("ci.yml", PR_INTO_DEV, { ...swift, files: changes("README.md") })).toEqual(
+      [],
+    );
   });
 });
 
@@ -386,13 +403,12 @@ function runHook(command, { files, bodyFile, change, subdirectory = ".", ...opti
     ...options,
   });
   if (bodyFile) writeFileSync(join(repo, "body.md"), bodyFile);
-  return spawnSync(process.execPath, [join(ROOT, HOOK)], {
+  return runProgram(process.execPath, [join(ROOT, HOOK)], {
     env: { ...env, ...change?.(dir) },
     input: JSON.stringify({
       tool_input: { command: command.replaceAll("<repo>", repo) },
       cwd: join(repo, subdirectory),
     }),
-    encoding: "utf8",
   });
 }
 const PASSED = { status: 0, stdout: "", stderr: "" };
@@ -401,9 +417,9 @@ function noticeOf({ status, stdout }) {
   return JSON.parse(stdout).systemMessage;
 }
 
-describe("block-pr-while-dev-jobs-fail.mjs", () => {
-  test("blocks `gh pr create` while a job is red, and names the run, the newer run, the merged PRs and the local check", () => {
-    const { status, stderr } = runHook('gh pr create --title "feat: x" --body "Closes #1"');
+describe.concurrent("block-pr-while-dev-jobs-fail.mjs", () => {
+  test("blocks `gh pr create` while a job is red, and names the run, the newer run, the merged PRs and the local check", async () => {
+    const { status, stderr } = await runHook('gh pr create --title "feat: x" --body "Closes #1"');
     expect(status).toBe(2);
     expect(stderr).toContain(`slow.yml / e2e failed on dev: ${runUrl(2)}`);
     expect(stderr).toContain(runUrl(3));
@@ -411,36 +427,36 @@ describe("block-pr-while-dev-jobs-fail.mjs", () => {
     expect(stderr).toContain("`bun run e2e`");
   });
 
-  test("names a stopped job with no local check", () => {
+  test("names a stopped job with no local check", async () => {
     const runs = [{ id: 2, jobs: { ...passed, scan: "cancelled" } }];
-    const { status, stderr } = runHook("gh pr create", { runs, files: { "merged-prs": [] } });
+    const { status, stderr } = await runHook("gh pr create", { runs, files: { "merged-prs": [] } });
     expect(status).toBe(2);
     expect(stderr).toContain(`slow.yml / scan stopped on dev with no result: ${runUrl(2)}`);
     expect(stderr).toContain("The job has no local check");
     expect(stderr).not.toContain("PRs merged into dev since");
   });
 
-  test("still blocks when `gh` cannot list the merged PRs", () => {
+  test("still blocks when `gh` cannot list the merged PRs", async () => {
     const change = (dir) => rmSync(join(dir, "fake/merged-prs.json"));
-    expect(runHook("gh pr create", { change }).status).toBe(2);
+    expect((await runHook("gh pr create", { change })).status).toBe(2);
   });
 
-  test("lets the PR through when its body holds the failed run's URL", () => {
-    expect(runHook(`gh pr create --body "Fixes ${runUrl(2)}"`)).toMatchObject(PASSED);
+  test("lets the PR through when its body holds the failed run's URL", async () => {
+    expect(await runHook(`gh pr create --body "Fixes ${runUrl(2)}"`)).toMatchObject(PASSED);
     const heredoc = `gh pr create --body "$(cat <<'EOF'\nFixes ${runUrl(2)}.\nEOF\n)"`;
-    expect(runHook(heredoc)).toMatchObject(PASSED);
+    expect(await runHook(heredoc)).toMatchObject(PASSED);
     for (const flag of ["--body-file body.md", "-F <repo>/body.md"]) {
       const bodyFile = `Fixes ${runUrl(2)}`;
-      expect(runHook(`gh pr create ${flag}`, { bodyFile })).toMatchObject(PASSED);
+      expect(await runHook(`gh pr create ${flag}`, { bodyFile })).toMatchObject(PASSED);
     }
   });
 
-  test("a body that names another run whose number starts the same way does not count", () => {
-    expect(runHook(`gh pr create --body "Fixes ${runUrl(2)}5"`).status).toBe(2);
+  test("a body that names another run whose number starts the same way does not count", async () => {
+    expect((await runHook(`gh pr create --body "Fixes ${runUrl(2)}5"`)).status).toBe(2);
   });
 
-  test("a body file that does not exist holds no URL", () => {
-    expect(runHook("gh pr create --body-file gone.md").status).toBe(2);
+  test("a body file that does not exist holds no URL", async () => {
+    expect((await runHook("gh pr create --body-file gone.md")).status).toBe(2);
   });
 
   test.each([
@@ -449,8 +465,8 @@ describe("block-pr-while-dev-jobs-fail.mjs", () => {
     "gh pr create --repo https://github.com/ada/project",
     "cd <repo> && gh pr create",
     "git push; gh pr create",
-  ])("blocks `%s`", (command) => {
-    expect(runHook(command).status).toBe(2);
+  ])("blocks `%s`", async (command) => {
+    expect((await runHook(command)).status).toBe(2);
   });
 
   test.each([
@@ -462,8 +478,8 @@ describe("block-pr-while-dev-jobs-fail.mjs", () => {
     "cd / && gh pr create",
     "echo git push",
     "git",
-  ])("lets `%s` through", (command) => {
-    expect(runHook(command, { files: openPr("") })).toMatchObject(PASSED);
+  ])("lets `%s` through", async (command) => {
+    expect(await runHook(command, { files: openPr("") })).toMatchObject(PASSED);
   });
 
   test.each([
@@ -479,51 +495,53 @@ describe("block-pr-while-dev-jobs-fail.mjs", () => {
     "git -c push.default=current push -o ci.skip origin",
     "cd .. && git push",
     "bun run lint && git push",
-  ])("blocks `%s` to a branch whose open PR lacks the run's URL", (command) => {
+  ])("blocks `%s` to a branch whose open PR lacks the run's URL", async (command) => {
     const options = { files: openPr("Closes #1"), subdirectory: "checks" };
-    expect(runHook(command, options).status).toBe(2);
+    expect((await runHook(command, options)).status).toBe(2);
   });
 
-  test("lets a push through when the PR names the run, goes into another branch, or does not exist", () => {
-    expect(runHook("git push", { files: openPr(`Fixes ${runUrl(2)}`) })).toMatchObject(PASSED);
-    expect(runHook("git push", { files: openPr("", "feature-x") })).toMatchObject(PASSED);
-    expect(runHook("git push")).toMatchObject(PASSED);
+  test("lets a push through when the PR names the run, goes into another branch, or does not exist", async () => {
+    expect(await runHook("git push", { files: openPr(`Fixes ${runUrl(2)}`) })).toMatchObject(
+      PASSED,
+    );
+    expect(await runHook("git push", { files: openPr("", "feature-x") })).toMatchObject(PASSED);
+    expect(await runHook("git push")).toMatchObject(PASSED);
     const files = { ...openPr(""), "open-prs-other": [] };
-    expect(runHook("git push origin other", { files })).toMatchObject(PASSED);
+    expect(await runHook("git push origin other", { files })).toMatchObject(PASSED);
   });
 
-  test("lets a push from no branch through", () => {
+  test("lets a push from no branch through", async () => {
     const change = (dir) => writeFileSync(join(dir, "repo/.git/HEAD"), `${"a".repeat(40)}\n`);
-    expect(runHook("git push", { files: openPr(""), change })).toMatchObject(PASSED);
+    expect(await runHook("git push", { files: openPr(""), change })).toMatchObject(PASSED);
   });
 
-  test("lets the command through in a repo with no gate, or with no git", () => {
+  test("lets the command through in a repo with no gate, or with no git", async () => {
     const change = (dir) => rmSync(join(dir, "repo", GATE_DIR), { recursive: true });
-    expect(runHook("gh pr create", { change })).toMatchObject(PASSED);
+    expect(await runHook("gh pr create", { change })).toMatchObject(PASSED);
     const noPrograms = () => ({ PATH: "/nowhere" });
-    expect(runHook("gh pr create", { change: noPrograms })).toMatchObject(PASSED);
+    expect(await runHook("gh pr create", { change: noPrograms })).toMatchObject(PASSED);
   });
 
-  test("lets the command through with a notice when `gh` cannot read the runs", () => {
-    const notice = noticeOf(runHook("gh pr create", { runs: undefined, files: {} }));
+  test("lets the command through with a notice when `gh` cannot read the runs", async () => {
+    const notice = noticeOf(await runHook("gh pr create", { runs: undefined, files: {} }));
     expect(notice).toContain("slow.yml / e2e has no result on dev that could be read");
   });
 
-  test("lets a push through with a notice when `gh` cannot read the open PRs, or is missing", () => {
-    expect(noticeOf(runHook("git push origin other"))).toContain("no open-prs-other.json");
+  test("lets a push through with a notice when `gh` cannot read the open PRs, or is missing", async () => {
+    expect(noticeOf(await runHook("git push origin other"))).toContain("no open-prs-other.json");
     const change = (dir) => {
       const git = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
       mkdirSync(join(dir, "only-git"));
       symlinkSync(git, join(dir, "only-git/git"));
       return { PATH: join(dir, "only-git") };
     };
-    expect(noticeOf(runHook("git push", { change }))).toContain("ENOENT");
+    expect(noticeOf(await runHook("git push", { change }))).toContain("ENOENT");
   });
 
-  test("lets the command through with a notice when the gate's script fails", () => {
+  test("lets the command through with a notice when the gate's script fails", async () => {
     const change = (dir) =>
-      writeFileSync(join(dir, "repo", GATE_DIR, "get-failed-dev-jobs.sh"), "#!/bin/sh\nexit 1\n");
-    expect(noticeOf(runHook("gh pr create", { change }))).toContain("failed");
+      writeProgram(join(dir, "repo", GATE_DIR, "get-failed-dev-jobs.sh"), "#!/bin/sh\nexit 1\n");
+    expect(noticeOf(await runHook("gh pr create", { change }))).toContain("failed");
   });
 });
 

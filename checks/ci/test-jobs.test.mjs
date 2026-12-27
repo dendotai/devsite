@@ -39,13 +39,13 @@ describe("a CI step runs the tests of each project", () => {
       });
       continue;
     }
-    for (const [script, file] of [
-      ["test", "ci.yml"],
-      ["e2e", "e2e.yml"],
+    for (const [script, rootScript, file] of [
+      ["test", "test:apps", "ci.yml"],
+      ["e2e", "e2e", "e2e.yml"],
     ]) {
       if (!scripts[script]) continue;
       test(`${path}: ${script}`, () => {
-        expect(commands(file)).toContain(`bun run ${script} ${name}`);
+        expect(commands(file)).toContain(`bun run ${rootScript} ${name}`);
       });
     }
   }

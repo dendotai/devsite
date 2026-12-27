@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
+import { writeProgram } from "../../checks/tests/programs.mjs";
 import {
   blockedPackages,
   packagesPinnedExactly,
@@ -114,8 +114,7 @@ function run({ files, manifest, lock = oldLock, from = ".", bun = fakeBun, env =
   mkdirSync(join(dir, from), { recursive: true });
   mkdirSync(join(dir, "bin"));
   if (bun) {
-    write("bin/bun", bun);
-    chmodSync(join(dir, "bin/bun"), 0o755);
+    writeProgram(join(dir, "bin/bun"), bun);
   }
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
