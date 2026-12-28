@@ -11,7 +11,7 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
         .package(url: "https://github.com/apple/swift-nio-transport-services.git", from: "1.28.1"),
         .package(url: "https://github.com/apple/swift-nio-http2.git", from: "1.47.0"),
-        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.0"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1"),
     ],
     targets: [
         .executableTarget(
